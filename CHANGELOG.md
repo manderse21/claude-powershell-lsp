@@ -36,12 +36,17 @@ response's `result`, so a JSON-RPC error read as a null result: an error to `ini
 (the daemon reported ready and went on to analyze with a server that had said it could not start), an error to a
 semantic query returned `ok` with zero results (the query client exited 0 with "nothing here"), and an error to
 the code-action request vanished without a trace. Each response is now recorded as a result or an error. An error
-to `initialize` is a permanent first-start failure served as the existing `unavailable`, and the daemon never
-reports ready (on a mid-session respawn it is a failed attempt the existing budget counts). An error to a semantic
-query returns `ok=false` with the server's code and message, which `scripts/lsp-query.ps1` relays as exit 4 on
-stderr, as it already did for every daemon refusal; a null result is still an empty answer. An error to the
-code-action request costs that pass its suggested corrections and nothing else, and is logged. Measured RED at the
-base by four tests on both hosts against a scripted language server, and green after.
+to `initialize` is a permanent start failure served as the existing `unavailable`, and the daemon never reports
+ready -- on a first start and on a mid-session respawn alike (a respawned server that answers `initialize` with an
+error will not do better on the next attempt) -- and the server that refused is stopped, on Windows PowerShell 5.1
+too, where `Process.Kill(bool)` does not exist and the failed server used to live as long as the daemon. A semantic
+query is served only by a server that completed the handshake, as diagnostics already were; otherwise it is refused.
+An error to a semantic query returns `ok=false` with the server's code and message, which `scripts/lsp-query.ps1`
+relays as exit 4 on stderr, as it already did for every daemon refusal; a null result is still an empty answer. An
+error to the code-action request costs that pass its suggested corrections and nothing else, and is logged.
+Measured RED at the base by four tests on both hosts against a scripted language server, and green after; the
+query refusal, the stopped server and the respawn case were added after the independent review (its findings R2,
+R3 and R4).
 
 PATCH: **A cache hit returns the analysis it cached, with that analysis's status** (dispatch 000315, leg ER3 --
 finding ER-F03, ruling ER3-R5; pre-existing). The content-hash hit returned the daemon's live publication slot and
@@ -50,9 +55,14 @@ that arrived after the analysis completed -- unsolicited, or provoked by a seman
 became what the hit returned, for content it never analyzed; and after a pass that did not settle, going back to
 content analyzed earlier was a hit on an emptied slot: zero records, no status. The completed analysis itself --
 its content hash, its records with their suggested corrections, and its status -- is now stored when a settled
-pass completes, and a hit serves exactly that; only settled passes are stored, as before. The one visible
+pass completes, and a hit serves exactly that; only settled passes are stored, as before. And only a pass that
+began with no earlier open or change of the document still unanswered: PSES publishes without a document
+version, so the late answer to earlier text can land in a later pass and be taken for its answer (pre-existing,
+and served as before); such a pass is not stored, and the identical request that follows analyzes again -- the
+independent review's finding R1, measured against the scripted server and the real one. The one visible
 difference is the one ruling ER3-R7 names: a `status` (for instance `degraded`) may now appear on a cache hit where
-it was missing. Measured RED at the base by four tests on both hosts, green after.
+it was missing. Measured RED at the base by four tests on both hosts, green after; the R1 case failed at the leg's
+first head, before that fix.
 
 PATCH: **A pass is settled only when its publication had the quiet window before the cap** (dispatch 000315, leg
 ER3 -- finding ER-F03, ruling ER3-R4; pre-existing). The edit path waits for the server to publish and then for

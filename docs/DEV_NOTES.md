@@ -67,12 +67,18 @@ daemon in `tests/PowerShellLsp.DaemonAnswers.Tests.ps1`:
   answer", and the two must never read alike.
 - **A cache hit serves the stored analysis.** `$script:analysisCache` holds what a SETTLED pass
   completed -- hash, records, status -- and the hit returns exactly that. Never answer a hit from the
-  live publication slot (`$script:diag`), which any later publication overwrites.
+  live publication slot (`$script:diag`), which any later publication overwrites. And never store a
+  pass that began with an earlier open or change of its document unanswered (`$script:unanswered`):
+  PSES publishes without a document version, so that pass may hold the earlier text's late answer.
+  Anything that sends `didOpen`/`didChange` must count it there.
 - **Settled is the pump's verdict**, not "a publication exists": the last publication must have had
   `SettleMs` of quiet before `MaxWaitMs`. A change here can add NOT-checked answers that SLO target T3
   counts, so it is counted before it lands.
 - **Every map keyed by a document is built by `New-UriKeyMap`** and keyed by `ConvertTo-UriKey`:
-  case-folding on Windows, ordinal elsewhere. A census test fails on a new map built from a bare `@{}`.
+  case-folding on Windows, ordinal elsewhere. A census test fails on a `$script:` map built from a bare
+  `@{}` that is indexed by a document key -- a variable assigned from `ConvertTo-UriKey`, or the call
+  inline. It cannot follow a key handed in through a parameter, nor a map local to a function: keep
+  document maps at script scope and index them in one of those two forms.
 
 To test a server behaviour the real PSES cannot be made to show -- an error to `initialize`, an error
 to one request, a publication at a chosen moment, a second one later -- stage the scripted stand-in
