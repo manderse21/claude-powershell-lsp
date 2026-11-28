@@ -151,6 +151,12 @@ $script:openDocs  = New-UriKeyMap   # uri -> version int
 # cache hit serves exactly this, never the live publication slot above (which a later publication
 # for the same document overwrites).
 $script:analysisCache = New-UriKeyMap
+# Unanswered document events per document (dispatch 000315, review finding R1): uri -> how many didOpen/didChange the
+# daemon has sent for it that no publication has answered yet. PSES v4.6.0 publishes without a document version, so
+# a publication cannot say which text it answers, and an analysis still running for EARLIER text can land inside a
+# later pass's settle window and be taken for that pass's own answer (pre-existing). A pass that begins while this
+# count is above zero is therefore served as before but never stored as the completed analysis of its text.
+$script:unanswered = New-UriKeyMap
 # Closed-loop agentic correction (dispatch 000061, PL-4 slice 1): per-URI memory of what was
 # SURFACED last turn, so the NEXT edit turn can diff this pass against it and confirm a prior
 # finding CLEARED or escalate that it is STILL-PRESENT. uri-key -> @{ shapeHash -> @{ ruleId;
@@ -353,6 +359,8 @@ function Invoke-LspMessage([string]$body) {
             # Keep the raw diagnostics too: the codeAction enrichment pass replays
             # them as request context to fetch PSSA suggested corrections.
             $script:diag[$key] = @{ records = $records; raw = $rawDiags; at = (Get-Date); seq = ($script:nextId) }
+            # One publication answers one document event (review R1): the oldest still unanswered.
+            if ($script:unanswered.ContainsKey($key) -and [int]$script:unanswered[$key] -gt 0) { $script:unanswered[$key] = [int]$script:unanswered[$key] - 1 }
             Write-DLog ('publishDiagnostics ' + $uri + ' count=' + $records.Count)
         }
         return
@@ -574,8 +582,17 @@ function Complete-PsesInit {
         Write-DLog ('first-start PSES did not initialize (' + $cause + '); serving unavailable (permanent this session)')
         $script:serveUnavailable = $true
         $script:psesState = 'unavailable'
-        try { if ($null -ne $script:proc -and -not $script:proc.HasExited) { $script:proc.Kill($true) } } catch { }
+        Stop-PsesChild
         Write-SessionFile $pipeName 'unavailable'
+    }
+}
+
+function Stop-PsesChild {
+    # Stop a PSES child that failed to come up, on BOTH hosts (dispatch 000315, review finding R4). Kill($true) -- the
+    # whole tree -- exists only on .NET Core; on Windows PowerShell 5.1 it throws, and the bare catch that used to
+    # follow it left the failed server running for the daemon's whole life. Fall back to Kill(), as Stop-Pses does.
+    try { if ($null -ne $script:proc -and -not $script:proc.HasExited) { $script:proc.Kill($true) } } catch {
+        try { if ($null -ne $script:proc -and -not $script:proc.HasExited) { $script:proc.Kill() } } catch { }
     }
 }
 
@@ -590,10 +607,17 @@ function Start-Pses {
         Write-DLog 'initialize response not received before deadline'
         return $false
     }
-    # An initialize answered with an error is a failed bring-up, not a handshake (dispatch 000315,
-    # ER3-R3): the respawn attempt fails and the supervised budget decides what happens next.
+    # An initialize answered with an error is a failed bring-up, not a handshake (dispatch 000315, ER3-R3) -- and on a
+    # respawn it is as PERMANENT as on a first start (review finding R3): the server said it cannot start, and starting
+    # it again changes nothing. Serve 'unavailable' for the rest of the session, stop that server, and spend no more of
+    # the re-spawn budget on it. (A respawn that TIMES OUT is unchanged: Complete-PsesInit still declares it.)
     if ($script:respError.ContainsKey('1')) {
-        Write-DLog ('initialize answered with an error (' + (Format-LspResponseError $script:respError['1']) + ')')
+        Write-DLog ('respawned PSES answered initialize with an error (' + (Format-LspResponseError $script:respError['1']) +
+            '); serving unavailable (permanent this session)')
+        $script:serveUnavailable = $true
+        $script:psesState = 'unavailable'
+        Stop-PsesChild
+        Write-SessionFile $pipeName 'unavailable'
         return $false
     }
     Complete-PsesReady
@@ -647,6 +671,7 @@ function Reset-PsesState {
     $script:diag = New-UriKeyMap
     $script:openDocs = New-UriKeyMap
     $script:analysisCache = New-UriKeyMap
+    $script:unanswered = New-UriKeyMap
     $script:respSeen = @{}
     $script:respResult = @{}
     $script:respError = @{}
@@ -693,7 +718,7 @@ function Restart-Pses {
         return $true
     }
     Write-DLog ('PSES re-spawn attempt ' + $attempt + ' FAILED')
-    try { if ($null -ne $script:proc -and -not $script:proc.HasExited) { $script:proc.Kill($true) } } catch { }
+    Stop-PsesChild
     $script:proc = $null
     return $false
 }
@@ -930,6 +955,14 @@ function Invoke-SemanticQuery {
     $plan = Get-QueryRequestPlan -Op $Op -Uri $uri -Line $Line -Col $Col -Query $Query
     if (-not $plan.ok) { return @{ ok = $false; error = [string]$plan.error } }
 
+    # A QUERY NEEDS A SERVER THAT COMPLETED THE HANDSHAKE (dispatch 000315, review finding R2). Liveness alone is not
+    # that: a server that answered initialize with an error was left running on Windows PowerShell 5.1 (Kill($true)
+    # does not exist there; Stop-PsesChild now falls back, review R4), and it answered -- an empty success from a
+    # server that said it could not start. The diagnostics path already serves only 'ready'; so does this one.
+    if ($script:serveUnavailable -or $script:psesState -eq 'unavailable') {
+        return @{ ok = $false; error = 'PSES could not start this session (unavailable)' }
+    }
+    if ($script:psesState -ne 'ready') { return @{ ok = $false; error = ('PSES is not ready (state=' + $script:psesState + ')') } }
     if (-not (Test-PsesAlive)) { return @{ ok = $false; error = 'PSES is not running' } }
 
     # workspace/symbol asks the SERVER, not a document, so there is nothing to open. The two
@@ -950,6 +983,8 @@ function Invoke-SemanticQuery {
             Send-Lsp @{ jsonrpc = '2.0'; method = 'textDocument/didOpen'
                 params = @{ textDocument = @{ uri = $uri; languageId = 'powershell'; version = 0; text = $text } } }
         }
+        # The server analyzes and publishes for this event too; until it does, the document has an unanswered event.
+        $script:unanswered[$key] = $(if ($script:unanswered.ContainsKey($key)) { [int]$script:unanswered[$key] } else { 0 }) + 1
     }
 
     $script:reqId++
@@ -1729,6 +1764,9 @@ function Get-Diagnostics([string]$filePath, [string]$cwd = '') {
     # Clear the prior publish for this uri so the settle waits for a NEW one.
     if ($script:diag.ContainsKey($key)) { $script:diag.Remove($key) | Out-Null }
 
+    # Was an earlier event for this document still unanswered as this pass begins (review R1)? Then the first
+    # publication this pass sees may answer that EARLIER text, and the pass cannot be stored as this text's analysis.
+    $unansweredBefore = $(if ($script:unanswered.ContainsKey($key)) { [int]$script:unanswered[$key] } else { 0 })
     if ($script:openDocs.ContainsKey($key)) {
         $ver = [int]$script:openDocs[$key] + 1
         $script:openDocs[$key] = $ver
@@ -1740,6 +1778,7 @@ function Get-Diagnostics([string]$filePath, [string]$cwd = '') {
         Send-Lsp @{ jsonrpc = '2.0'; method = 'textDocument/didOpen'
             params = @{ textDocument = @{ uri = $uri; languageId = 'powershell'; version = 0; text = $text } } }
     }
+    $script:unanswered[$key] = $unansweredBefore + 1
 
     # Settle: wait for a publish, then for SettleMs of quiet after the LAST one,
     # capped at MaxWaitMs. This skips the early (often empty) parser publish in
@@ -1806,7 +1845,10 @@ function Get-Diagnostics([string]$filePath, [string]$cwd = '') {
     # What is stored is the COMPLETED analysis itself (dispatch 000315, ER3-R5): the hash it
     # analyzed, the records it returns (corrections already threaded on) and its status -- so a
     # hit returns what was analyzed, not whatever was last published for the document.
-    if ($settled) { $script:analysisCache[$key] = @{ hash = $hash; records = $recs; status = $status } }
+    # A pass that began with an earlier event for the document unanswered is NOT stored (review R1): its answer may
+    # be that earlier text's. It is served as it always was; the identical request that follows analyzes again.
+    if ($settled -and $unansweredBefore -eq 0) { $script:analysisCache[$key] = @{ hash = $hash; records = $recs; status = $status } }
+    elseif ($settled) { Write-DLog ('not cached: ' + $unansweredBefore + ' earlier event(s) for this document were unanswered when the pass began: ' + $uri) }
     $result = @{ ok = $true; cached = $false; records = $recs
         path = 'daemon-analyze'; analysisMs = [int]$swAnalysis.ElapsedMilliseconds; codeActionMs = $caMs
         recordCount = $recs.Count; correctionCount = (Measure-CorrectionCount $recs)

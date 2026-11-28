@@ -47,7 +47,7 @@ function New-LspDoubleRoot {
     $bundleDir = Join-Path $root 'PowerShellEditorServices/PowerShellEditorServices'
     New-Item -ItemType Directory -Force -Path $bundleDir | Out-Null
     Copy-Item -LiteralPath (Get-LspDoubleSource) -Destination (Join-Path $bundleDir 'Start-EditorServices.ps1') -Force
-    $json = $Scenario | ConvertTo-Json -Depth 12
+    $json = $Scenario | ConvertTo-Json -Depth 30
     [System.IO.File]::WriteAllText((Join-Path $bundleDir 'lsp-double-scenario.json'), $json, (New-Object System.Text.UTF8Encoding($false)))
     if (-not $WithoutAnalyzer) { New-Item -ItemType Directory -Force -Path (Join-Path $root 'modules') | Out-Null }
     $docs = Join-Path $root 'docs'
@@ -260,9 +260,12 @@ function Stop-LspDoubleDaemon {
         $sw = [System.Diagnostics.Stopwatch]::StartNew()
         while ($sw.ElapsedMilliseconds -lt 5000 -and (Test-LspDoubleProcessAlive -ProcessIdValue $doublePid)) { Start-Sleep -Milliseconds 100 }
         if (Test-LspDoubleProcessAlive -ProcessIdValue $doublePid) {
+            # Identity, strictly: the command line must name THIS root's start script -- the full root path and
+            # Start-EditorServices.ps1 together (dispatch 000315, review R8). A leaf name alone could match a
+            # co-tenant server under a shared root of the same name.
             $cl = ''
             try { $cl = [string](Get-ProcessCommandLine $doublePid) } catch { $cl = '' }
-            if ($cl.Contains($Ctx.Root) -or $cl.Contains([System.IO.Path]::GetFileName($Ctx.Root))) {
+            if ($cl.IndexOf($Ctx.Root, [System.StringComparison]::OrdinalIgnoreCase) -ge 0 -and $cl -match 'Start-EditorServices\.ps1') {
                 try { Stop-Process -Id $doublePid -Force -ErrorAction Stop } catch { }
                 $sw.Restart()
                 while ($sw.ElapsedMilliseconds -lt 5000 -and (Test-LspDoubleProcessAlive -ProcessIdValue $doublePid)) { Start-Sleep -Milliseconds 100 }
@@ -277,8 +280,42 @@ function Stop-LspDoubleDaemon {
     }
 }
 
+function Stop-LspDoubleRootProcesses {
+    # Safety net for a test that may have left processes behind -- a BeforeAll that threw half-way, a scan killed at
+    # its cap (dispatch 000315, review R8). Stops ONLY PowerShell hosts whose command line names this context's own
+    # TEMPORARY root together with pses-daemon.ps1 or Start-EditorServices.ps1: a unique psls-er3-* directory no
+    # co-tenant process can carry. Never call it for a context over a shared provisioned root (New-LspRealRoot).
+    # Returns the pids it stopped.
+    param([Parameter(Mandatory = $true)] $Ctx)
+    $stopped = New-Object System.Collections.ArrayList
+    if ($null -eq $Ctx -or [string]::IsNullOrWhiteSpace([string]$Ctx.Root)) { return $stopped.ToArray() }
+    # Only a root New-LspDoubleRoot minted (psls-er3-<10 hex>); a shared provisioned root is never matched.
+    if ([System.IO.Path]::GetFileName(([string]$Ctx.Root).TrimEnd('\', '/')) -cnotmatch '^psls-er3-[0-9a-f]{10}$') { return $stopped.ToArray() }
+    $procs = @()
+    try {
+        if (Test-OnWindows) {
+            $procs = @(Get-CimInstance -ClassName Win32_Process -Filter "Name = 'pwsh.exe' OR Name = 'powershell.exe'" -ErrorAction SilentlyContinue |
+                    ForEach-Object { [pscustomobject]@{ Id = [int]$_.ProcessId; CommandLine = [string]$_.CommandLine } })
+        } else {
+            $procs = @(Get-Process -Name 'pwsh', 'powershell' -ErrorAction SilentlyContinue |
+                    ForEach-Object { [pscustomobject]@{ Id = $_.Id; CommandLine = [string](Get-ProcessCommandLine $_.Id) } })
+        }
+    } catch { $procs = @() }
+    foreach ($p in $procs) {
+        if ($p.Id -eq $PID) { continue }
+        $cl = [string]$p.CommandLine
+        if ($cl.IndexOf([string]$Ctx.Root, [System.StringComparison]::OrdinalIgnoreCase) -lt 0) { continue }
+        if ($cl -notmatch 'pses-daemon\.ps1|Start-EditorServices\.ps1') { continue }
+        try { Stop-Process -Id $p.Id -Force -ErrorAction Stop; [void]$stopped.Add($p.Id) } catch { }
+    }
+    return $stopped.ToArray()
+}
+
 function Remove-LspDoubleRoot {
+    # Every Describe's AfterAll ends here, so this is also the safety net: anything still running from this root (a
+    # BeforeAll that threw before its own stop, a scan killed at its cap) is stopped before the root is removed.
     param($Ctx)
     if ($null -eq $Ctx -or [string]::IsNullOrWhiteSpace([string]$Ctx.Root)) { return }
+    [void](Stop-LspDoubleRootProcesses -Ctx $Ctx)
     Remove-PslsRootWithRetry -Path $Ctx.Root
 }

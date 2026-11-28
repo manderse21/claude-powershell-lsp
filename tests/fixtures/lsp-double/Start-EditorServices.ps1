@@ -13,7 +13,8 @@
 #
 # WHAT IT SPEAKS -- just enough LSP to be scripted by lsp-double-scenario.json beside this file:
 #   initialize            -> a result, an error (code and message), or silence
-#   any other request     -> a result, a null result, an error, or silence, chosen by method
+#   any other request     -> a result, a null result, an error, or silence, chosen by method (optionally a
+#                            'sequence': the Nth request of a method gets the Nth answer, the last repeating)
 #   didOpen / didChange   -> publishDiagnostics at chosen delays, once or several times (so a
 #                            later, different publication for the same document is scriptable)
 #   shutdown / exit       -> the usual
@@ -95,6 +96,8 @@ $script:Chunk = New-Object byte[] 16384
 $script:Pending = $null
 # Scheduled outgoing frames: each @{ due = [DateTime]; json = [string]; note = [hashtable] }.
 $script:Queue = New-Object System.Collections.ArrayList
+# How many requests of each method have been answered from a 'sequence' (Get-DoubleRequestPlan).
+$script:CallCounts = @{}
 
 function Send-DoubleFrame {
     param([string] $Json, [hashtable] $Note)
@@ -142,6 +145,16 @@ function Get-DoubleRequestPlan {
         $reqs = Get-DoubleProp $script:Scenario 'requests'
         if ($null -ne $reqs) { $entry = Get-DoubleProp $reqs $Method }
     }
+    # A 'sequence' answers the method's Nth request with its Nth plan (the last one repeats), so one scenario can
+    # refuse a request once and answer it the next time.
+    $seq = Get-DoubleProp $entry 'sequence'
+    if ($null -ne $seq) {
+        $n = 0
+        if ($script:CallCounts.ContainsKey($Method)) { $n = [int]$script:CallCounts[$Method] }
+        $script:CallCounts[$Method] = $n + 1
+        $plans = @($seq)
+        $entry = $plans[[Math]::Min($n, $plans.Count - 1)]
+    }
     $mode = [string](Get-DoubleProp $entry 'mode')
     if ([string]::IsNullOrWhiteSpace($mode)) {
         if ($Method -eq 'initialize') { $mode = 'result' }
@@ -151,7 +164,7 @@ function Get-DoubleRequestPlan {
     $resultJson = 'null'
     $hasResult = ($null -ne $entry) -and ($null -ne $entry.PSObject.Properties['result'])
     if ($mode -eq 'result') {
-        if ($hasResult) { $resultJson = ConvertTo-Json -InputObject $entry.result -Compress -Depth 12 }
+        if ($hasResult) { $resultJson = ConvertTo-Json -InputObject $entry.result -Compress -Depth 30 }
         elseif ($Method -eq 'initialize') {
             $resultJson = '{"capabilities":{"textDocumentSync":1,"definitionProvider":true,"referencesProvider":true,' +
                 '"hoverProvider":true,"documentSymbolProvider":true,"workspaceSymbolProvider":true,"codeActionProvider":true},' +
