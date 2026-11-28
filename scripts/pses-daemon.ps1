@@ -141,9 +141,10 @@ $script:initDone  = $false
 # Per-URI: latest diagnostics records, last-publish time, a sequence stamp, and
 # the content hash that produced them (for coalescing) and open/version state.
 # EVERY MAP KEYED BY A DOCUMENT is built by New-UriKeyMap (dispatch 000315, ER3-R6; finding ER-F09):
-# on Windows the ordinary case-insensitive hashtable, as always; elsewhere an ORDINAL one, so two files
-# whose names differ only in case -- two files on a case-sensitive filesystem -- keep separate opens,
-# diagnostics and cache entries. The key itself comes from ConvertTo-UriKey (lib/lsp-common.ps1).
+# where the key folds case -- every platform but Linux, exactly where PSES's own document key folds --
+# the ordinary case-insensitive hashtable, as always; on Linux an ORDINAL one, so two files whose names
+# differ only in case keep separate opens, diagnostics and cache entries. The key itself comes from
+# ConvertTo-UriKey (lib/lsp-common.ps1).
 $script:diag      = New-UriKeyMap   # uri -> @{ records=@(); at=DateTime; seq=int }
 $script:openDocs  = New-UriKeyMap   # uri -> version int
 # The completed analysis per document (dispatch 000315, ER3-R5): uri -> @{ hash; records; status } --

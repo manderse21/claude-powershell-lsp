@@ -70,7 +70,8 @@ daemon in `tests/PowerShellLsp.DaemonAnswers.Tests.ps1` -- and one rule that did
   live publication slot (`$script:diag`), which any later publication overwrites. And never store a
   pass that began with an earlier open or change of its document unanswered (`$script:unanswered`):
   PSES publishes without a document version, so that pass may hold the earlier text's late answer.
-  Anything that sends `didOpen`/`didChange` must count it there. The count assumes one publication per
+  Anything that sends `didOpen`/`didChange` for a document a pass may read must count it there (the
+  warm-up open, whose document no pass reads, is the one exception). The count assumes one publication per
   event, and PSES (upstream v4.6.0, `AnalysisService.cs`) breaks that both ways: a configuration change
   publishes an empty list for every open document, which a pass starting at zero can settle on and
   store (review R9 of dispatch 000315); and one cancellation token serves every file, so a request
@@ -83,7 +84,9 @@ daemon in `tests/PowerShellLsp.DaemonAnswers.Tests.ps1` -- and one rule that did
   second cold-start pass reaching the cap with a fresh publication). Count again before changing it;
   the decision waits on ruling R12.
 - **Every map keyed by a document is built by `New-UriKeyMap`** and keyed by `ConvertTo-UriKey`:
-  case-folding on Windows, ordinal elsewhere. A census test fails on a `$script:` map built from a bare
+  case-folding wherever PSES folds its own document key (every platform but Linux:
+  `Test-UriKeyFoldsCase`), ordinal on Linux. A key that disagrees with the server's stops correlating
+  with its answers (review N1 of dispatch 000315). A census test fails on a `$script:` map built from a bare
   `@{}` that is indexed by a document key -- a variable assigned from `ConvertTo-UriKey`, or the call
   inline. It cannot follow a key handed in through a parameter, nor a map local to a function: keep
   document maps at script scope and index them in one of those two forms.

@@ -87,18 +87,20 @@ difference is the one ruling ER3-R7 names: a `status` (for instance `degraded`) 
 it was missing. Measured RED at the base by four tests on both hosts, green after; the R1 case failed at the leg's
 first head, before that fix.
 
-PATCH: **Off Windows, two files whose names differ only in case are two documents** (dispatch 000315, leg ER3 --
+PATCH: **On Linux, two files whose names differ only in case are two documents** (dispatch 000315, leg ER3 --
 finding ER-F09, ruling ER3-R6; pre-existing). The daemon keyed every per-document map by the URI lowercased, in
 PowerShell hashtables that fold case anyway, so on a case-sensitive filesystem `Foo.ps1` and `foo.ps1` shared one
-key: one open document, one set of diagnostics, one document version, one cache entry. On Windows the key still
-folds case, byte for byte as before (PSES echoes the drive letter in the other case, and the filesystem folds case).
-Elsewhere the key is the URI as spelled and every map the daemon keys by document compares it ordinally
-(`New-UriKeyMap`, `scripts/lib/lsp-common.ps1`), except that the hex digits of a percent-escape compare without
-regard to case -- a server may echo them in the other case -- and a Windows drive letter in either case is still one
-key. A test through the real daemon runs where the filesystem is case-sensitive (the Linux CI legs) and skips,
-saying why, where it folds case; on every host a path holding a space and a non-ASCII character still receives its
-diagnostics, from the scripted server echoing its escapes in the other case and from the real PowerShell Editor
-Services.
+key: one open document, one set of diagnostics, one document version, one cache entry. On Linux -- where PowerShell
+Editor Services itself keys a document by its path as given -- the key is now the URI as spelled and every map the
+daemon keys by document compares it ordinally (`New-UriKeyMap`, `scripts/lib/lsp-common.ps1`), except that the hex
+digits of a percent-escape compare without regard to case -- a server may echo them in the other case -- and a
+Windows drive letter in either case is still one key. Everywhere else the key still folds case, byte for byte as
+before, because PSES folds its own key there: on Windows it echoes the drive letter in the other case, and on macOS
+a key that kept two spellings of one file apart would never see the answer PSES gives under the first spelling (the
+independent review's finding N1; the charter's fork for exactly that case keeps the base's folding there). A test
+through the real daemon runs on Linux where the filesystem is case-sensitive (the Linux CI legs) and skips, saying
+why, elsewhere; on every host a path holding a space and a non-ASCII character still receives its diagnostics, from
+the scripted server echoing its escapes in the other case and from the real PowerShell Editor Services.
 
 PATCH: **A scripted language server for the daemon's tests** (test-only; dispatch 000315, leg ER3 -- ruling ER3-R2).
 `tests/fixtures/lsp-double/Start-EditorServices.ps1` stands in for PowerShell Editor Services: staged as the bundle's

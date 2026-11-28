@@ -524,8 +524,8 @@ cold. None is a contract change; each is banked here deliberately.
   analysis it cached -- a pass that began while an earlier open or change of its document was still
   unanswered is not cached, a heuristic with known limits (docs/DEV_NOTES.md), since a publication carries no
   document version -- so a `status`, one of the four frozen tokens, may now appear on a hit where it was missing
-  (ruling ER3-R7). Off Windows
-  the daemon's per-document keys stop folding case; on Windows they fold exactly as before. Response fields keep
+  (ruling ER3-R7). On Linux the daemon's per-document keys stop folding case, matching PSES's own keys there;
+  everywhere else they fold exactly as before, as PSES's keys do. Response fields keep
   their names and types, the status token set in 1.2 is unchanged, and `SettleMs`, `DebounceMs` and `MaxWaitMs` are
   unchanged. What counts as a settled pass is unchanged too: the leg's settle rule (ruling ER3-R4) is not landed,
   because a count taken at the base was not zero on Windows PowerShell 5.1. **No knob, no status token, no CLI

@@ -188,6 +188,7 @@ Describe 'ER3 errors -- an initialize answered with an error is a permanent star
 
     It 'stopped exactly the two processes it started, and both are gone' {
         $script:EiStop.DaemonGone | Should -BeTrue
+        $script:EiStop.DoublePid | Should -BeGreaterThan 0 -Because 'a stand-in pid of 0 would read gone (review N2)'
         $script:EiStop.DoubleGone | Should -BeTrue
     }
 }
@@ -242,6 +243,7 @@ Describe 'ER3 errors -- an initialize answered with an error on a RESPAWN is per
 
     It 'stopped exactly the processes it started, and all are gone' {
         $script:ErStop.DaemonGone | Should -BeTrue
+        $script:ErStop.DoublePid | Should -BeGreaterThan 0 -Because 'a stand-in pid of 0 would read gone (review N2)'
         $script:ErStop.DoubleGone | Should -BeTrue
         Test-LspDoubleProcessAlive -ProcessIdValue $script:ErFirstServer | Should -BeFalse
     }
@@ -336,6 +338,7 @@ Describe 'ER3 errors -- a semantic query answered with an error is refused (disp
 
     It 'stopped exactly the two processes it started, and both are gone' {
         $script:EqStop.DaemonGone | Should -BeTrue
+        $script:EqStop.DoublePid | Should -BeGreaterThan 0 -Because 'a stand-in pid of 0 would read gone (review N2)'
         $script:EqStop.DoubleGone | Should -BeTrue
     }
 }
@@ -372,6 +375,7 @@ Describe 'ER3 cache -- a hit carries the status of the analysis it returns (disp
 
     It 'stopped exactly the two processes it started, and both are gone' {
         $script:CsStop.DaemonGone | Should -BeTrue
+        $script:CsStop.DoublePid | Should -BeGreaterThan 0 -Because 'a stand-in pid of 0 would read gone (review N2)'
         $script:CsStop.DoubleGone | Should -BeTrue
     }
 }
@@ -437,6 +441,7 @@ Describe 'ER3 cache -- a hit returns the completed analysis, not a later publica
 
     It 'stopped exactly the two processes it started, and both are gone' {
         $script:CiStop.DaemonGone | Should -BeTrue
+        $script:CiStop.DoublePid | Should -BeGreaterThan 0 -Because 'a stand-in pid of 0 would read gone (review N2)'
         $script:CiStop.DoubleGone | Should -BeTrue
     }
 }
@@ -476,6 +481,7 @@ Describe 'ER3 cache -- after a pass that did not settle, content analyzed before
 
     It 'stopped exactly the two processes it started, and both are gone' {
         $script:CrStop.DaemonGone | Should -BeTrue
+        $script:CrStop.DoublePid | Should -BeGreaterThan 0 -Because 'a stand-in pid of 0 would read gone (review N2)'
         $script:CrStop.DoubleGone | Should -BeTrue
     }
 }
@@ -532,23 +538,32 @@ Describe 'ER3 cache -- a pass that began with an earlier event unanswered is nev
 
     It 'stopped exactly the two processes it started, and both are gone' {
         $script:SxStop.DaemonGone | Should -BeTrue
+        $script:SxStop.DoublePid | Should -BeGreaterThan 0 -Because 'a stand-in pid of 0 would read gone (review N2)'
         $script:SxStop.DoubleGone | Should -BeTrue
     }
 }
 
 Describe 'ER3 identity -- one document, one key; two documents, two keys (dispatch 000315, ER3 identity-key)' {
-    # PURE: ConvertTo-UriKey and New-UriKeyMap with the platform INJECTED (-OnWindows), so both arms
-    # run on every host. Ruling ER3-R6: on Windows the key folds case, as it always did; elsewhere it
-    # is the URI as spelled, compared ordinally, except that a percent-escape's hex digits compare
-    # without regard to case and a Windows drive letter in either case gives one key.
-    It 'on Windows, two URIs that differ only in case give ONE key' {
-        (ConvertTo-UriKey 'file:///C:/work/Foo.ps1' -OnWindows $true) |
-            Should -BeExactly (ConvertTo-UriKey 'file:///C:/work/foo.ps1' -OnWindows $true)
+    # PURE: ConvertTo-UriKey and New-UriKeyMap with the fold INJECTED (-FoldCase), so both arms run on
+    # every host. Ruling ER3-R6 with the charter's [identity] fork (the independent review's N1): where
+    # PSES's own document key folds case -- every platform but Linux -- the daemon's key folds too, as it
+    # always did; on Linux it is the URI as spelled, compared ordinally, except that a percent-escape's
+    # hex digits compare without regard to case and a Windows drive letter in either case gives one key.
+    It 'the fold decision is the server''s: the key folds on every platform but Linux, as PSES keys a document (review N1)' {
+        (Test-UriKeyFoldsCase -OnLinux $true) | Should -BeFalse
+        (Test-UriKeyFoldsCase -OnLinux $false) | Should -BeTrue
+        (Test-UriKeyFoldsCase) | Should -Be (-not (Test-OnLinux))
+        if (Test-OnWindows) { (Test-UriKeyFoldsCase) | Should -BeTrue -Because 'on Windows the key folds exactly as before' }
     }
 
-    It 'elsewhere, two URIs that differ only in case give TWO keys' {
-        $a = ConvertTo-UriKey 'file:///home/u/Foo.ps1' -OnWindows $false
-        $b = ConvertTo-UriKey 'file:///home/u/foo.ps1' -OnWindows $false
+    It 'folded (Windows and macOS), two URIs that differ only in case give ONE key' {
+        (ConvertTo-UriKey 'file:///C:/work/Foo.ps1' -FoldCase $true) |
+            Should -BeExactly (ConvertTo-UriKey 'file:///C:/work/foo.ps1' -FoldCase $true)
+    }
+
+    It 'on Linux, two URIs that differ only in case give TWO keys' {
+        $a = ConvertTo-UriKey 'file:///home/u/Foo.ps1' -FoldCase $false
+        $b = ConvertTo-UriKey 'file:///home/u/foo.ps1' -FoldCase $false
         $a | Should -Not -BeExactly $b
         $a | Should -BeExactly 'file:///home/u/Foo.ps1'
         $b | Should -BeExactly 'file:///home/u/foo.ps1'
@@ -556,37 +571,37 @@ Describe 'ER3 identity -- one document, one key; two documents, two keys (dispat
 
     It 'a Windows drive letter in either case gives one key, on both platforms' {
         foreach ($w in @($true, $false)) {
-            (ConvertTo-UriKey 'file:///C:/work/a.ps1' -OnWindows $w) |
-                Should -BeExactly (ConvertTo-UriKey 'file:///c:/work/a.ps1' -OnWindows $w) -Because ('OnWindows=' + $w)
+            (ConvertTo-UriKey 'file:///C:/work/a.ps1' -FoldCase $w) |
+                Should -BeExactly (ConvertTo-UriKey 'file:///c:/work/a.ps1' -FoldCase $w) -Because ('FoldCase=' + $w)
         }
     }
 
     It 'elsewhere, the hex digits of a percent-escape compare without regard to case -- and nothing else does' {
-        $a = ConvertTo-UriKey 'file:///home/u/a%20b/caf%C3%A9.ps1' -OnWindows $false
-        $b = ConvertTo-UriKey 'file:///home/u/a%20b/caf%c3%a9.ps1' -OnWindows $false
+        $a = ConvertTo-UriKey 'file:///home/u/a%20b/caf%C3%A9.ps1' -FoldCase $false
+        $b = ConvertTo-UriKey 'file:///home/u/a%20b/caf%c3%a9.ps1' -FoldCase $false
         $a | Should -BeExactly $b
         $a | Should -BeExactly 'file:///home/u/a%20b/caf%C3%A9.ps1'
         # The letters around an escape keep their case.
-        (ConvertTo-UriKey 'file:///home/u/CAF%c3%a9.ps1' -OnWindows $false) | Should -BeExactly 'file:///home/u/CAF%C3%A9.ps1'
-        (ConvertTo-UriKey 'file:///home/u/CAF%c3%a9.ps1' -OnWindows $false) |
-            Should -Not -BeExactly (ConvertTo-UriKey 'file:///home/u/caf%c3%a9.ps1' -OnWindows $false)
+        (ConvertTo-UriKey 'file:///home/u/CAF%c3%a9.ps1' -FoldCase $false) | Should -BeExactly 'file:///home/u/CAF%C3%A9.ps1'
+        (ConvertTo-UriKey 'file:///home/u/CAF%c3%a9.ps1' -FoldCase $false) |
+            Should -Not -BeExactly (ConvertTo-UriKey 'file:///home/u/caf%c3%a9.ps1' -FoldCase $false)
     }
 
-    It 'on Windows the key is the whole URI lower-cased, exactly as before' {
-        (ConvertTo-UriKey 'file:///C:/Work/Caf%C3%A9 X.ps1' -OnWindows $true) | Should -BeExactly 'file:///c:/work/caf%c3%a9 x.ps1'
+    It 'folded, the key is the whole URI lower-cased, exactly as before' {
+        (ConvertTo-UriKey 'file:///C:/Work/Caf%C3%A9 X.ps1' -FoldCase $true) | Should -BeExactly 'file:///c:/work/caf%c3%a9 x.ps1'
     }
 
-    It 'with no -OnWindows, the key follows the platform this host runs on' {
+    It 'with no -FoldCase, the key folds unless this host is Linux' {
         foreach ($u in @('file:///C:/Work/Foo.ps1', 'file:///home/u/Foo%c3%a9.ps1')) {
-            (ConvertTo-UriKey $u) | Should -BeExactly (ConvertTo-UriKey $u -OnWindows (Test-OnWindows))
+            (ConvertTo-UriKey $u) | Should -BeExactly (ConvertTo-UriKey $u -FoldCase (-not (Test-OnLinux)))
         }
     }
 
-    It 'the maps: on Windows keys that differ only in case meet; elsewhere they stay two entries' {
-        $w = New-UriKeyMap -OnWindows $true
+    It 'the maps: folded, keys that differ only in case meet; on Linux they stay two entries' {
+        $w = New-UriKeyMap -FoldCase $true
         $w['file:///x/Foo.ps1'] = 1
         $w.ContainsKey('file:///x/foo.ps1') | Should -BeTrue
-        $p = New-UriKeyMap -OnWindows $false
+        $p = New-UriKeyMap -FoldCase $false
         $p['file:///x/Foo.ps1'] = 1
         $p['file:///x/foo.ps1'] = 2
         $p.Count | Should -Be 2
@@ -594,12 +609,12 @@ Describe 'ER3 identity -- one document, one key; two documents, two keys (dispat
         $p['file:///x/Foo.ps1'] | Should -Be 1
     }
 
-    It 'RED CONTROL: the rule the daemon used everywhere before -- the Windows arm -- gives the two files one entry' {
-        # Off Windows the base daemon keyed through ToLowerInvariant into a PowerShell @{}: exactly the
-        # Windows arm. Applied to two POSIX files that differ only in case, it yields one entry.
-        $m = New-UriKeyMap -OnWindows $true
-        $m[(ConvertTo-UriKey 'file:///home/u/Foo.ps1' -OnWindows $true)] = 'Foo'
-        $m[(ConvertTo-UriKey 'file:///home/u/foo.ps1' -OnWindows $true)] = 'foo'
+    It 'RED CONTROL: the rule the daemon used everywhere before -- the folded arm -- gives the two files one entry' {
+        # On Linux the base daemon keyed through ToLowerInvariant into a PowerShell @{}: exactly the
+        # folded arm. Applied to two Linux files that differ only in case, it yields one entry.
+        $m = New-UriKeyMap -FoldCase $true
+        $m[(ConvertTo-UriKey 'file:///home/u/Foo.ps1' -FoldCase $true)] = 'Foo'
+        $m[(ConvertTo-UriKey 'file:///home/u/foo.ps1' -FoldCase $true)] = 'foo'
         $m.Count | Should -Be 1
     }
 }
@@ -608,7 +623,7 @@ Describe 'ER3 identity -- every map the daemon keys by document is built for its
     # A census over the daemon's AST, not a list: the variables that hold a document key are found
     # (assigned from ConvertTo-UriKey), then every $script: map indexed by one of them, then every
     # place that map is (re)built. Each must be built by New-UriKeyMap -- one @{} left anywhere is a
-    # map that folds case off Windows. RED CONTROL: the same census over the daemon with one of those
+    # map that folds case on Linux. RED CONTROL: the same census over the daemon with one of those
     # builds put back to @{} reports it.
     BeforeAll {
         function Get-Er3UriMapCensus {
@@ -663,8 +678,8 @@ Describe 'ER3 identity -- every map the daemon keys by document is built for its
 
     It 'the census found the document keys and the maps they index (it cannot pass vacuously)' {
         @($script:ImCensus.KeyVars) | Should -Contain 'key'
-        foreach ($m in @('diag', 'openDocs', 'analysisCache', 'lastSurfaced')) { @($script:ImCensus.Maps) | Should -Contain $m }
-        @($script:ImCensus.Builds).Count | Should -BeGreaterOrEqual 7 -Because 'four maps at load, three rebuilt on a PSES respawn'
+        foreach ($m in @('diag', 'openDocs', 'analysisCache', 'unanswered', 'lastSurfaced')) { @($script:ImCensus.Maps) | Should -Contain $m }
+        @($script:ImCensus.Builds).Count | Should -BeGreaterOrEqual 9 -Because 'five maps at load, four rebuilt on a PSES respawn (review N4)'
     }
 
     It 'every build of every such map is New-UriKeyMap' {
@@ -687,9 +702,10 @@ Describe 'ER3 identity -- every map the daemon keys by document is built for its
 }
 
 Describe 'ER3 identity -- Foo.ps1 and foo.ps1 are two documents where the filesystem tells them apart (dispatch 000315, ER3 identity-case)' {
-    # Through the REAL daemon. Runs where the filesystem under the OS temp directory is case-sensitive
-    # (the Linux CI legs); skips, saying why, where it folds case (Windows, and macOS by default) --
-    # there Foo.ps1 and foo.ps1 are one file and the question does not arise.
+    # Through the REAL daemon. Runs where the daemon keys documents as spelled (Linux) and the filesystem
+    # under the OS temp directory is case-sensitive (the Linux CI legs); skips, saying why, elsewhere --
+    # where the key folds by design (every platform but Linux, as PSES's own key does: review N1) or the
+    # filesystem folds case, Foo.ps1 and foo.ps1 are one document and the question does not arise.
     # At base (finding ER-F09, as charted -- NOT measured by this leg: no case-sensitive filesystem was at hand,
     # and CI runs the head only) the folded key sends foo.ps1 a didChange for Foo.ps1's open
     # document and shares one cache entry between them.
@@ -701,6 +717,10 @@ Describe 'ER3 identity -- Foo.ps1 and foo.ps1 are two documents where the filesy
             $script:IcFolds = Test-Path -LiteralPath (Join-Path $probe 'caseprobe.tmp')
         } finally { Remove-Item -LiteralPath $probe -Recurse -Force -ErrorAction SilentlyContinue }
         $script:IcReason = 'the filesystem under the OS temp directory folds case here, so Foo.ps1 and foo.ps1 are one file'
+        if (Test-UriKeyFoldsCase) {
+            $script:IcFolds = $true
+            $script:IcReason = 'the daemon keys documents case-folded here, as PSES does on every platform but Linux (review N1)'
+        }
         $script:IcCtx = $null
         if (-not $script:IcFolds) {
             $script:IcCtx = New-LspDoubleRoot -Scenario @{ publish = @(@{ delayMs = 50; tag = '' }) }
@@ -745,6 +765,7 @@ Describe 'ER3 identity -- Foo.ps1 and foo.ps1 are two documents where the filesy
     It 'stopped exactly the two processes it started, and both are gone' {
         if ($script:IcFolds) { Set-ItResult -Skipped -Because $script:IcReason; return }
         $script:IcStop.DaemonGone | Should -BeTrue
+        $script:IcStop.DoublePid | Should -BeGreaterThan 0 -Because 'a stand-in pid of 0 would read gone (review N2)'
         $script:IcStop.DoubleGone | Should -BeTrue
     }
 }
@@ -788,6 +809,7 @@ Describe 'ER3 identity -- CONTROL: a path with a space and a non-ASCII character
 
     It 'stopped exactly the two processes it started, and both are gone' {
         $script:IpStop.DaemonGone | Should -BeTrue
+        $script:IpStop.DoublePid | Should -BeGreaterThan 0 -Because 'a stand-in pid of 0 would read gone (review N2)'
         $script:IpStop.DoubleGone | Should -BeTrue
     }
 }

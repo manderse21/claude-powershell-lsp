@@ -4225,10 +4225,30 @@ function ConvertFrom-FileUri {
     catch { return $Uri }
 }
 
+function Test-OnLinux {
+    # $IsLinux exists only on PowerShell 6+. Windows PowerShell 5.1 has no such
+    # automatic variable and is always Windows. StrictMode-safe existence check.
+    if (Test-Path 'Variable:\IsLinux') { return [bool]$IsLinux }
+    return $false
+}
+
+function Test-UriKeyFoldsCase {
+    # Whether a document key folds case on this platform: exactly where PowerShell Editor Services'
+    # own document key does. PSES v4.6.0 (WorkspaceService.GetFileKey) keys a document by its path as
+    # given on Linux and lower-cased on every other platform, and the daemon's key must agree with the
+    # server's: on macOS, where PSES folds, a second spelling of an open file is answered under the first
+    # spelling's URI, and a key that kept the two apart never saw that answer (dispatch 000315, the
+    # independent review's finding N1; the charter's [identity] fork keeps that host's folding as at base).
+    # -OnLinux exists so the decision can be tested on any platform; every caller omits it.
+    param([bool]$OnLinux = (Test-OnLinux))
+    return (-not $OnLinux)
+}
+
 function ConvertTo-UriKey {
     # Normalize a file URI to the key the daemon's per-document maps are indexed by.
     #
-    # WINDOWS -- a case-insensitive lookup key (landmine 1, match side), unchanged.
+    # FOLDED -- on every platform but Linux (Test-UriKeyFoldsCase: where PSES folds) -- a
+    # case-insensitive lookup key (landmine 1, match side), unchanged.
     # ConvertTo-FileUri emits the Windows drive letter UPPERCASED, but PSES echoes
     # it back LOWERCASED in publishDiagnostics. The daemon keys both the stored
     # publish and the request lookup through here so the two still correlate;
@@ -4236,18 +4256,18 @@ function ConvertTo-UriKey {
     # silently dropped. Lower-casing the whole URI (not just the drive) preserves
     # the daemon's long-standing keying behavior verbatim.
     #
-    # ELSEWHERE -- the URI as spelled (dispatch 000315, ER3, ruling ER3-R6; finding ER-F09). The
-    # filesystem is normally case-sensitive there, so Foo.ps1 and foo.ps1 are two files, and folding
-    # their URIs gave them one key: one set of diagnostics, one document version, one cache entry.
+    # LINUX -- the URI as spelled (dispatch 000315, ER3, ruling ER3-R6; finding ER-F09). The filesystem
+    # is case-sensitive there and PSES keys the path as given, so Foo.ps1 and foo.ps1 are two files, and
+    # folding their URIs gave them one key: one set of diagnostics, one document version, one cache entry.
     # The key keeps every character as spelled and the maps compare it ordinally (New-UriKeyMap),
     # with two exceptions that keep a server's echo correlating with the document that was opened:
     #   - the hex digits of a percent-escape are upper-cased: %c3 and %C3 are the same octet
     #     (RFC 3986), and a server may echo an escape in the other case;
     #   - a Windows drive letter (file:///C:/...) is lower-cased, so a drive in either case gives one
-    #     key on every platform, as it does on Windows.
-    # -OnWindows exists so both arms can be tested on either platform; every caller omits it.
-    param([string]$Uri, [bool]$OnWindows = (Test-OnWindows))
-    if ($OnWindows) { return $Uri.ToLowerInvariant() }
+    #     key on every platform, as it does where the key folds.
+    # -FoldCase exists so both arms can be tested on any platform; every caller omits it.
+    param([string]$Uri, [bool]$FoldCase = (Test-UriKeyFoldsCase))
+    if ($FoldCase) { return $Uri.ToLowerInvariant() }
     $key = [regex]::Replace([string]$Uri, '%[0-9A-Fa-f]{2}', { param($m) $m.Value.ToUpperInvariant() })
     # -cmatch, not -match: case-insensitive matching lets [A-Za-z] admit the Kelvin sign (U+212A).
     if ($key -cmatch '^file:///[A-Za-z]:') { $key = $key.Substring(0, 8) + $key.Substring(8, 1).ToLowerInvariant() + $key.Substring(9) }
@@ -4255,13 +4275,14 @@ function ConvertTo-UriKey {
 }
 
 function New-UriKeyMap {
-    # A new map for keys made by ConvertTo-UriKey (dispatch 000315, ER3-R6). On Windows it is the
-    # ordinary PowerShell hashtable -- case-insensitive, exactly what the daemon always used. Elsewhere
-    # it compares keys ORDINALLY: a PowerShell @{} folds case whatever its keys hold, so keys that
-    # differ only in case would still meet in one entry, which is the other half of finding ER-F09.
-    # -OnWindows exists so both arms can be tested on either platform; every caller omits it.
-    param([bool]$OnWindows = (Test-OnWindows))
-    if ($OnWindows) { return @{} }
+    # A new map for keys made by ConvertTo-UriKey (dispatch 000315, ER3-R6). Where the key folds case
+    # (every platform but Linux) it is the ordinary PowerShell hashtable -- case-insensitive, exactly what
+    # the daemon always used. On Linux it compares keys ORDINALLY: a PowerShell @{} folds case whatever
+    # its keys hold, so keys that differ only in case would still meet in one entry, which is the other
+    # half of finding ER-F09.
+    # -FoldCase exists so both arms can be tested on any platform; every caller omits it.
+    param([bool]$FoldCase = (Test-UriKeyFoldsCase))
+    if ($FoldCase) { return @{} }
     return (New-Object System.Collections.Hashtable ([System.StringComparer]::Ordinal))
 }
 
