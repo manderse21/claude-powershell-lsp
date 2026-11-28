@@ -338,3 +338,144 @@ Describe 'ER3 cache -- a hit returns the completed analysis, not a later publica
         $script:CiStop.DoubleGone | Should -BeTrue
     }
 }
+
+Describe 'ER3 settle -- settled means the quiet window was seen before the cap (dispatch 000315, ER3 settle)' {
+    # RED at base: Get-Diagnostics discarded Invoke-LspPump's verdict and called a pass settled when
+    # any publication existed, so a publication that arrived with less than the quiet window left
+    # before the cap was served as a settled, ok answer -- and cached.
+    # The shipped timing constants (SettleMs 600, MaxWaitMs 5000). The stand-in publishes 4700 ms
+    # after the open: inside the cap, with only 300 ms of the 600 ms quiet window left. A publication
+    # that slipped past the cap would still be 'incomplete', so the head case cannot pass for the
+    # wrong reason; the log line naming the cause proves the publication was held when the cap came.
+    BeforeAll {
+        $script:StCtx = New-LspDoubleRoot -Scenario @{ publish = @(
+                @{ delayMs = 4700; tag = ''; uriContains = 'late-publish.ps1' },
+                @{ delayMs = 50; tag = ''; uriContains = 'quiet.ps1' },
+                @{ delayMs = 50; tag = ''; uriContains = '__warmup__' }) }
+        $script:StCtx = Start-LspDoubleDaemon -Ctx $script:StCtx -PluginRoot $script:PluginRoot
+        $script:StState = Wait-LspDoubleSessionState -Ctx $script:StCtx -States @('ready', 'unavailable')
+        $script:StLate = New-LspDoubleDocument -Ctx $script:StCtx -Name 'late-publish.ps1' -Text ("Write-Output 1 # DOUBLE-DIAG:alpha`n")
+        $script:StQuiet = New-LspDoubleDocument -Ctx $script:StCtx -Name 'quiet.ps1' -Text ("Write-Output 1 # DOUBLE-DIAG:beta`n")
+        $script:StLateFirst = Invoke-LspDoubleDiagnostics -Ctx $script:StCtx -File $script:StLate
+        $script:StLateSecond = Invoke-LspDoubleDiagnostics -Ctx $script:StCtx -File $script:StLate
+        $script:StQuietFirst = Invoke-LspDoubleDiagnostics -Ctx $script:StCtx -File $script:StQuiet
+        $script:StQuietSecond = Invoke-LspDoubleDiagnostics -Ctx $script:StCtx -File $script:StQuiet
+        $script:StStop = Stop-LspDoubleDaemon -Ctx $script:StCtx
+        $script:StLog = Read-LspDoubleDaemonLog -Ctx $script:StCtx
+    }
+    AfterAll { Remove-LspDoubleRoot -Ctx $script:StCtx }
+
+    It 'RED: a publication with no quiet window before the cap is incomplete, by the existing token' {
+        $script:StState | Should -BeExactly 'ready'
+        [bool](Get-Prop $script:StLateFirst 'ok') | Should -BeTrue
+        [string](Get-Prop $script:StLateFirst 'status') | Should -BeExactly 'incomplete'
+        @(Get-Prop $script:StLateFirst 'diagnostics' | Where-Object { $null -ne $_ }).Count | Should -Be 0
+        $script:StLog | Should -Match ('analysis did not settle \(cause=no-quiet-window\) -> incomplete: \S*' + [regex]::Escape('late-publish.ps1'))
+    }
+
+    It 'RED: nothing is cached -- the identical request is analyzed again rather than served from the cache' {
+        [bool](Get-Prop $script:StLateSecond 'cached') | Should -BeFalse
+        [string](Get-Prop $script:StLateSecond 'path') | Should -BeExactly 'daemon-analyze'
+        [string](Get-Prop $script:StLateSecond 'status') | Should -BeExactly 'incomplete'
+    }
+
+    It 'CONTROL: a publication followed by the quiet window is settled, and its identical request is a hit' {
+        [bool](Get-Prop $script:StQuietFirst 'ok') | Should -BeTrue
+        @($script:StQuietFirst.PSObject.Properties.Name) | Should -Not -Contain 'status'
+        (Get-LspDoubleMessages $script:StQuietFirst) | Should -BeExactly 'beta'
+        [bool](Get-Prop $script:StQuietSecond 'cached') | Should -BeTrue
+        (Get-LspDoubleMessages $script:StQuietSecond) | Should -BeExactly 'beta'
+    }
+
+    It 'stopped exactly the two processes it started, and both are gone' {
+        $script:StStop.DaemonGone | Should -BeTrue
+        $script:StStop.DoubleGone | Should -BeTrue
+    }
+}
+
+Describe 'ER3 settle -- a scan reports such a file not analyzed, with the existing reason (dispatch 000315, ER3 settle-scan)' {
+    # The REAL scripts/lsp-scan.ps1, run as a child of this test under this host, with its data root
+    # pointed at the stand-in's. The scan's own daemon settle cap is 15000 ms (Start-ScanDaemon), so
+    # the stand-in publishes at 14700 ms -- inside the cap, 300 ms short of the quiet window.
+    # SessionStart runs ensure-pses.ps1 and ensure-pssa.ps1 in that root first; both are given their
+    # no-op fast path there so neither touches the stand-in or the network: the PSES pin marker beside
+    # the stand-in's start script, and a copy of the PSScriptAnalyzer the integration suite's
+    # provisioned root holds (provisioned here exactly as the semantic-query block does).
+    BeforeAll {
+        $shared = if (-not [string]::IsNullOrWhiteSpace($env:PSLS_TEST_DATA_DIR)) { $env:PSLS_TEST_DATA_DIR } else {
+            Join-Path ([System.IO.Path]::GetTempPath()) 'psls-pester-data' }
+        New-Item -ItemType Directory -Force -Path $shared | Out-Null
+        $prevData = $env:CLAUDE_PLUGIN_DATA
+        $env:CLAUDE_PLUGIN_DATA = $shared
+        try {
+            & pwsh -NoLogo -NoProfile -ExecutionPolicy Bypass -File (Join-Path $script:ScriptsDir 'ensure-pssa.ps1') 2>&1 | Out-Null
+        } finally { $env:CLAUDE_PLUGIN_DATA = $prevData }
+
+        $script:SsCtx = New-LspDoubleRoot -Scenario @{ publish = @(
+                @{ delayMs = 14700; tag = ''; uriContains = 'scanned.ps1' },
+                @{ delayMs = 50; tag = ''; uriContains = '__warmup__' }) }
+        $tagMatch = [regex]::Match([System.IO.File]::ReadAllText((Join-Path $script:ScriptsDir 'ensure-pses.ps1')), '(?m)^\$PsesTag\s*=\s*''([^'']+)''')
+        $script:SsTag = $tagMatch.Groups[1].Value
+        [System.IO.File]::WriteAllText((Join-Path $script:SsCtx.Root ('pses-' + $script:SsTag + '.ok')), 'lsp-double')
+        Remove-Item -LiteralPath (Join-Path $script:SsCtx.Root 'modules') -Recurse -Force
+        Copy-Item -LiteralPath (Join-Path $shared 'modules') -Destination (Join-Path $script:SsCtx.Root 'modules') -Recurse -Force
+        $script:SsDoc = New-LspDoubleDocument -Ctx $script:SsCtx -Name 'scanned.ps1' -Text ("Write-Output 1 # DOUBLE-DIAG:alpha`n")
+        $script:SsSarif = Join-Path $script:SsCtx.Root 'scan.sarif'
+
+        $psi = New-Object System.Diagnostics.ProcessStartInfo
+        $psi.FileName = Get-LspDoubleHost
+        $psi.UseShellExecute = $false
+        $psi.RedirectStandardInput = $true
+        $psi.RedirectStandardOutput = $true
+        $psi.RedirectStandardError = $true
+        $psi.CreateNoWindow = $true
+        Add-ProcessArguments $psi @('-NoLogo', '-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', (Join-Path $script:ScriptsDir 'lsp-scan.ps1'),
+            $script:SsCtx.DocsDir, '-Format', 'sarif', '-OutputPath', $script:SsSarif, '-PsHost', (Get-LspDoubleHost))
+        $psi.EnvironmentVariables['CLAUDE_PLUGIN_DATA'] = $script:SsCtx.Root
+        foreach ($k in @($psi.EnvironmentVariables.Keys)) {
+            if ([string]$k -like 'CLAUDE_PLUGIN_OPTION_*') { $psi.EnvironmentVariables.Remove([string]$k) }
+        }
+        $p = [System.Diagnostics.Process]::Start($psi)
+        $p.StandardInput.Close()
+        $so = $p.StandardOutput.ReadToEndAsync()
+        $se = $p.StandardError.ReadToEndAsync()
+        $script:SsExited = $p.WaitForExit(180000)
+        if (-not $script:SsExited) { try { $p.Kill() } catch { } }
+        [void]$so.Wait(5000); [void]$se.Wait(5000)
+        $script:SsExit = if ($script:SsExited) { $p.ExitCode } else { -1 }
+        $script:SsErr = [string]$se.Result
+        $script:SsDoc2 = $null
+        if (Test-Path -LiteralPath $script:SsSarif) { $script:SsDoc2 = [System.IO.File]::ReadAllText($script:SsSarif) | ConvertFrom-Json }
+        $script:SsEvents = @(Read-LspDoubleEvents -Ctx $script:SsCtx)
+        # The scan stops the daemon it started; the stand-in exits with it. Proven, not assumed.
+        $script:SsDoublePid = 0
+        if (Test-Path -LiteralPath $script:SsCtx.PidPath) { $script:SsDoublePid = [int]([System.IO.File]::ReadAllText($script:SsCtx.PidPath).Trim()) }
+        $sw = [System.Diagnostics.Stopwatch]::StartNew()
+        while ($sw.ElapsedMilliseconds -lt 15000 -and (Test-LspDoubleProcessAlive -ProcessIdValue $script:SsDoublePid)) { Start-Sleep -Milliseconds 200 }
+        $script:SsDoubleGone = -not (Test-LspDoubleProcessAlive -ProcessIdValue $script:SsDoublePid)
+        $script:SsDaemonsLeft = @(Get-IntegrationDaemonLeak | Where-Object { [string]$_.DataRoot -eq [string]$script:SsCtx.Root }).Count
+    }
+    AfterAll { Remove-LspDoubleRoot -Ctx $script:SsCtx }
+
+    It 'the scan ran against the stand-in, which published once for the file' {
+        $script:SsExited | Should -BeTrue
+        $script:SsDoc2 | Should -Not -BeNullOrEmpty -Because ('lsp-scan stderr: ' + $script:SsErr)
+        @($script:SsEvents | Where-Object { [string](Get-Prop $_ 'dir') -eq 'send' -and [string](Get-Prop $_ 'method') -eq 'textDocument/publishDiagnostics' -and
+                [string](Get-Prop $_ 'uri') -match 'scanned\.ps1$' }).Count | Should -BeGreaterThan 0
+    }
+
+    It 'RED: the scan reports the file NOT analyzed, with the existing reason analysis-not-settled' {
+        $inv = @($script:SsDoc2.runs[0].invocations)[0]
+        [bool](Get-Prop $inv 'executionSuccessful') | Should -BeFalse
+        $notes = @(@(Get-Prop $inv 'toolExecutionNotifications') | Where-Object { [string](Get-Prop (Get-Prop $_ 'message') 'text') -match 'scanned\.ps1' })
+        $notes.Count | Should -Be 1
+        @(Get-Prop (Get-Prop $notes[0] 'properties') 'reasons') | Should -Contain 'analysis-not-settled'
+        $script:SsErr | Should -Match 'could NOT be analyzed'
+    }
+
+    It 'the scan left no daemon and no server running from this root' {
+        $script:SsDoublePid | Should -BeGreaterThan 0
+        $script:SsDoubleGone | Should -BeTrue
+        $script:SsDaemonsLeft | Should -Be 0
+    }
+}
