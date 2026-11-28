@@ -1,0 +1,988 @@
+#Requires -Version 5.1
+
+# The daemon's answers mean what they say (dispatch 000315, ER3; enterprise review 2026-11-26,
+# findings ER-F04, ER-F03 and ER-F09).
+#
+# WHAT IS UNDER TEST. Places where pses-daemon.ps1 reported more than it knew: a server error read
+# as an empty answer (ER-F04), a cache hit that returned another analysis's records or forgot that
+# its pass was degraded (ER-F03), a pass called settled that had no quiet window (ER-F03), and two
+# files that differ only in case treated as one (ER-F09).
+#
+# THE INSTRUMENT. Every behavioural test here drives the REAL daemon -- the shipped
+# scripts/pses-daemon.ps1, launched as its own process under the host running this file -- against
+# a SCRIPTED language server: tests/fixtures/lsp-double/Start-EditorServices.ps1, staged as the
+# bundle's start script in a temporary data root (tests/LspDouble.Common.ps1). The daemon starts it
+# exactly as it starts PowerShell Editor Services; nothing in the daemon knows it is there. That is
+# what lets a test choose what the server answers -- an error to initialize, an error to one request,
+# a second publication after the analysis completed -- which the real server cannot be made to do.
+#
+# RED AT BASE. Each case named RED below fails against the daemon at the base commit of dispatch
+# 000315 (79f1622) and passes at its head; each CONTROL passes at both. The measurements are in the
+# dispatch's artifacts.
+#
+# Every test stops exactly the processes it started -- the daemon it launched and the stand-in that
+# daemon launched -- and proves both are gone.
+#
+# Run via tests/run-tests.ps1 (auto-discovered); -FullNameFilter '*000315,*' selects this file.
+#
+# ASCII-only (Windows PowerShell 5.1 reads a UTF-8-without-BOM file through Windows-1252).
+
+BeforeAll {
+    $script:PluginRoot = Split-Path -Parent $PSScriptRoot
+    $script:ScriptsDir = Join-Path $script:PluginRoot 'scripts'
+    $script:QueryPath = Join-Path $script:ScriptsDir 'lsp-query.ps1'
+    . (Join-Path $script:ScriptsDir 'lib/lsp-common.ps1')
+    . (Join-Path $PSScriptRoot 'Integration.Common.ps1')
+    . (Join-Path $PSScriptRoot 'LspDouble.Common.ps1')
+
+    function Invoke-Er3QueryClient {
+        # One run of the REAL scripts/lsp-query.ps1 under this host: @{ Exit; Out; Err }. Streams go
+        # to the process's own pipes and are read asynchronously -- never merged into this runspace,
+        # where Windows PowerShell 5.1 would turn the client's stderr into a terminating error.
+        # The document is named RELATIVE to -WorkingDirectory, the way a caller types it: the client
+        # resolves its -File argument against its own working directory.
+        param([string[]] $ClientArgs, [string] $WorkingDirectory, [int] $CapMs = 30000)
+        $psi = New-Object System.Diagnostics.ProcessStartInfo
+        $psi.FileName = Get-LspDoubleHost
+        $psi.WorkingDirectory = $WorkingDirectory
+        $psi.UseShellExecute = $false
+        $psi.RedirectStandardInput = $true
+        $psi.RedirectStandardOutput = $true
+        $psi.RedirectStandardError = $true
+        $psi.CreateNoWindow = $true
+        Add-ProcessArguments $psi (@('-NoLogo', '-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', $script:QueryPath) + @($ClientArgs))
+        $p = [System.Diagnostics.Process]::Start($psi)
+        $p.StandardInput.Close()
+        $so = $p.StandardOutput.ReadToEndAsync()
+        $se = $p.StandardError.ReadToEndAsync()
+        if (-not $p.WaitForExit($CapMs)) {
+            try { $p.Kill() } catch { }
+            return @{ Exit = -1; Out = ''; Err = 'lsp-query.ps1 did not exit within ' + $CapMs + 'ms' }
+        }
+        [void]$so.Wait(5000)
+        [void]$se.Wait(5000)
+        return @{ Exit = $p.ExitCode; Out = [string]$so.Result; Err = [string]$se.Result }
+    }
+
+    function Get-Er3SentCount {
+        # How many messages the stand-in SENT for -Method (optionally of one -Mode).
+        param([object[]] $Events, [string] $Method, [string] $Mode = '')
+        return @($Events | Where-Object {
+                [string](Get-Prop $_ 'dir') -eq 'send' -and [string](Get-Prop $_ 'method') -eq $Method -and
+                ([string]::IsNullOrEmpty($Mode) -or [string](Get-Prop $_ 'mode') -eq $Mode) }).Count
+    }
+}
+
+Describe 'ER3 double -- the scripted language server, driven by a real daemon (dispatch 000315, ER3 double)' {
+    # The CONTROL every other case rests on: an ordinary scripted session -- initialize answered,
+    # one publication, then quiet -- reads exactly as a real one does, at base and at head.
+    BeforeAll {
+        $script:DblCtx = New-LspDoubleRoot -Scenario @{ publish = @(@{ delayMs = 50; tag = '' }) }
+        $script:DblCtx = Start-LspDoubleDaemon -Ctx $script:DblCtx -PluginRoot $script:PluginRoot
+        $script:DblState = Wait-LspDoubleSessionState -Ctx $script:DblCtx -States @('ready', 'unavailable')
+        $script:DblDoc = New-LspDoubleDocument -Ctx $script:DblCtx -Name 'ordinary.ps1' -Text ("Write-Output 1 # DOUBLE-DIAG:alpha`nWrite-Output 2`n")
+        $script:DblFirst = Invoke-LspDoubleDiagnostics -Ctx $script:DblCtx -File $script:DblDoc
+        $script:DblSecond = Invoke-LspDoubleDiagnostics -Ctx $script:DblCtx -File $script:DblDoc
+        $script:DblEvents = @(Read-LspDoubleEvents -Ctx $script:DblCtx)
+        $script:DblStop = Stop-LspDoubleDaemon -Ctx $script:DblCtx
+    }
+    AfterAll { Remove-LspDoubleRoot -Ctx $script:DblCtx }
+
+    It 'the daemon started the stand-in from the bundle path, with -Stdio, under this host, and completed the handshake' {
+        $start = @($script:DblEvents | Where-Object { [string](Get-Prop $_ 'dir') -eq 'start' })
+        $start.Count | Should -Be 1
+        [bool](Get-Prop $start[0] 'stdio') | Should -BeTrue
+        [string](Get-Prop $start[0] 'host') | Should -BeExactly ([string]$PSVersionTable.PSEdition)
+        (Get-Er3SentCount -Events $script:DblEvents -Method 'initialize' -Mode 'result') | Should -Be 1
+        $script:DblState | Should -BeExactly 'ready'
+    }
+
+    It 'CONTROL: an ordinary session (initialize, one publication, quiet) reads settled and ok' {
+        $script:DblFirst | Should -Not -BeNullOrEmpty
+        [bool](Get-Prop $script:DblFirst 'ok') | Should -BeTrue
+        @($script:DblFirst.PSObject.Properties.Name) | Should -Not -Contain 'status'
+        [string](Get-Prop $script:DblFirst 'path') | Should -BeExactly 'daemon-analyze'
+        [bool](Get-Prop $script:DblFirst 'cached') | Should -BeFalse
+        (Get-LspDoubleMessages $script:DblFirst) | Should -BeExactly 'alpha'
+    }
+
+    It 'CONTROL: the identical request that follows is a cache hit with the same records and no status' {
+        [bool](Get-Prop $script:DblSecond 'cached') | Should -BeTrue
+        @($script:DblSecond.PSObject.Properties.Name) | Should -Not -Contain 'status'
+        (Get-LspDoubleMessages $script:DblSecond) | Should -BeExactly 'alpha'
+    }
+
+    It 'stopped exactly the two processes it started, and both are gone' {
+        $script:DblStop.DaemonPid | Should -BeGreaterThan 0
+        $script:DblStop.DoublePid | Should -BeGreaterThan 0
+        $script:DblStop.DaemonGone | Should -BeTrue
+        $script:DblStop.DoubleGone | Should -BeTrue
+    }
+
+    It 'no file under scripts/ names the stand-in -- it is test-only' {
+        $hits = @(Get-ChildItem -LiteralPath $script:ScriptsDir -Recurse -File | Where-Object {
+                $t = [System.IO.File]::ReadAllText($_.FullName)
+                $t.Contains('lsp-double') -or $t.Contains('LspDouble') -or $t.Contains('DOUBLE-DIAG') })
+        @($hits | ForEach-Object { $_.FullName }) -join ',' | Should -BeExactly ''
+        @(Get-ChildItem -LiteralPath $script:ScriptsDir -Recurse -File).Count | Should -BeGreaterThan 10 -Because 'the search must have had files to search'
+    }
+}
+
+Describe 'ER3 errors -- an initialize answered with an error is a permanent start failure (dispatch 000315, ER3 errors-init)' {
+    # RED at base: the response branch kept only `result`, so an error read as a null result and the
+    # handshake completed -- the daemon reported ready and analyzed. CONTROL: a successful initialize
+    # is the [double] block above, which must still read ready.
+    BeforeAll {
+        $script:EiCtx = New-LspDoubleRoot -Scenario @{ initialize = @{ mode = 'error'; code = -32002; message = 'double cannot start' } }
+        $script:EiCtx = Start-LspDoubleDaemon -Ctx $script:EiCtx -PluginRoot $script:PluginRoot
+        $script:EiState = Wait-LspDoubleSessionState -Ctx $script:EiCtx -States @('ready', 'unavailable')
+        $script:EiDoc = New-LspDoubleDocument -Ctx $script:EiCtx -Name 'never.ps1' -Text ("Write-Output 1 # DOUBLE-DIAG:alpha`n")
+        $script:EiDiag = Invoke-LspDoubleDiagnostics -Ctx $script:EiCtx -File $script:EiDoc
+        # A semantic query too (review R2): the query path must honour 'unavailable' as the diagnostics path does.
+        $script:EiQuery = Invoke-DaemonRequest -PipeName $script:EiCtx.Pipe -Request @{
+            action = 'query'; op = 'references'; file = $script:EiDoc; line = 1; col = 1 }
+        $script:EiQueryClient = Invoke-Er3QueryClient -WorkingDirectory $script:EiCtx.DocsDir -ClientArgs @('references', 'never.ps1', '1', '1', '-SessionId', $script:EiCtx.Session)
+        # A heartbeat later (the daemon rewrites its session record every 10 s) it must still not read ready -- and the
+        # server that refused to start must be gone while the daemon is still up (review R4: on Windows PowerShell 5.1
+        # Kill($true) does not exist, and the failed server used to live as long as the daemon).
+        Start-Sleep -Milliseconds 11000
+        $script:EiStateLater = Get-LspDoubleSessionState -Ctx $script:EiCtx
+        $script:EiServerPid = $(if (Test-Path -LiteralPath $script:EiCtx.PidPath) { [int]([System.IO.File]::ReadAllText($script:EiCtx.PidPath).Trim()) } else { 0 })
+        $script:EiServerAliveWhileDaemonUp = Test-LspDoubleProcessAlive -ProcessIdValue $script:EiServerPid
+        $script:EiDaemonUp = -not $script:EiCtx.Proc.HasExited
+        $script:EiEvents = @(Read-LspDoubleEvents -Ctx $script:EiCtx)
+        $script:EiStop = Stop-LspDoubleDaemon -Ctx $script:EiCtx
+        $script:EiLog = Read-LspDoubleDaemonLog -Ctx $script:EiCtx
+    }
+    AfterAll { Remove-LspDoubleRoot -Ctx $script:EiCtx }
+
+    It 'the stand-in did answer initialize, and with an error (the scenario landed)' {
+        (Get-Er3SentCount -Events $script:EiEvents -Method 'initialize' -Mode 'error') | Should -Be 1
+        (Get-Er3SentCount -Events $script:EiEvents -Method 'initialize' -Mode 'result') | Should -Be 0
+    }
+
+    It 'RED: the daemon serves unavailable and never reports ready' {
+        $script:EiState | Should -BeExactly 'unavailable'
+        $script:EiStateLater | Should -BeExactly 'unavailable'
+        $script:EiLog | Should -Not -Match 'PSES initialized'
+        $script:EiLog | Should -Match ([regex]::Escape('PSES answered initialize with an error, server error -32002: double cannot start'))
+        [string](Get-Prop $script:EiDiag 'status') | Should -BeExactly 'unavailable'
+        @($script:EiEvents | Where-Object { [string](Get-Prop $_ 'method') -eq 'textDocument/didOpen' }).Count | Should -Be 0 -Because 'nothing is analyzed by a server that did not start'
+    }
+
+    It 'a semantic query is refused too -- ok=false naming unavailable, and the query client exits 4 (review R2)' {
+        [bool](Get-Prop $script:EiQuery 'ok') | Should -BeFalse
+        [string](Get-Prop $script:EiQuery 'error') | Should -Match 'unavailable'
+        $script:EiQueryClient.Exit | Should -Be 4 -Because ('client stdout: ' + $script:EiQueryClient.Out)
+        $script:EiQueryClient.Err | Should -Match 'unavailable'
+        @($script:EiEvents | Where-Object { [string](Get-Prop $_ 'method') -eq 'textDocument/references' }).Count | Should -Be 0 -Because 'no request reaches a server that did not start'
+    }
+
+    It 'the server that refused to start is stopped while the daemon stays up (review R4)' {
+        $script:EiServerPid | Should -BeGreaterThan 0
+        $script:EiDaemonUp | Should -BeTrue
+        $script:EiServerAliveWhileDaemonUp | Should -BeFalse
+    }
+
+    It 'stopped exactly the two processes it started, and both are gone' {
+        $script:EiStop.DaemonGone | Should -BeTrue
+        $script:EiStop.DoubleGone | Should -BeTrue
+    }
+}
+
+Describe 'ER3 errors -- an initialize answered with an error on a RESPAWN is permanent too (dispatch 000315, ER3 errors-respawn)' {
+    # Review finding R3. A server that dies mid-session is re-spawned under the supervised budget; when the new one
+    # answers initialize with an error, starting it again changes nothing. RED at 06208ab: the respawn failed and the
+    # NEXT loop declared it a "first-start" failure; on Windows PowerShell 5.1 the respawned server outlived it (R4).
+    BeforeAll {
+        $script:ErCtx = New-LspDoubleRoot -Scenario @{ publish = @(@{ delayMs = 50; tag = '' }) }
+        $script:ErCtx = Start-LspDoubleDaemon -Ctx $script:ErCtx -PluginRoot $script:PluginRoot
+        $script:ErState = Wait-LspDoubleSessionState -Ctx $script:ErCtx -States @('ready', 'unavailable')
+        $script:ErDoc = New-LspDoubleDocument -Ctx $script:ErCtx -Name 'respawn.ps1' -Text ("Write-Output 1 # DOUBLE-DIAG:alpha`n")
+        $script:ErFirst = Invoke-LspDoubleDiagnostics -Ctx $script:ErCtx -File $script:ErDoc
+        # The next server this root starts refuses initialize; then the running one dies (it is this test's own:
+        # started by the daemon this test started, identified by the pid it recorded in this root).
+        [System.IO.File]::WriteAllText((Join-Path $script:ErCtx.BundleDir 'lsp-double-scenario.json'),
+            (@{ initialize = @{ mode = 'error'; code = -32002; message = 'double cannot start again' } } | ConvertTo-Json -Depth 6),
+            (New-Object System.Text.UTF8Encoding($false)))
+        $script:ErFirstServer = [int]([System.IO.File]::ReadAllText($script:ErCtx.PidPath).Trim())
+        Stop-Process -Id $script:ErFirstServer -Force
+        $script:ErLater = Wait-LspDoubleSessionState -Ctx $script:ErCtx -States @('unavailable') -TimeoutMs 30000
+        # A few idle-loop iterations more, so a second attempt would show if the budget were still being spent.
+        Start-Sleep -Milliseconds 3000
+        $script:ErSecondServer = [int]([System.IO.File]::ReadAllText($script:ErCtx.PidPath).Trim())
+        $script:ErSecondAlive = Test-LspDoubleProcessAlive -ProcessIdValue $script:ErSecondServer
+        $script:ErDiag = Invoke-LspDoubleDiagnostics -Ctx $script:ErCtx -File $script:ErDoc
+        $script:ErEvents = @(Read-LspDoubleEvents -Ctx $script:ErCtx)
+        $script:ErStop = Stop-LspDoubleDaemon -Ctx $script:ErCtx
+        $script:ErLog = Read-LspDoubleDaemonLog -Ctx $script:ErCtx
+    }
+    AfterAll { Remove-LspDoubleRoot -Ctx $script:ErCtx }
+
+    It 'the first server came up and answered; the respawned one answered initialize with an error (the scenario landed)' {
+        $script:ErState | Should -BeExactly 'ready'
+        (Get-LspDoubleMessages $script:ErFirst) | Should -BeExactly 'alpha'
+        $script:ErSecondServer | Should -Not -Be $script:ErFirstServer
+        (Get-Er3SentCount -Events $script:ErEvents -Method 'initialize' -Mode 'error') | Should -Be 1
+    }
+
+    It 'the respawn is a permanent failure: unavailable, said as a respawn, after one attempt' {
+        $script:ErLater | Should -BeExactly 'unavailable'
+        [string](Get-Prop $script:ErDiag 'status') | Should -BeExactly 'unavailable'
+        $script:ErLog | Should -Match ([regex]::Escape('respawned PSES answered initialize with an error (server error -32002: double cannot start again); serving unavailable (permanent this session)'))
+        $script:ErLog | Should -Not -Match 'first-start PSES did not initialize'
+        ([regex]::Matches($script:ErLog, 're-spawn attempt \d+/')).Count | Should -Be 1
+    }
+
+    It 'the respawned server that refused to start is stopped while the daemon stays up (review R4)' {
+        $script:ErSecondAlive | Should -BeFalse
+    }
+
+    It 'stopped exactly the processes it started, and all are gone' {
+        $script:ErStop.DaemonGone | Should -BeTrue
+        $script:ErStop.DoubleGone | Should -BeTrue
+        Test-LspDoubleProcessAlive -ProcessIdValue $script:ErFirstServer | Should -BeFalse
+    }
+}
+
+Describe 'ER3 errors -- a semantic query answered with an error is refused (dispatch 000315, ER3 errors-query)' {
+    # RED at base: the error read as a null result, so the query returned ok with zero results and
+    # scripts/lsp-query.ps1 exited 0 -- "nothing here" for a question the server failed to answer.
+    BeforeAll {
+        # The code-action request is refused the FIRST time and answered with an edit at the finding the second time
+        # (review R7): so the absent correction on the first pass is the error's doing, and the second pass shows the
+        # error cost that pass alone.
+        $eqText = "function Get-Thing { 1 } # DOUBLE-DIAG:alpha`nGet-Thing`n"
+        $col0 = $eqText.IndexOf('DOUBLE-DIAG')
+        $fix = @{ title = 'fix'; kind = 'quickfix'; edit = @{ changes = @{ 'file:///any' = @(
+                        @{ range = @{ start = @{ line = 0; character = $col0 }; end = @{ line = 0; character = ($col0 + 17) } }; newText = 'FIXED' }) } } }
+        $script:EqCtx = New-LspDoubleRoot -Scenario @{
+            requests = @{
+                'textDocument/references' = @{ mode = 'error'; code = -32603; message = 'double says no' }
+                'textDocument/definition' = @{ mode = 'null' }
+                'textDocument/codeAction' = @{ sequence = @(
+                        @{ mode = 'error'; code = -32601; message = 'double has no code actions' },
+                        @{ mode = 'result'; result = @($fix) }) }
+            }
+        }
+        $script:EqCtx = Start-LspDoubleDaemon -Ctx $script:EqCtx -PluginRoot $script:PluginRoot
+        $script:EqState = Wait-LspDoubleSessionState -Ctx $script:EqCtx -States @('ready', 'unavailable')
+        $script:EqDoc = New-LspDoubleDocument -Ctx $script:EqCtx -Name 'query.ps1' -Text $eqText
+        $script:EqRefs = Invoke-DaemonRequest -PipeName $script:EqCtx.Pipe -Request @{
+            action = 'query'; op = 'references'; file = $script:EqDoc; line = 2; col = 1 }
+        $script:EqDef = Invoke-DaemonRequest -PipeName $script:EqCtx.Pipe -Request @{
+            action = 'query'; op = 'definition'; file = $script:EqDoc; line = 2; col = 1 }
+        $script:EqRefsClient = Invoke-Er3QueryClient -WorkingDirectory $script:EqCtx.DocsDir -ClientArgs @('references', 'query.ps1', '2', '1', '-SessionId', $script:EqCtx.Session)
+        $script:EqDefClient = Invoke-Er3QueryClient -WorkingDirectory $script:EqCtx.DocsDir -ClientArgs @('definition', 'query.ps1', '2', '1', '-SessionId', $script:EqCtx.Session)
+        # A diagnostics pass with a finding sends the code-action request the stand-in refuses.
+        [System.IO.File]::AppendAllText($script:EqDoc, "# a change, so this pass is analyzed rather than served from the cache`n")
+        $script:EqDiag = Invoke-LspDoubleDiagnostics -Ctx $script:EqCtx -File $script:EqDoc
+        # The next pass, on changed content: its code-action request is answered.
+        [System.IO.File]::AppendAllText($script:EqDoc, "# a second change`n")
+        $script:EqDiag2 = Invoke-LspDoubleDiagnostics -Ctx $script:EqCtx -File $script:EqDoc
+        $script:EqEvents = @(Read-LspDoubleEvents -Ctx $script:EqCtx)
+        $script:EqStop = Stop-LspDoubleDaemon -Ctx $script:EqCtx
+        $script:EqLog = Read-LspDoubleDaemonLog -Ctx $script:EqCtx
+    }
+    AfterAll { Remove-LspDoubleRoot -Ctx $script:EqCtx }
+
+    It 'the daemon was ready and the stand-in answered references with an error (the scenario landed)' {
+        $script:EqState | Should -BeExactly 'ready'
+        (Get-Er3SentCount -Events $script:EqEvents -Method 'textDocument/references' -Mode 'error') | Should -BeGreaterThan 0
+    }
+
+    It 'RED: the query is refused -- ok is false and the error carries the server code and message' {
+        $script:EqRefs | Should -Not -BeNullOrEmpty
+        [bool](Get-Prop $script:EqRefs 'ok') | Should -BeFalse
+        $e = [string](Get-Prop $script:EqRefs 'error')
+        $e | Should -Match ([regex]::Escape('server error -32603: double says no'))
+        $e | Should -Match ([regex]::Escape('textDocument/references'))
+    }
+
+    It 'RED: scripts/lsp-query.ps1 relays the refusal -- exit 4, the server code and message on stderr' {
+        $script:EqRefsClient.Exit | Should -Be 4 -Because ('client stdout: ' + $script:EqRefsClient.Out)
+        $script:EqRefsClient.Err | Should -Match ([regex]::Escape('server error -32603: double says no'))
+    }
+
+    It 'CONTROL: a null result is still an empty answer -- ok, zero results, and the client exits 0' {
+        [bool](Get-Prop $script:EqDef 'ok') | Should -BeTrue
+        [int](Get-Prop $script:EqDef 'count') | Should -Be 0
+        $script:EqDefClient.Exit | Should -Be 0 -Because ('client stderr: ' + $script:EqDefClient.Err)
+    }
+
+    It 'an error to codeAction costs that pass its suggested corrections and nothing else, and is logged' {
+        (Get-Er3SentCount -Events $script:EqEvents -Method 'textDocument/codeAction' -Mode 'error') | Should -BeGreaterThan 0
+        [bool](Get-Prop $script:EqDiag 'ok') | Should -BeTrue
+        @($script:EqDiag.PSObject.Properties.Name) | Should -Not -Contain 'status'
+        [bool](Get-Prop $script:EqDiag 'cached') | Should -BeFalse
+        (Get-LspDoubleMessages $script:EqDiag) | Should -BeExactly 'alpha'
+        $d = @(Get-Prop $script:EqDiag 'diagnostics')[0]
+        [string](Get-Prop $d 'correction') | Should -BeExactly ''
+        [int](Get-Prop $d 'correctionCount') | Should -Be 0
+        $script:EqLog | Should -Match ([regex]::Escape('codeAction: server error -32601: double has no code actions'))
+    }
+
+    It 'CONTROL: the next pass, whose code-action request is answered, carries its correction -- the error cost that pass alone' {
+        (Get-Er3SentCount -Events $script:EqEvents -Method 'textDocument/codeAction' -Mode 'result') | Should -BeGreaterThan 0
+        [bool](Get-Prop $script:EqDiag2 'ok') | Should -BeTrue
+        @($script:EqDiag2.PSObject.Properties.Name) | Should -Not -Contain 'status'
+        (Get-LspDoubleMessages $script:EqDiag2) | Should -BeExactly 'alpha'
+        $d2 = @(Get-Prop $script:EqDiag2 'diagnostics')[0]
+        [string](Get-Prop $d2 'correction') | Should -BeExactly 'FIXED'
+        [int](Get-Prop $d2 'correctionCount') | Should -Be 1
+    }
+
+    It 'stopped exactly the two processes it started, and both are gone' {
+        $script:EqStop.DaemonGone | Should -BeTrue
+        $script:EqStop.DoubleGone | Should -BeTrue
+    }
+}
+
+Describe 'ER3 cache -- a hit carries the status of the analysis it returns (dispatch 000315, ER3 cache-status)' {
+    # RED at base: the hit path returned no status, so a degraded (parser-only) pass came back as a
+    # clean one on the next identical request.
+    BeforeAll {
+        $script:CsCtx = New-LspDoubleRoot -Scenario @{ publish = @(@{ delayMs = 50; tag = '' }) } -WithoutAnalyzer
+        $script:CsCtx = Start-LspDoubleDaemon -Ctx $script:CsCtx -PluginRoot $script:PluginRoot
+        $script:CsState = Wait-LspDoubleSessionState -Ctx $script:CsCtx -States @('ready', 'unavailable')
+        $script:CsDoc = New-LspDoubleDocument -Ctx $script:CsCtx -Name 'degraded.ps1' -Text ("Write-Output 1 # DOUBLE-DIAG:alpha`n")
+        $script:CsFirst = Invoke-LspDoubleDiagnostics -Ctx $script:CsCtx -File $script:CsDoc
+        $script:CsSecond = Invoke-LspDoubleDiagnostics -Ctx $script:CsCtx -File $script:CsDoc
+        $script:CsStop = Stop-LspDoubleDaemon -Ctx $script:CsCtx
+        $script:CsLog = Read-LspDoubleDaemonLog -Ctx $script:CsCtx
+    }
+    AfterAll { Remove-LspDoubleRoot -Ctx $script:CsCtx }
+
+    It 'with the analyzer module unavailable, the settled pass is degraded' {
+        $script:CsState | Should -BeExactly 'ready'
+        $script:CsLog | Should -Match 'vendored PSSA dir absent'
+        [string](Get-Prop $script:CsFirst 'status') | Should -BeExactly 'degraded'
+        [bool](Get-Prop $script:CsFirst 'cached') | Should -BeFalse
+        (Get-LspDoubleMessages $script:CsFirst) | Should -BeExactly 'alpha'
+    }
+
+    It 'RED: the identical request that follows is a cache hit that says degraded' {
+        [bool](Get-Prop $script:CsSecond 'cached') | Should -BeTrue
+        [string](Get-Prop $script:CsSecond 'path') | Should -BeExactly 'cache-hit'
+        [string](Get-Prop $script:CsSecond 'status') | Should -BeExactly 'degraded'
+        (Get-LspDoubleMessages $script:CsSecond) | Should -BeExactly 'alpha'
+    }
+
+    It 'stopped exactly the two processes it started, and both are gone' {
+        $script:CsStop.DaemonGone | Should -BeTrue
+        $script:CsStop.DoubleGone | Should -BeTrue
+    }
+}
+
+Describe 'ER3 cache -- a hit returns the completed analysis, not a later publication (dispatch 000315, ER3 cache-identity)' {
+    # RED at base: the hit returned the live publication slot, so a publication that arrived after
+    # the analysis completed -- unsolicited, or provoked by a semantic query re-sending the document --
+    # was served as the cached analysis of content it never analyzed.
+    BeforeAll {
+        $script:CiCtx = New-LspDoubleRoot -Scenario @{
+            versionTag = $true
+            publish    = @(
+                @{ delayMs = 50; tag = '' },
+                @{ delayMs = 2500; tag = 'late-'; on = 'open'; uriContains = 'late.ps1' }
+            )
+        }
+        $script:CiCtx = Start-LspDoubleDaemon -Ctx $script:CiCtx -PluginRoot $script:PluginRoot
+        $script:CiState = Wait-LspDoubleSessionState -Ctx $script:CiCtx -States @('ready', 'unavailable')
+
+        # (a) An unsolicited second publication, 2.5 s after the open the first pass completed on.
+        $script:CiLate = New-LspDoubleDocument -Ctx $script:CiCtx -Name 'late.ps1' -Text ("Write-Output 1 # DOUBLE-DIAG:alpha`n")
+        $script:CiLateFirst = Invoke-LspDoubleDiagnostics -Ctx $script:CiCtx -File $script:CiLate
+        $lateUri = [regex]::Escape('publishDiagnostics ' + (ConvertTo-FileUri $script:CiLate) + ' ')
+        $script:CiLatePublishes = Wait-LspDoubleDaemonLog -Ctx $script:CiCtx -Pattern $lateUri -Count 2 -TimeoutMs 20000
+        $script:CiLateSecond = Invoke-LspDoubleDiagnostics -Ctx $script:CiCtx -File $script:CiLate
+
+        # (b) A semantic query re-sends the document (didChange, version 1); the stand-in publishes for it.
+        $script:CiQuery = New-LspDoubleDocument -Ctx $script:CiCtx -Name 'requery.ps1' -Text ("Write-Output 1 # DOUBLE-DIAG:beta`n")
+        $script:CiQueryFirst = Invoke-LspDoubleDiagnostics -Ctx $script:CiCtx -File $script:CiQuery
+        $script:CiQueryAnswer = Invoke-DaemonRequest -PipeName $script:CiCtx.Pipe -Request @{
+            action = 'query'; op = 'documentSymbol'; file = $script:CiQuery }
+        $queryUri = [regex]::Escape('publishDiagnostics ' + (ConvertTo-FileUri $script:CiQuery) + ' ')
+        $script:CiQueryPublishes = Wait-LspDoubleDaemonLog -Ctx $script:CiCtx -Pattern $queryUri -Count 2 -TimeoutMs 20000
+        $script:CiQuerySecond = Invoke-LspDoubleDiagnostics -Ctx $script:CiCtx -File $script:CiQuery
+
+        $script:CiStop = Stop-LspDoubleDaemon -Ctx $script:CiCtx
+    }
+    AfterAll { Remove-LspDoubleRoot -Ctx $script:CiCtx }
+
+    It 'the first pass on each document completed on the first publication' {
+        $script:CiState | Should -BeExactly 'ready'
+        [bool](Get-Prop $script:CiLateFirst 'cached') | Should -BeFalse
+        (Get-LspDoubleMessages $script:CiLateFirst) | Should -BeExactly 'alpha@v0'
+        [bool](Get-Prop $script:CiQueryFirst 'cached') | Should -BeFalse
+        (Get-LspDoubleMessages $script:CiQueryFirst) | Should -BeExactly 'beta@v0'
+    }
+
+    It 'the daemon took in the second publication for each document before the identical request (the scenario landed)' {
+        $script:CiLatePublishes | Should -BeGreaterOrEqual 2
+        $script:CiQueryPublishes | Should -BeGreaterOrEqual 2
+        [bool](Get-Prop $script:CiQueryAnswer 'ok') | Should -BeTrue
+    }
+
+    It 'RED: after an unsolicited later publication, the identical request returns the completed analysis records' {
+        [bool](Get-Prop $script:CiLateSecond 'cached') | Should -BeTrue
+        (Get-LspDoubleMessages $script:CiLateSecond) | Should -BeExactly 'alpha@v0'
+    }
+
+    It 'RED: after a semantic query re-sent the document, the identical request returns the completed analysis records' {
+        [bool](Get-Prop $script:CiQuerySecond 'cached') | Should -BeTrue
+        (Get-LspDoubleMessages $script:CiQuerySecond) | Should -BeExactly 'beta@v0'
+    }
+
+    It 'stopped exactly the two processes it started, and both are gone' {
+        $script:CiStop.DaemonGone | Should -BeTrue
+        $script:CiStop.DoubleGone | Should -BeTrue
+    }
+}
+
+Describe 'ER3 cache -- after a pass that did not settle, content analyzed before returns its own analysis (dispatch 000315, ER3 cache-revert)' {
+    # RED at base: a pass that did not settle refilled the publication slot EMPTY while the hash of the
+    # earlier settled pass stayed recorded, so going back to that earlier content was a cache hit on the
+    # empty slot -- zero records and no status, a clean answer for content that has a finding.
+    BeforeAll {
+        # The stand-in publishes for an OPEN and never for a change, so the change below cannot settle.
+        $script:CrCtx = New-LspDoubleRoot -Scenario @{ publish = @(@{ delayMs = 50; tag = ''; on = 'open' }) }
+        $script:CrCtx = Start-LspDoubleDaemon -Ctx $script:CrCtx -PluginRoot $script:PluginRoot
+        $script:CrState = Wait-LspDoubleSessionState -Ctx $script:CrCtx -States @('ready', 'unavailable')
+        $script:CrFirstText = "Write-Output 1 # DOUBLE-DIAG:alpha`n"
+        $script:CrDoc = New-LspDoubleDocument -Ctx $script:CrCtx -Name 'revert.ps1' -Text $script:CrFirstText
+        $script:CrFirst = Invoke-LspDoubleDiagnostics -Ctx $script:CrCtx -File $script:CrDoc
+        [System.IO.File]::WriteAllText($script:CrDoc, "Write-Output 2 # DOUBLE-DIAG:beta`n", (New-Object System.Text.UTF8Encoding($false)))
+        $script:CrChanged = Invoke-LspDoubleDiagnostics -Ctx $script:CrCtx -File $script:CrDoc
+        [System.IO.File]::WriteAllText($script:CrDoc, $script:CrFirstText, (New-Object System.Text.UTF8Encoding($false)))
+        $script:CrBack = Invoke-LspDoubleDiagnostics -Ctx $script:CrCtx -File $script:CrDoc
+        $script:CrStop = Stop-LspDoubleDaemon -Ctx $script:CrCtx
+    }
+    AfterAll { Remove-LspDoubleRoot -Ctx $script:CrCtx }
+
+    It 'the first content settled, and the change to other content did not (the scenario landed)' {
+        $script:CrState | Should -BeExactly 'ready'
+        @($script:CrFirst.PSObject.Properties.Name) | Should -Not -Contain 'status'
+        (Get-LspDoubleMessages $script:CrFirst) | Should -BeExactly 'alpha'
+        [string](Get-Prop $script:CrChanged 'status') | Should -BeExactly 'incomplete'
+    }
+
+    It 'RED: back on the first content, the hit returns that analysis records -- not an empty, clean set' {
+        [bool](Get-Prop $script:CrBack 'cached') | Should -BeTrue
+        @($script:CrBack.PSObject.Properties.Name) | Should -Not -Contain 'status'
+        (Get-LspDoubleMessages $script:CrBack) | Should -BeExactly 'alpha'
+    }
+
+    It 'stopped exactly the two processes it started, and both are gone' {
+        $script:CrStop.DaemonGone | Should -BeTrue
+        $script:CrStop.DoubleGone | Should -BeTrue
+    }
+}
+
+Describe 'ER3 cache -- a pass that began with an earlier event unanswered is never stored (dispatch 000315, ER3 cache-stale)' {
+    # Review finding R1. PSES publishes without a document version, so the late answer to EARLIER text can land in a
+    # later pass's window and be taken for its answer -- pre-existing, and the served answer is unchanged here. What
+    # must not happen is that the cache keeps it: at 06208ab that pass was stored under the NEW text's hash, and every
+    # identical request was served the earlier text's records (RED, measured there). Now a pass that begins while an
+    # earlier event for the document is unanswered is not stored, and caching resumes once the document is quiet.
+    # The stand-in answers the open 7000 ms late (past the 5000 ms cap) and each change 3000 ms late.
+    BeforeAll {
+        $script:SxCtx = New-LspDoubleRoot -Scenario @{
+            versionTag = $true
+            publish    = @(
+                @{ delayMs = 7000; tag = ''; on = 'open'; uriContains = 'stale.ps1' },
+                @{ delayMs = 3000; tag = ''; on = 'change'; uriContains = 'stale.ps1' },
+                @{ delayMs = 50; tag = ''; uriContains = '__warmup__' })
+        }
+        $script:SxCtx = Start-LspDoubleDaemon -Ctx $script:SxCtx -PluginRoot $script:PluginRoot
+        $script:SxState = Wait-LspDoubleSessionState -Ctx $script:SxCtx -States @('ready', 'unavailable')
+        $script:SxDoc = New-LspDoubleDocument -Ctx $script:SxCtx -Name 'stale.ps1' -Text ("Write-Output 1 # DOUBLE-DIAG:alpha`n")
+        $script:Sx1 = Invoke-LspDoubleDiagnostics -Ctx $script:SxCtx -File $script:SxDoc
+        [System.IO.File]::WriteAllText($script:SxDoc, "Write-Output 2 # DOUBLE-DIAG:beta`n", (New-Object System.Text.UTF8Encoding($false)))
+        $script:Sx2 = Invoke-LspDoubleDiagnostics -Ctx $script:SxCtx -File $script:SxDoc
+        $script:Sx3 = Invoke-LspDoubleDiagnostics -Ctx $script:SxCtx -File $script:SxDoc
+        # Let every outstanding answer arrive; the document is then quiet, and the next settled pass is stored.
+        Start-Sleep -Milliseconds 4000
+        $script:Sx4 = Invoke-LspDoubleDiagnostics -Ctx $script:SxCtx -File $script:SxDoc
+        $script:Sx5 = Invoke-LspDoubleDiagnostics -Ctx $script:SxCtx -File $script:SxDoc
+        $script:SxStop = Stop-LspDoubleDaemon -Ctx $script:SxCtx
+        $script:SxLog = Read-LspDoubleDaemonLog -Ctx $script:SxCtx
+    }
+    AfterAll { Remove-LspDoubleRoot -Ctx $script:SxCtx }
+
+    It 'the race formed: the open went unanswered within the cap, and the next pass took its late answer (pre-existing, served as before)' {
+        $script:SxState | Should -BeExactly 'ready'
+        [string](Get-Prop $script:Sx1 'status') | Should -BeExactly 'incomplete'
+        (Get-LspDoubleMessages $script:Sx2) | Should -BeExactly 'alpha@v0'
+    }
+
+    It 'RED at 06208ab: that pass is not stored, and the identical request is not served the earlier text answer' {
+        $script:SxLog | Should -Match ([regex]::Escape('not cached: 1 earlier event(s) for this document were unanswered when the pass began'))
+        [bool](Get-Prop $script:Sx3 'cached') | Should -BeFalse
+        (Get-LspDoubleMessages $script:Sx3) | Should -Match '^beta@v'
+    }
+
+    It 'once the document is quiet, a settled pass is stored again and its identical request is a hit' {
+        [bool](Get-Prop $script:Sx4 'cached') | Should -BeFalse
+        (Get-LspDoubleMessages $script:Sx4) | Should -Match '^beta@v'
+        [bool](Get-Prop $script:Sx5 'cached') | Should -BeTrue
+        (Get-LspDoubleMessages $script:Sx5) | Should -BeExactly (Get-LspDoubleMessages $script:Sx4)
+    }
+
+    It 'stopped exactly the two processes it started, and both are gone' {
+        $script:SxStop.DaemonGone | Should -BeTrue
+        $script:SxStop.DoubleGone | Should -BeTrue
+    }
+}
+
+Describe 'ER3 settle -- settled means the quiet window was seen before the cap (dispatch 000315, ER3 settle)' {
+    # RED at base: Get-Diagnostics discarded Invoke-LspPump's verdict and called a pass settled when
+    # any publication existed, so a publication that arrived with less than the quiet window left
+    # before the cap was served as a settled, ok answer -- and cached.
+    # The shipped timing constants (SettleMs 600, MaxWaitMs 5000). The stand-in publishes 4700 ms
+    # after the open: inside the cap, with only 300 ms of the 600 ms quiet window left. A publication
+    # that slipped past the cap would still be 'incomplete', so the head case cannot pass for the
+    # wrong reason; the log line naming the cause proves the publication was held when the cap came.
+    BeforeAll {
+        $script:StCtx = New-LspDoubleRoot -Scenario @{ publish = @(
+                @{ delayMs = 4700; tag = ''; uriContains = 'late-publish.ps1' },
+                @{ delayMs = 50; tag = ''; uriContains = 'quiet.ps1' },
+                @{ delayMs = 50; tag = ''; uriContains = '__warmup__' }) }
+        $script:StCtx = Start-LspDoubleDaemon -Ctx $script:StCtx -PluginRoot $script:PluginRoot
+        $script:StState = Wait-LspDoubleSessionState -Ctx $script:StCtx -States @('ready', 'unavailable')
+        $script:StLate = New-LspDoubleDocument -Ctx $script:StCtx -Name 'late-publish.ps1' -Text ("Write-Output 1 # DOUBLE-DIAG:alpha`n")
+        $script:StQuiet = New-LspDoubleDocument -Ctx $script:StCtx -Name 'quiet.ps1' -Text ("Write-Output 1 # DOUBLE-DIAG:beta`n")
+        $script:StLateFirst = Invoke-LspDoubleDiagnostics -Ctx $script:StCtx -File $script:StLate
+        $script:StLateSecond = Invoke-LspDoubleDiagnostics -Ctx $script:StCtx -File $script:StLate
+        $script:StQuietFirst = Invoke-LspDoubleDiagnostics -Ctx $script:StCtx -File $script:StQuiet
+        $script:StQuietSecond = Invoke-LspDoubleDiagnostics -Ctx $script:StCtx -File $script:StQuiet
+        $script:StStop = Stop-LspDoubleDaemon -Ctx $script:StCtx
+        $script:StLog = Read-LspDoubleDaemonLog -Ctx $script:StCtx
+    }
+    AfterAll { Remove-LspDoubleRoot -Ctx $script:StCtx }
+
+    It 'RED: a publication with no quiet window before the cap is incomplete, by the existing token' {
+        $script:StState | Should -BeExactly 'ready'
+        [bool](Get-Prop $script:StLateFirst 'ok') | Should -BeTrue
+        [string](Get-Prop $script:StLateFirst 'status') | Should -BeExactly 'incomplete'
+        @(Get-Prop $script:StLateFirst 'diagnostics' | Where-Object { $null -ne $_ }).Count | Should -Be 0
+        $script:StLog | Should -Match ('analysis did not settle \(cause=no-quiet-window\) -> incomplete: \S*' + [regex]::Escape('late-publish.ps1'))
+    }
+
+    It 'RED: nothing is cached -- the identical request is analyzed again rather than served from the cache' {
+        [bool](Get-Prop $script:StLateSecond 'cached') | Should -BeFalse
+        [string](Get-Prop $script:StLateSecond 'path') | Should -BeExactly 'daemon-analyze'
+        [string](Get-Prop $script:StLateSecond 'status') | Should -BeExactly 'incomplete'
+    }
+
+    It 'CONTROL: a publication followed by the quiet window is settled, and its identical request is a hit' {
+        [bool](Get-Prop $script:StQuietFirst 'ok') | Should -BeTrue
+        @($script:StQuietFirst.PSObject.Properties.Name) | Should -Not -Contain 'status'
+        (Get-LspDoubleMessages $script:StQuietFirst) | Should -BeExactly 'beta'
+        [bool](Get-Prop $script:StQuietSecond 'cached') | Should -BeTrue
+        (Get-LspDoubleMessages $script:StQuietSecond) | Should -BeExactly 'beta'
+    }
+
+    It 'stopped exactly the two processes it started, and both are gone' {
+        $script:StStop.DaemonGone | Should -BeTrue
+        $script:StStop.DoubleGone | Should -BeTrue
+    }
+}
+
+Describe 'ER3 settle -- a scan reports such a file not analyzed, with the existing reason (dispatch 000315, ER3 settle-scan)' {
+    # The REAL scripts/lsp-scan.ps1, run as a child of this test under this host, with its data root
+    # pointed at the stand-in's. The scan's own daemon settle cap is 15000 ms (Start-ScanDaemon), so
+    # the stand-in publishes at 14700 ms -- inside the cap, 300 ms short of the quiet window.
+    # SessionStart runs ensure-pses.ps1 and ensure-pssa.ps1 in that root first; both are given their
+    # no-op fast path there so neither touches the stand-in or the network: the PSES pin marker beside
+    # the stand-in's start script, and a copy of the PSScriptAnalyzer the integration suite's
+    # provisioned root holds (provisioned here exactly as the semantic-query block does).
+    BeforeAll {
+        $shared = if (-not [string]::IsNullOrWhiteSpace($env:PSLS_TEST_DATA_DIR)) { $env:PSLS_TEST_DATA_DIR } else {
+            Join-Path ([System.IO.Path]::GetTempPath()) 'psls-pester-data' }
+        New-Item -ItemType Directory -Force -Path $shared | Out-Null
+        $prevData = $env:CLAUDE_PLUGIN_DATA
+        $env:CLAUDE_PLUGIN_DATA = $shared
+        try {
+            & pwsh -NoLogo -NoProfile -ExecutionPolicy Bypass -File (Join-Path $script:ScriptsDir 'ensure-pssa.ps1') 2>&1 | Out-Null
+        } finally { $env:CLAUDE_PLUGIN_DATA = $prevData }
+
+        $script:SsCtx = New-LspDoubleRoot -Scenario @{ publish = @(
+                @{ delayMs = 14700; tag = ''; uriContains = 'scanned.ps1' },
+                @{ delayMs = 50; tag = ''; uriContains = '__warmup__' }) }
+        $tagMatch = [regex]::Match([System.IO.File]::ReadAllText((Join-Path $script:ScriptsDir 'ensure-pses.ps1')), '(?m)^\$PsesTag\s*=\s*''([^'']+)''')
+        $script:SsTag = $tagMatch.Groups[1].Value
+        [System.IO.File]::WriteAllText((Join-Path $script:SsCtx.Root ('pses-' + $script:SsTag + '.ok')), 'lsp-double')
+        Remove-Item -LiteralPath (Join-Path $script:SsCtx.Root 'modules') -Recurse -Force
+        Copy-Item -LiteralPath (Join-Path $shared 'modules') -Destination (Join-Path $script:SsCtx.Root 'modules') -Recurse -Force
+        $script:SsDoc = New-LspDoubleDocument -Ctx $script:SsCtx -Name 'scanned.ps1' -Text ("Write-Output 1 # DOUBLE-DIAG:alpha`n")
+        $script:SsSarif = Join-Path $script:SsCtx.Root 'scan.sarif'
+
+        $psi = New-Object System.Diagnostics.ProcessStartInfo
+        $psi.FileName = Get-LspDoubleHost
+        $psi.UseShellExecute = $false
+        $psi.RedirectStandardInput = $true
+        $psi.RedirectStandardOutput = $true
+        $psi.RedirectStandardError = $true
+        $psi.CreateNoWindow = $true
+        Add-ProcessArguments $psi @('-NoLogo', '-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', (Join-Path $script:ScriptsDir 'lsp-scan.ps1'),
+            $script:SsCtx.DocsDir, '-Format', 'sarif', '-OutputPath', $script:SsSarif, '-PsHost', (Get-LspDoubleHost))
+        $psi.EnvironmentVariables['CLAUDE_PLUGIN_DATA'] = $script:SsCtx.Root
+        foreach ($k in @($psi.EnvironmentVariables.Keys)) {
+            if ([string]$k -like 'CLAUDE_PLUGIN_OPTION_*') { $psi.EnvironmentVariables.Remove([string]$k) }
+        }
+        $p = [System.Diagnostics.Process]::Start($psi)
+        $p.StandardInput.Close()
+        $so = $p.StandardOutput.ReadToEndAsync()
+        $se = $p.StandardError.ReadToEndAsync()
+        $script:SsExited = $p.WaitForExit(180000)
+        if (-not $script:SsExited) { try { $p.Kill() } catch { } }
+        [void]$so.Wait(5000); [void]$se.Wait(5000)
+        $script:SsExit = if ($script:SsExited) { $p.ExitCode } else { -1 }
+        $script:SsErr = [string]$se.Result
+        $script:SsDoc2 = $null
+        if (Test-Path -LiteralPath $script:SsSarif) { $script:SsDoc2 = [System.IO.File]::ReadAllText($script:SsSarif) | ConvertFrom-Json }
+        $script:SsEvents = @(Read-LspDoubleEvents -Ctx $script:SsCtx)
+        # The scan stops the daemon it started; the stand-in exits with it. Proven, not assumed.
+        $script:SsDoublePid = 0
+        if (Test-Path -LiteralPath $script:SsCtx.PidPath) { $script:SsDoublePid = [int]([System.IO.File]::ReadAllText($script:SsCtx.PidPath).Trim()) }
+        $sw = [System.Diagnostics.Stopwatch]::StartNew()
+        while ($sw.ElapsedMilliseconds -lt 15000 -and (Test-LspDoubleProcessAlive -ProcessIdValue $script:SsDoublePid)) { Start-Sleep -Milliseconds 200 }
+        $script:SsDoubleGone = -not (Test-LspDoubleProcessAlive -ProcessIdValue $script:SsDoublePid)
+        $script:SsDaemonsLeft = @(Get-IntegrationDaemonLeak | Where-Object { [string]$_.DataRoot -eq [string]$script:SsCtx.Root }).Count
+    }
+    AfterAll { Remove-LspDoubleRoot -Ctx $script:SsCtx }
+
+    It 'the scan ran against the stand-in, which published once for the file' {
+        $script:SsExited | Should -BeTrue
+        $script:SsDoc2 | Should -Not -BeNullOrEmpty -Because ('lsp-scan stderr: ' + $script:SsErr)
+        @($script:SsEvents | Where-Object { [string](Get-Prop $_ 'dir') -eq 'send' -and [string](Get-Prop $_ 'method') -eq 'textDocument/publishDiagnostics' -and
+                [string](Get-Prop $_ 'uri') -match 'scanned\.ps1$' }).Count | Should -BeGreaterThan 0
+    }
+
+    It 'RED: the scan reports the file NOT analyzed, with the existing reason analysis-not-settled' {
+        $inv = @($script:SsDoc2.runs[0].invocations)[0]
+        [bool](Get-Prop $inv 'executionSuccessful') | Should -BeFalse
+        $notes = @(@(Get-Prop $inv 'toolExecutionNotifications') | Where-Object { [string](Get-Prop (Get-Prop $_ 'message') 'text') -match 'scanned\.ps1' })
+        $notes.Count | Should -Be 1
+        @(Get-Prop (Get-Prop $notes[0] 'properties') 'reasons') | Should -Contain 'analysis-not-settled'
+        $script:SsErr | Should -Match 'could NOT be analyzed'
+    }
+
+    It 'the scan left no daemon and no server running from this root' {
+        $script:SsDoublePid | Should -BeGreaterThan 0
+        $script:SsDoubleGone | Should -BeTrue
+        $script:SsDaemonsLeft | Should -Be 0
+    }
+}
+
+Describe 'ER3 identity -- one document, one key; two documents, two keys (dispatch 000315, ER3 identity-key)' {
+    # PURE: ConvertTo-UriKey and New-UriKeyMap with the platform INJECTED (-OnWindows), so both arms
+    # run on every host. Ruling ER3-R6: on Windows the key folds case, as it always did; elsewhere it
+    # is the URI as spelled, compared ordinally, except that a percent-escape's hex digits compare
+    # without regard to case and a Windows drive letter in either case gives one key.
+    It 'on Windows, two URIs that differ only in case give ONE key' {
+        (ConvertTo-UriKey 'file:///C:/work/Foo.ps1' -OnWindows $true) |
+            Should -BeExactly (ConvertTo-UriKey 'file:///C:/work/foo.ps1' -OnWindows $true)
+    }
+
+    It 'elsewhere, two URIs that differ only in case give TWO keys' {
+        $a = ConvertTo-UriKey 'file:///home/u/Foo.ps1' -OnWindows $false
+        $b = ConvertTo-UriKey 'file:///home/u/foo.ps1' -OnWindows $false
+        $a | Should -Not -BeExactly $b
+        $a | Should -BeExactly 'file:///home/u/Foo.ps1'
+        $b | Should -BeExactly 'file:///home/u/foo.ps1'
+    }
+
+    It 'a Windows drive letter in either case gives one key, on both platforms' {
+        foreach ($w in @($true, $false)) {
+            (ConvertTo-UriKey 'file:///C:/work/a.ps1' -OnWindows $w) |
+                Should -BeExactly (ConvertTo-UriKey 'file:///c:/work/a.ps1' -OnWindows $w) -Because ('OnWindows=' + $w)
+        }
+    }
+
+    It 'elsewhere, the hex digits of a percent-escape compare without regard to case -- and nothing else does' {
+        $a = ConvertTo-UriKey 'file:///home/u/a%20b/caf%C3%A9.ps1' -OnWindows $false
+        $b = ConvertTo-UriKey 'file:///home/u/a%20b/caf%c3%a9.ps1' -OnWindows $false
+        $a | Should -BeExactly $b
+        $a | Should -BeExactly 'file:///home/u/a%20b/caf%C3%A9.ps1'
+        # The letters around an escape keep their case.
+        (ConvertTo-UriKey 'file:///home/u/CAF%c3%a9.ps1' -OnWindows $false) | Should -BeExactly 'file:///home/u/CAF%C3%A9.ps1'
+        (ConvertTo-UriKey 'file:///home/u/CAF%c3%a9.ps1' -OnWindows $false) |
+            Should -Not -BeExactly (ConvertTo-UriKey 'file:///home/u/caf%c3%a9.ps1' -OnWindows $false)
+    }
+
+    It 'on Windows the key is the whole URI lower-cased, exactly as before' {
+        (ConvertTo-UriKey 'file:///C:/Work/Caf%C3%A9 X.ps1' -OnWindows $true) | Should -BeExactly 'file:///c:/work/caf%c3%a9 x.ps1'
+    }
+
+    It 'with no -OnWindows, the key follows the platform this host runs on' {
+        foreach ($u in @('file:///C:/Work/Foo.ps1', 'file:///home/u/Foo%c3%a9.ps1')) {
+            (ConvertTo-UriKey $u) | Should -BeExactly (ConvertTo-UriKey $u -OnWindows (Test-OnWindows))
+        }
+    }
+
+    It 'the maps: on Windows keys that differ only in case meet; elsewhere they stay two entries' {
+        $w = New-UriKeyMap -OnWindows $true
+        $w['file:///x/Foo.ps1'] = 1
+        $w.ContainsKey('file:///x/foo.ps1') | Should -BeTrue
+        $p = New-UriKeyMap -OnWindows $false
+        $p['file:///x/Foo.ps1'] = 1
+        $p['file:///x/foo.ps1'] = 2
+        $p.Count | Should -Be 2
+        $p.ContainsKey('file:///x/FOO.ps1') | Should -BeFalse
+        $p['file:///x/Foo.ps1'] | Should -Be 1
+    }
+
+    It 'RED CONTROL: the rule the daemon used everywhere before -- the Windows arm -- gives the two files one entry' {
+        # Off Windows the base daemon keyed through ToLowerInvariant into a PowerShell @{}: exactly the
+        # Windows arm. Applied to two POSIX files that differ only in case, it yields one entry.
+        $m = New-UriKeyMap -OnWindows $true
+        $m[(ConvertTo-UriKey 'file:///home/u/Foo.ps1' -OnWindows $true)] = 'Foo'
+        $m[(ConvertTo-UriKey 'file:///home/u/foo.ps1' -OnWindows $true)] = 'foo'
+        $m.Count | Should -Be 1
+    }
+}
+
+Describe 'ER3 identity -- every map the daemon keys by document is built for its platform (dispatch 000315, ER3 identity-maps)' {
+    # A census over the daemon's AST, not a list: the variables that hold a document key are found
+    # (assigned from ConvertTo-UriKey), then every $script: map indexed by one of them, then every
+    # place that map is (re)built. Each must be built by New-UriKeyMap -- one @{} left anywhere is a
+    # map that folds case off Windows. RED CONTROL: the same census over the daemon with one of those
+    # builds put back to @{} reports it.
+    BeforeAll {
+        function Get-Er3UriMapCensus {
+            param([string] $Text)
+            $ast = [System.Management.Automation.Language.Parser]::ParseInput($Text, [ref]$null, [ref]$null)
+            $assigns = @($ast.FindAll({ param($n) $n -is [System.Management.Automation.Language.AssignmentStatementAst] }, $true))
+            $keyVars = @{}
+            foreach ($a in $assigns) {
+                if ($a.Left -isnot [System.Management.Automation.Language.VariableExpressionAst]) { continue }
+                $cmd = $a.Right.Find({ param($n) $n -is [System.Management.Automation.Language.CommandAst] -and
+                        $n.GetCommandName() -eq 'ConvertTo-UriKey' }, $true)
+                if ($null -ne $cmd) { $keyVars[$a.Left.VariablePath.UserPath] = $true }
+            }
+            $maps = @{}
+            # A document key is a variable assigned from ConvertTo-UriKey, or the call itself inline (review R6). A key
+            # handed in through a parameter, or a map local to a function, is beyond this census -- see docs/DEV_NOTES.md.
+            $isKey = { param($e)
+                if ($null -eq $e) { return $false }
+                if (($e -is [System.Management.Automation.Language.VariableExpressionAst]) -and $keyVars.ContainsKey($e.VariablePath.UserPath)) { return $true }
+                return ($null -ne $e.Find({ param($n) $n -is [System.Management.Automation.Language.CommandAst] -and $n.GetCommandName() -eq 'ConvertTo-UriKey' }, $true))
+            }
+            foreach ($ix in @($ast.FindAll({ param($n) $n -is [System.Management.Automation.Language.IndexExpressionAst] }, $true))) {
+                if ($ix.Target -is [System.Management.Automation.Language.VariableExpressionAst] -and $ix.Target.VariablePath.IsScript -and (& $isKey $ix.Index)) {
+                    $maps[(([string]$ix.Target.VariablePath.UserPath) -replace '^script:', '')] = $true
+                }
+            }
+            foreach ($im in @($ast.FindAll({ param($n) $n -is [System.Management.Automation.Language.InvokeMemberExpressionAst] }, $true))) {
+                # A call with no arguments has Arguments = $null, and @($null).Count is 1 -- test for $null.
+                if ($im.Expression -is [System.Management.Automation.Language.VariableExpressionAst] -and $im.Expression.VariablePath.IsScript -and
+                    $null -ne $im.Arguments -and $im.Arguments.Count -ge 1 -and (& $isKey $im.Arguments[0])) {
+                    $maps[(([string]$im.Expression.VariablePath.UserPath) -replace '^script:', '')] = $true
+                }
+            }
+            $builds = @()
+            foreach ($a in $assigns) {
+                if ($a.Left -isnot [System.Management.Automation.Language.VariableExpressionAst]) { continue }
+                if (-not $a.Left.VariablePath.IsScript) { continue }
+                $name = ([string]$a.Left.VariablePath.UserPath) -replace '^script:', ''
+                if (-not $maps.ContainsKey($name)) { continue }
+                $builds += [pscustomobject]@{ Map = $name; Rhs = $a.Right.Extent.Text.Trim(); Line = $a.Extent.StartLineNumber }
+            }
+            return [pscustomobject]@{
+                KeyVars    = @($keyVars.Keys | Sort-Object)
+                Maps       = @($maps.Keys | Sort-Object)
+                Builds     = $builds
+                Violations = @($builds | Where-Object { $_.Rhs -ne 'New-UriKeyMap' })
+            }
+        }
+        $script:ImText = [System.IO.File]::ReadAllText((Join-Path $script:ScriptsDir 'pses-daemon.ps1'))
+        $script:ImCensus = Get-Er3UriMapCensus -Text $script:ImText
+    }
+
+    It 'the census found the document keys and the maps they index (it cannot pass vacuously)' {
+        @($script:ImCensus.KeyVars) | Should -Contain 'key'
+        foreach ($m in @('diag', 'openDocs', 'analysisCache', 'lastSurfaced')) { @($script:ImCensus.Maps) | Should -Contain $m }
+        @($script:ImCensus.Builds).Count | Should -BeGreaterOrEqual 7 -Because 'four maps at load, three rebuilt on a PSES respawn'
+    }
+
+    It 'every build of every such map is New-UriKeyMap' {
+        @($script:ImCensus.Violations | ForEach-Object { $_.Map + '@' + $_.Line + '=' + $_.Rhs }) -join '; ' | Should -BeExactly ''
+    }
+
+    It 'RED CONTROL: one build put back to @{} is reported' {
+        $anchor = '$script:openDocs  = New-UriKeyMap'
+        ([regex]::Matches($script:ImText, [regex]::Escape($anchor))).Count | Should -Be 1
+        $mutant = Get-Er3UriMapCensus -Text ($script:ImText.Replace($anchor, '$script:openDocs  = @{}'))
+        @($mutant.Violations).Count | Should -Be 1
+        $mutant.Violations[0].Map | Should -BeExactly 'openDocs'
+    }
+
+    It 'RED CONTROL: a new map built from @{} and indexed by an inline ConvertTo-UriKey call is reported too (review R6)' {
+        $extra = "`n`$script:er3InlineProbe = @{}`nfunction Set-Er3InlineProbe([string]`$uri) { `$script:er3InlineProbe[(ConvertTo-UriKey `$uri)] = 1 }`n"
+        $mutant = Get-Er3UriMapCensus -Text ($script:ImText + $extra)
+        @($mutant.Violations | ForEach-Object { $_.Map }) | Should -Contain 'er3InlineProbe'
+    }
+}
+
+Describe 'ER3 identity -- Foo.ps1 and foo.ps1 are two documents where the filesystem tells them apart (dispatch 000315, ER3 identity-case)' {
+    # Through the REAL daemon. Runs where the filesystem under the OS temp directory is case-sensitive
+    # (the Linux CI legs); skips, saying why, where it folds case (Windows, and macOS by default) --
+    # there Foo.ps1 and foo.ps1 are one file and the question does not arise.
+    # At base (finding ER-F09, as charted -- NOT measured by this leg: no case-sensitive filesystem was at hand,
+    # and CI runs the head only) the folded key sends foo.ps1 a didChange for Foo.ps1's open
+    # document and shares one cache entry between them.
+    BeforeAll {
+        $probe = Join-Path ([System.IO.Path]::GetTempPath()) ('psls-er3case-' + [guid]::NewGuid().ToString('N').Substring(0, 8))
+        New-Item -ItemType Directory -Force -Path $probe | Out-Null
+        try {
+            [System.IO.File]::WriteAllText((Join-Path $probe 'CaseProbe.tmp'), 'x')
+            $script:IcFolds = Test-Path -LiteralPath (Join-Path $probe 'caseprobe.tmp')
+        } finally { Remove-Item -LiteralPath $probe -Recurse -Force -ErrorAction SilentlyContinue }
+        $script:IcReason = 'the filesystem under the OS temp directory folds case here, so Foo.ps1 and foo.ps1 are one file'
+        $script:IcCtx = $null
+        if (-not $script:IcFolds) {
+            $script:IcCtx = New-LspDoubleRoot -Scenario @{ publish = @(@{ delayMs = 50; tag = '' }) }
+            $script:IcCtx = Start-LspDoubleDaemon -Ctx $script:IcCtx -PluginRoot $script:PluginRoot
+            $script:IcState = Wait-LspDoubleSessionState -Ctx $script:IcCtx -States @('ready', 'unavailable')
+            $script:IcUpper = New-LspDoubleDocument -Ctx $script:IcCtx -Name 'Foo.ps1' -Text ("Write-Output 1 # DOUBLE-DIAG:upper`n")
+            $script:IcLower = New-LspDoubleDocument -Ctx $script:IcCtx -Name 'foo.ps1' -Text ("Write-Output 2 # DOUBLE-DIAG:lower`n")
+            $script:IcU1 = Invoke-LspDoubleDiagnostics -Ctx $script:IcCtx -File $script:IcUpper
+            $script:IcL1 = Invoke-LspDoubleDiagnostics -Ctx $script:IcCtx -File $script:IcLower
+            $script:IcU2 = Invoke-LspDoubleDiagnostics -Ctx $script:IcCtx -File $script:IcUpper
+            $script:IcL2 = Invoke-LspDoubleDiagnostics -Ctx $script:IcCtx -File $script:IcLower
+            $script:IcEvents = @(Read-LspDoubleEvents -Ctx $script:IcCtx)
+            $script:IcStop = Stop-LspDoubleDaemon -Ctx $script:IcCtx
+        }
+    }
+    AfterAll { if ($null -ne $script:IcCtx) { Remove-LspDoubleRoot -Ctx $script:IcCtx } }
+
+    It 'Foo.ps1 and foo.ps1 each get an open of their own, and neither is sent as a change to the other' {
+        if ($script:IcFolds) { Set-ItResult -Skipped -Because $script:IcReason; return }
+        $script:IcState | Should -BeExactly 'ready'
+        $docEvents = @($script:IcEvents | Where-Object { [string](Get-Prop $_ 'dir') -eq 'recv' -and
+                [string](Get-Prop $_ 'uri') -match '/(Foo|foo)\.ps1$' })
+        @($docEvents | Where-Object { [string](Get-Prop $_ 'method') -eq 'textDocument/didOpen' -and [string](Get-Prop $_ 'uri') -cmatch '/Foo\.ps1$' }).Count | Should -Be 1
+        @($docEvents | Where-Object { [string](Get-Prop $_ 'method') -eq 'textDocument/didOpen' -and [string](Get-Prop $_ 'uri') -cmatch '/foo\.ps1$' }).Count | Should -Be 1
+        @($docEvents | Where-Object { [string](Get-Prop $_ 'method') -eq 'textDocument/didChange' }).Count | Should -Be 0
+    }
+
+    It 'each gets its own diagnostics' {
+        if ($script:IcFolds) { Set-ItResult -Skipped -Because $script:IcReason; return }
+        (Get-LspDoubleMessages $script:IcU1) | Should -BeExactly 'upper'
+        (Get-LspDoubleMessages $script:IcL1) | Should -BeExactly 'lower'
+    }
+
+    It 'each gets its own cache entry -- the identical requests are both hits, with their own records' {
+        if ($script:IcFolds) { Set-ItResult -Skipped -Because $script:IcReason; return }
+        [bool](Get-Prop $script:IcU2 'cached') | Should -BeTrue
+        (Get-LspDoubleMessages $script:IcU2) | Should -BeExactly 'upper'
+        [bool](Get-Prop $script:IcL2 'cached') | Should -BeTrue
+        (Get-LspDoubleMessages $script:IcL2) | Should -BeExactly 'lower'
+    }
+
+    It 'stopped exactly the two processes it started, and both are gone' {
+        if ($script:IcFolds) { Set-ItResult -Skipped -Because $script:IcReason; return }
+        $script:IcStop.DaemonGone | Should -BeTrue
+        $script:IcStop.DoubleGone | Should -BeTrue
+    }
+}
+
+Describe 'ER3 identity -- CONTROL: a path with a space and a non-ASCII character still gets its diagnostics (dispatch 000315, ER3 identity-path)' {
+    # On every host. Two servers: the stand-in echoing every percent-escape with its hex digits in the
+    # OTHER case (a server is free to), and the real PowerShell Editor Services from the provisioned
+    # data root the integration suite uses. The second is the one that matters off Windows: it is
+    # what the real server echoes that the key must still meet.
+    BeforeAll {
+        $nonAscii = [string][char]0x00E9
+        $script:IpName = 'caf' + $nonAscii + ' x.ps1'
+
+        # (a) The stand-in, echoing hex in the other case.
+        $script:IpCtx = New-LspDoubleRoot -Scenario @{ echoUri = 'flip-hex'; publish = @(@{ delayMs = 50; tag = '' }) }
+        $script:IpCtx = Start-LspDoubleDaemon -Ctx $script:IpCtx -PluginRoot $script:PluginRoot
+        $script:IpState = Wait-LspDoubleSessionState -Ctx $script:IpCtx -States @('ready', 'unavailable')
+        $script:IpDoc = New-LspDoubleDocument -Ctx $script:IpCtx -Name ('a b/' + $script:IpName) -Text ("Write-Output 1 # DOUBLE-DIAG:spaced`n")
+        $script:IpResp = Invoke-LspDoubleDiagnostics -Ctx $script:IpCtx -File $script:IpDoc
+        $script:IpEvents = @(Read-LspDoubleEvents -Ctx $script:IpCtx)
+        $script:IpStop = Stop-LspDoubleDaemon -Ctx $script:IpCtx
+    }
+    AfterAll { Remove-LspDoubleRoot -Ctx $script:IpCtx }
+
+    It 'the stand-in echoed the URI with its escapes in the other case (the scenario landed)' {
+        $script:IpState | Should -BeExactly 'ready'
+        $sent = @($script:IpEvents | Where-Object { [string](Get-Prop $_ 'dir') -eq 'recv' -and [string](Get-Prop $_ 'method') -eq 'textDocument/didOpen' -and [string](Get-Prop $_ 'uri') -match 'caf' })
+        $pub = @($script:IpEvents | Where-Object { [string](Get-Prop $_ 'dir') -eq 'send' -and [string](Get-Prop $_ 'method') -eq 'textDocument/publishDiagnostics' -and [string](Get-Prop $_ 'uri') -match 'caf' })
+        $sent.Count | Should -Be 1
+        $pub.Count | Should -BeGreaterThan 0
+        [string](Get-Prop $sent[0] 'uri') | Should -Match '%20'
+        [string](Get-Prop $pub[0] 'uri') | Should -Not -BeExactly ([string](Get-Prop $sent[0] 'uri'))
+        [string](Get-Prop $pub[0] 'uri') | Should -Be ([string](Get-Prop $sent[0] 'uri')) -Because 'only the case of the hex digits differs'
+    }
+
+    It 'CONTROL: the document still receives its diagnostics' {
+        [bool](Get-Prop $script:IpResp 'ok') | Should -BeTrue
+        @($script:IpResp.PSObject.Properties.Name) | Should -Not -Contain 'status'
+        (Get-LspDoubleMessages $script:IpResp) | Should -BeExactly 'spaced'
+    }
+
+    It 'stopped exactly the two processes it started, and both are gone' {
+        $script:IpStop.DaemonGone | Should -BeTrue
+        $script:IpStop.DoubleGone | Should -BeTrue
+    }
+}
+
+Describe 'ER3 identity -- CONTROL: the real server still answers a path with a space and a non-ASCII character (dispatch 000315, ER3 identity-real)' {
+    # The real PowerShell Editor Services, from the provisioned data root the integration suite uses
+    # (PSLS_TEST_DATA_DIR, else psls-pester-data -- provisioned here exactly as the semantic-query
+    # integration block provisions it). Off Windows this is the case the key change could break: the
+    # key must meet whatever URI the real server echoes for a document it was opened under.
+    BeforeAll {
+        $script:IrShared = if (-not [string]::IsNullOrWhiteSpace($env:PSLS_TEST_DATA_DIR)) { $env:PSLS_TEST_DATA_DIR } else {
+            Join-Path ([System.IO.Path]::GetTempPath()) 'psls-pester-data' }
+        New-Item -ItemType Directory -Force -Path $script:IrShared | Out-Null
+        $prevData = $env:CLAUDE_PLUGIN_DATA
+        $env:CLAUDE_PLUGIN_DATA = $script:IrShared
+        try {
+            & pwsh -NoLogo -NoProfile -ExecutionPolicy Bypass -File (Join-Path $script:ScriptsDir 'ensure-pses.ps1') 2>&1 | Out-Null
+            & pwsh -NoLogo -NoProfile -ExecutionPolicy Bypass -File (Join-Path $script:ScriptsDir 'ensure-pssa.ps1') 2>&1 | Out-Null
+        } finally { $env:CLAUDE_PLUGIN_DATA = $prevData }
+        $script:IrDocsRoot = Join-Path ([System.IO.Path]::GetTempPath()) ('psls-er3-real-' + [guid]::NewGuid().ToString('N').Substring(0, 10))
+        New-Item -ItemType Directory -Force -Path $script:IrDocsRoot | Out-Null
+        Set-PslsOwnerMarker -DataRoot $script:IrDocsRoot -MintingFile 'tests/PowerShellLsp.DaemonAnswers.Tests.ps1'
+        $script:IrCtx = New-LspRealRoot -DataRoot $script:IrShared -DocsDir (Join-Path $script:IrDocsRoot 'a b')
+        $script:IrCtx = Start-LspDoubleDaemon -Ctx $script:IrCtx -PluginRoot $script:PluginRoot -ReadyTimeoutMs 60000
+        $script:IrState = Wait-LspDoubleSessionState -Ctx $script:IrCtx -States @('ready', 'unavailable') -TimeoutMs 90000
+        $script:IrDoc = New-LspDoubleDocument -Ctx $script:IrCtx -Name ('caf' + [string][char]0x00E9 + '.ps1') `
+            -Text ("function Frobnicate-Er3Target {`n    param([string]`$Name)`n    Get-Process -Name `$Name`n}`n")
+        $script:IrText = ''
+        $script:IrError = ''
+        try {
+            $script:IrText = Wait-DaemonDiagReady -GetDiag { (Invoke-LspDoubleDiagnostics -Ctx $script:IrCtx -File $script:IrDoc) | ConvertTo-Json -Compress -Depth 8 } `
+                -ReadyPattern 'PSUseApprovedVerbs' -Scenario 'er3-identity-real' -SessionId $script:IrCtx.Session -TimeoutMs 60000 -HardCapMs 120000
+        } catch { $script:IrError = $_.Exception.Message }
+        $script:IrStop = Stop-LspDoubleDaemon -Ctx $script:IrCtx
+    }
+    AfterAll {
+        # Safety net (review R8): if BeforeAll threw before its own stop, stop this daemon and its server now -- by the
+        # Process handle and the session record's pid, never by the shared root's name.
+        if ($null -ne $script:IrCtx -and $null -ne $script:IrCtx.Proc) { [void](Stop-LspDoubleDaemon -Ctx $script:IrCtx) }
+        Remove-PslsRootWithRetry -Path $script:IrDocsRoot
+    }
+
+    It 'the real server came up for this daemon' {
+        $script:IrState | Should -BeExactly 'ready'
+    }
+
+    It 'CONTROL: the real server diagnostics for a document under a b/caf(e-acute).ps1 reach it' {
+        $script:IrError | Should -BeExactly ''
+        $resp = $script:IrText | ConvertFrom-Json
+        [bool](Get-Prop $resp 'ok') | Should -BeTrue
+        @(@(Get-Prop $resp 'diagnostics') | ForEach-Object { [string](Get-Prop $_ 'code') }) | Should -Contain 'PSUseApprovedVerbs'
+    }
+
+    It 'stopped exactly the daemon it started and the server that daemon started, and both are gone' {
+        $script:IrStop.DoublePid | Should -BeGreaterThan 0 -Because 'the server pid comes from the daemon session record'
+        $script:IrStop.DaemonGone | Should -BeTrue
+        $script:IrStop.DoubleGone | Should -BeTrue
+    }
+}

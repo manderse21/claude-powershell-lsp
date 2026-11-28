@@ -140,17 +140,31 @@ $script:nextId    = 100
 $script:initDone  = $false
 # Per-URI: latest diagnostics records, last-publish time, a sequence stamp, and
 # the content hash that produced them (for coalescing) and open/version state.
-$script:diag      = @{}   # uri -> @{ records=@(); at=DateTime; seq=int }
-$script:openDocs  = @{}   # uri -> version int
-$script:lastHash  = @{}   # uri -> content hash string
+# EVERY MAP KEYED BY A DOCUMENT is built by New-UriKeyMap (dispatch 000315, ER3-R6; finding ER-F09):
+# on Windows the ordinary case-insensitive hashtable, as always; elsewhere an ORDINAL one, so two files
+# whose names differ only in case -- two files on a case-sensitive filesystem -- keep separate opens,
+# diagnostics and cache entries. The key itself comes from ConvertTo-UriKey (lib/lsp-common.ps1).
+$script:diag      = New-UriKeyMap   # uri -> @{ records=@(); at=DateTime; seq=int }
+$script:openDocs  = New-UriKeyMap   # uri -> version int
+# The completed analysis per document (dispatch 000315, ER3-R5): uri -> @{ hash; records; status } --
+# the content hash a SETTLED pass analyzed, the records it returned and the status it carried. A
+# cache hit serves exactly this, never the live publication slot above (which a later publication
+# for the same document overwrites).
+$script:analysisCache = New-UriKeyMap
+# Unanswered document events per document (dispatch 000315, review finding R1): uri -> how many didOpen/didChange the
+# daemon has sent for it that no publication has answered yet. PSES v4.6.0 publishes without a document version, so
+# a publication cannot say which text it answers, and an analysis still running for EARLIER text can land inside a
+# later pass's settle window and be taken for that pass's own answer (pre-existing). A pass that begins while this
+# count is above zero is therefore served as before but never stored as the completed analysis of its text.
+$script:unanswered = New-UriKeyMap
 # Closed-loop agentic correction (dispatch 000061, PL-4 slice 1): per-URI memory of what was
 # SURFACED last turn, so the NEXT edit turn can diff this pass against it and confirm a prior
 # finding CLEARED or escalate that it is STILL-PRESENT. uri-key -> @{ shapeHash -> @{ ruleId;
 # line; message; attempts } }. The daemon is the ONLY per-session-persistent component, so this
 # memory can only live here (the PostToolUse client is a fresh process per edit). NOT cleared on
 # a PSES respawn (Reset-PsesState) -- it tracks findings about the file, not PSES lifecycle state,
-# so a respawn must not wipe the closed-loop memory.
-$script:lastSurfaced = @{}
+# so a respawn must not wipe the closed-loop memory. Keyed by document, so built by New-UriKeyMap.
+$script:lastSurfaced = New-UriKeyMap
 # Per-rule lifecycle persistence (dispatch 000171 leg 2). ONE stamp per daemon process, so the
 # sibling log is one file per daemon run and therefore a member of a rolling family that
 # session-start.ps1's existing Invoke-LogSweep already trims to keepLastN. Computed once here
@@ -163,6 +177,7 @@ $script:lifecycleStamp = [DateTime]::Now.ToString('yyyyMMdd-HHmmss-fff')
 $script:lifecycleWarned = $false
 $script:respSeen  = @{}   # request id -> $true once a response arrives
 $script:respResult = @{}  # request id -> response result body (for codeAction)
+$script:respError = @{}   # request id -> the response's JSON-RPC error object, when it carried one (dispatch 000315)
 $script:reqId     = 1000  # monotonic id for daemon-initiated requests (codeAction)
 # PSScriptAnalyzerSettings honoring (000018): lazy-from-first-file. Resolve the
 # settings path ONCE on the first analyzed file, then lock -- PSES applies it
@@ -344,6 +359,8 @@ function Invoke-LspMessage([string]$body) {
             # Keep the raw diagnostics too: the codeAction enrichment pass replays
             # them as request context to fetch PSSA suggested corrections.
             $script:diag[$key] = @{ records = $records; raw = $rawDiags; at = (Get-Date); seq = ($script:nextId) }
+            # One publication answers one document event (review R1): the oldest still unanswered.
+            if ($script:unanswered.ContainsKey($key) -and [int]$script:unanswered[$key] -gt 0) { $script:unanswered[$key] = [int]$script:unanswered[$key] - 1 }
             Write-DLog ('publishDiagnostics ' + $uri + ' count=' + $records.Count)
         }
         return
@@ -354,7 +371,27 @@ function Invoke-LspMessage([string]$body) {
         # Capture the result body so request/response calls (codeAction) can read
         # it; previously a response was acknowledged but its payload discarded.
         $script:respResult[[string]$id] = (Get-Prop $msg 'result')
+        # A RESPONSE IS A RESULT OR AN ERROR (dispatch 000315, ER3, ruling ER3-R3; finding ER-F04).
+        # JSON-RPC answers a failed request with an `error` member and no `result`, so keeping only
+        # the result made every error read as a null result: a failed initialize was taken for a
+        # completed handshake, and a failed semantic query for an empty answer. The error is kept
+        # beside the result under the same id, so each caller can tell "nothing here" from "the
+        # server could not answer".
+        $err = Get-Prop $msg 'error'
+        if ($null -ne $err) { $script:respError[[string]$id] = $err }
+        elseif ($script:respError.ContainsKey([string]$id)) { $script:respError.Remove([string]$id) | Out-Null }
     }
+}
+
+function Format-LspResponseError {
+    # One wording for a JSON-RPC error object: 'server error <code>: <message>'. Read defensively --
+    # a server that sends a malformed error object still produces a line that says it failed.
+    param($ErrorObject)
+    $code = Get-Prop $ErrorObject 'code'
+    $codeText = if ($null -ne $code) { [string]$code } else { '(no code)' }
+    $message = [string](Get-Prop $ErrorObject 'message')
+    if ([string]::IsNullOrWhiteSpace($message)) { $message = '(no message)' }
+    return ('server error ' + $codeText + ': ' + (($message -replace "[`r`n`t]", ' ').Trim()))
 }
 
 function Invoke-LspPump {
@@ -518,8 +555,9 @@ function Invoke-WarmStart {
 
 function Complete-PsesInit {
     # Cooperative, NON-BLOCKING advance of the first-start init (pipe-first). Called each loop
-    # iteration while state is 'initializing'. Pumps PSES briefly; on the `initialize` response
-    # -> Complete-PsesReady (handshake + warm + ready). On a PSES exit or the init deadline ->
+    # iteration while state is 'initializing'. Pumps PSES briefly; on a successful `initialize`
+    # response -> Complete-PsesReady (handshake + warm + ready). On an error response to
+    # initialize (dispatch 000315), a PSES exit or the init deadline ->
     # declare a PERMANENT first-start failure: serve 'unavailable', NEVER exit (the daemon stays
     # up to surface the honest banner over the already-open pipe). This is exactly the
     # bundle-present init failure that 000024 left as a silent fail-fast (sub-case B); it now
@@ -527,16 +565,34 @@ function Complete-PsesInit {
     # still initializing (sub-case A).
     if ($script:psesState -ne 'initializing') { return }
     Invoke-LspPump -Until { $script:respSeen.ContainsKey('1') } -MaxMs 80 | Out-Null
-    if ($script:respSeen.ContainsKey('1')) { Complete-PsesReady; return }
+    # An ANSWER to initialize is not a successful one (dispatch 000315, ER3-R3; ER-F04). A response
+    # carrying an error is the server saying it could not start, and it is the same permanent
+    # first-start failure as an exit or the deadline: served 'unavailable', never 'ready'.
+    $initError = $null
+    if ($script:respSeen.ContainsKey('1')) {
+        if (-not $script:respError.ContainsKey('1')) { Complete-PsesReady; return }
+        $initError = $script:respError['1']
+    }
     $exited = ($null -ne $script:proc) -and $script:proc.HasExited
     $timedOut = ((Get-Date) - $script:initSentAt).TotalMilliseconds -ge $InitTimeoutMs
-    if ($exited -or $timedOut) {
-        $cause = if ($exited) { 'PSES exited during init' } else { ('init timed out after ' + $InitTimeoutMs + 'ms') }
+    if ($null -ne $initError -or $exited -or $timedOut) {
+        $cause = ('init timed out after ' + $InitTimeoutMs + 'ms')
+        if ($exited) { $cause = 'PSES exited during init' }
+        if ($null -ne $initError) { $cause = ('PSES answered initialize with an error, ' + (Format-LspResponseError $initError)) }
         Write-DLog ('first-start PSES did not initialize (' + $cause + '); serving unavailable (permanent this session)')
         $script:serveUnavailable = $true
         $script:psesState = 'unavailable'
-        try { if ($null -ne $script:proc -and -not $script:proc.HasExited) { $script:proc.Kill($true) } } catch { }
+        Stop-PsesChild
         Write-SessionFile $pipeName 'unavailable'
+    }
+}
+
+function Stop-PsesChild {
+    # Stop a PSES child that failed to come up, on BOTH hosts (dispatch 000315, review finding R4). Kill($true) -- the
+    # whole tree -- exists only on .NET Core; on Windows PowerShell 5.1 it throws, and the bare catch that used to
+    # follow it left the failed server running for the daemon's whole life. Fall back to Kill(), as Stop-Pses does.
+    try { if ($null -ne $script:proc -and -not $script:proc.HasExited) { $script:proc.Kill($true) } } catch {
+        try { if ($null -ne $script:proc -and -not $script:proc.HasExited) { $script:proc.Kill() } } catch { }
     }
 }
 
@@ -549,6 +605,19 @@ function Start-Pses {
     if (-not (Start-PsesProcess)) { return $false }
     if (-not (Invoke-LspPump -Until { $script:respSeen.ContainsKey('1') } -MaxMs $InitTimeoutMs)) {
         Write-DLog 'initialize response not received before deadline'
+        return $false
+    }
+    # An initialize answered with an error is a failed bring-up, not a handshake (dispatch 000315, ER3-R3) -- and on a
+    # respawn it is as PERMANENT as on a first start (review finding R3): the server said it cannot start, and starting
+    # it again changes nothing. Serve 'unavailable' for the rest of the session, stop that server, and spend no more of
+    # the re-spawn budget on it. (A respawn that TIMES OUT is unchanged: Complete-PsesInit still declares it.)
+    if ($script:respError.ContainsKey('1')) {
+        Write-DLog ('respawned PSES answered initialize with an error (' + (Format-LspResponseError $script:respError['1']) +
+            '); serving unavailable (permanent this session)')
+        $script:serveUnavailable = $true
+        $script:psesState = 'unavailable'
+        Stop-PsesChild
+        Write-SessionFile $pipeName 'unavailable'
         return $false
     }
     Complete-PsesReady
@@ -580,7 +649,7 @@ function Reset-PsesState {
     # Each clear is load-bearing -- otherwise the restarted session is silently corrupt:
     #   - respSeen still holding init id '1' would make the new Start-Pses believe
     #     initialize was already answered and skip the handshake wait;
-    #   - diag/openDocs/lastHash carrying the dead child's per-URI state would make the
+    #   - diag/openDocs/analysisCache carrying the dead child's per-URI state would make the
     #     next request send a didChange (not didOpen) for a doc the new PSES never opened
     #     -> no publish -> a FALSE 'incomplete' (the restart proving-test would catch this);
     #   - settingsResolved left $true would skip re-pushing the analyzer settings the new
@@ -599,11 +668,13 @@ function Reset-PsesState {
     $script:pending = $null
     $script:buf.Clear()
     $script:initDone = $false
-    $script:diag = @{}
-    $script:openDocs = @{}
-    $script:lastHash = @{}
+    $script:diag = New-UriKeyMap
+    $script:openDocs = New-UriKeyMap
+    $script:analysisCache = New-UriKeyMap
+    $script:unanswered = New-UriKeyMap
     $script:respSeen = @{}
     $script:respResult = @{}
+    $script:respError = @{}
     $script:settingsResolved = $false
     # Re-arm warm-start so the freshly re-spawned (cold) PSES is pre-warmed too, and mark the
     # lifecycle 'respawning' -- a DISTINCT state from first-start 'initializing' so the
@@ -647,7 +718,7 @@ function Restart-Pses {
         return $true
     }
     Write-DLog ('PSES re-spawn attempt ' + $attempt + ' FAILED')
-    try { if ($null -ne $script:proc -and -not $script:proc.HasExited) { $script:proc.Kill($true) } } catch { }
+    Stop-PsesChild
     $script:proc = $null
     return $false
 }
@@ -676,6 +747,7 @@ function Add-CodeActionCorrections {
         $id = $script:reqId
         $idKey = [string]$id
         if ($script:respResult.ContainsKey($idKey)) { $script:respResult.Remove($idKey) | Out-Null }
+        if ($script:respError.ContainsKey($idKey)) { $script:respError.Remove($idKey) | Out-Null }
         Send-Lsp @{ jsonrpc = '2.0'; id = $id; method = 'textDocument/codeAction'
             params = @{ textDocument = @{ uri = $Uri }; range = $docRange
                 context = @{ diagnostics = @($RawDiags) } } }
@@ -684,6 +756,15 @@ function Add-CodeActionCorrections {
         if (-not $script:respResult.ContainsKey($idKey)) { Write-DLog ('codeAction: no response (id=' + $idKey + ')'); return }
         $result = $script:respResult[$idKey]
         $script:respResult.Remove($idKey) | Out-Null
+        # An error to the code-action request costs this pass its suggested corrections and nothing
+        # else (dispatch 000315, ER3-R3): the diagnostics stand as published, and the log says why
+        # no correction was offered -- where before the error read as an empty answer, unrecorded.
+        if ($script:respError.ContainsKey($idKey)) {
+            $why = Format-LspResponseError $script:respError[$idKey]
+            $script:respError.Remove($idKey) | Out-Null
+            Write-DLog ('codeAction: ' + $why + ' (id=' + $idKey + '); no suggested corrections for this pass: ' + $Uri)
+            return
+        }
         if ($null -eq $result) { return }
 
         # Group correction text by 0-based "line,character" start position. A
@@ -874,6 +955,14 @@ function Invoke-SemanticQuery {
     $plan = Get-QueryRequestPlan -Op $Op -Uri $uri -Line $Line -Col $Col -Query $Query
     if (-not $plan.ok) { return @{ ok = $false; error = [string]$plan.error } }
 
+    # A QUERY NEEDS A SERVER THAT COMPLETED THE HANDSHAKE (dispatch 000315, review finding R2). Liveness alone is not
+    # that: a server that answered initialize with an error was left running on Windows PowerShell 5.1 (Kill($true)
+    # does not exist there; Stop-PsesChild now falls back, review R4), and it answered -- an empty success from a
+    # server that said it could not start. The diagnostics path already serves only 'ready'; so does this one.
+    if ($script:serveUnavailable -or $script:psesState -eq 'unavailable') {
+        return @{ ok = $false; error = 'PSES could not start this session (unavailable)' }
+    }
+    if ($script:psesState -ne 'ready') { return @{ ok = $false; error = ('PSES is not ready (state=' + $script:psesState + ')') } }
     if (-not (Test-PsesAlive)) { return @{ ok = $false; error = 'PSES is not running' } }
 
     # workspace/symbol asks the SERVER, not a document, so there is nothing to open. The two
@@ -894,12 +983,15 @@ function Invoke-SemanticQuery {
             Send-Lsp @{ jsonrpc = '2.0'; method = 'textDocument/didOpen'
                 params = @{ textDocument = @{ uri = $uri; languageId = 'powershell'; version = 0; text = $text } } }
         }
+        # The server analyzes and publishes for this event too; until it does, the document has an unanswered event.
+        $script:unanswered[$key] = $(if ($script:unanswered.ContainsKey($key)) { [int]$script:unanswered[$key] } else { 0 }) + 1
     }
 
     $script:reqId++
     $id = $script:reqId
     $idKey = [string]$id
     if ($script:respResult.ContainsKey($idKey)) { $script:respResult.Remove($idKey) | Out-Null }
+    if ($script:respError.ContainsKey($idKey)) { $script:respError.Remove($idKey) | Out-Null }
     Send-Lsp @{ jsonrpc = '2.0'; id = $id; method = $plan.method; params = $plan.params }
 
     Invoke-LspPump -Until { $script:respResult.ContainsKey($idKey) } -MaxMs $WaitMs | Out-Null
@@ -909,6 +1001,18 @@ function Invoke-SemanticQuery {
     }
     $result = $script:respResult[$idKey]
     $script:respResult.Remove($idKey) | Out-Null
+
+    # AN ERROR IS NOT AN EMPTY ANSWER (dispatch 000315, ER3-R3; finding ER-F04). A response that
+    # carries an error has no result, and reading it as one reported "nothing here" -- ok, zero
+    # results -- for a question the server failed to answer. It is refused instead, with the
+    # server's own code and message, through the error path the query client already relays
+    # (scripts/lsp-query.ps1 exits 4 with it on stderr).
+    if ($script:respError.ContainsKey($idKey)) {
+        $why = Format-LspResponseError $script:respError[$idKey]
+        $script:respError.Remove($idKey) | Out-Null
+        Write-DLog ('query ' + $plan.op + ': ' + $why + ' (id=' + $idKey + ')')
+        return @{ ok = $false; error = ($plan.method + ' failed: ' + $why) }
+    }
 
     # A null result is a legitimate ANSWER -- "nothing here" -- and is reported as an
     # empty result set, never as an error. hover answers with one object; the two
@@ -1626,14 +1730,22 @@ function Get-Diagnostics([string]$filePath, [string]$cwd = '') {
     $text = $snap.Text
     $hash = Get-ContentHash $text
 
-    # Coalesce: identical content already analyzed -> return cached set.
-    if ($script:lastHash.ContainsKey($key) -and $script:lastHash[$key] -eq $hash -and $script:diag.ContainsKey($key)) {
+    # Coalesce: identical content already analyzed -> return THAT analysis (dispatch 000315, ER3-R5;
+    # finding ER-F03). The hit used to return the live publication slot ($script:diag) with no
+    # status, so a degraded pass came back clean on the next identical request, and any later
+    # publication for the document -- a semantic query re-sends it -- replaced what the hit returned.
+    # It now serves the completed analysis exactly as it was stored: its records, and its status
+    # when that was not 'ok' (a 'status' on a hit is the one surface change, ruling ER3-R7).
+    if ($script:analysisCache.ContainsKey($key) -and [string]$script:analysisCache[$key].hash -eq $hash) {
+        $done = $script:analysisCache[$key]
         Write-DLog ('cache-hit ' + $uri)
-        $cachedRecs = @($script:diag[$key].records)
-        return @{ ok = $true; cached = $true; records = $cachedRecs
+        $cachedRecs = @($done.records)
+        $hit = @{ ok = $true; cached = $true; records = $cachedRecs
             path = 'cache-hit'; analysisMs = 0; codeActionMs = 0
             recordCount = $cachedRecs.Count; correctionCount = (Measure-CorrectionCount $cachedRecs)
             analyzedPath = $full; snapshot = $snap; settled = $true }
+        if ([string]$done.status -ne 'ok') { $hit['status'] = [string]$done.status }
+        return $hit
     }
 
     # Debounce: let edits landing within the window fold into one pass, then
@@ -1652,6 +1764,9 @@ function Get-Diagnostics([string]$filePath, [string]$cwd = '') {
     # Clear the prior publish for this uri so the settle waits for a NEW one.
     if ($script:diag.ContainsKey($key)) { $script:diag.Remove($key) | Out-Null }
 
+    # Was an earlier event for this document still unanswered as this pass begins (review R1)? Then the first
+    # publication this pass sees may answer that EARLIER text, and the pass cannot be stored as this text's analysis.
+    $unansweredBefore = $(if ($script:unanswered.ContainsKey($key)) { [int]$script:unanswered[$key] } else { 0 })
     if ($script:openDocs.ContainsKey($key)) {
         $ver = [int]$script:openDocs[$key] + 1
         $script:openDocs[$key] = $ver
@@ -1663,17 +1778,18 @@ function Get-Diagnostics([string]$filePath, [string]$cwd = '') {
         Send-Lsp @{ jsonrpc = '2.0'; method = 'textDocument/didOpen'
             params = @{ textDocument = @{ uri = $uri; languageId = 'powershell'; version = 0; text = $text } } }
     }
+    $script:unanswered[$key] = $unansweredBefore + 1
 
     # Settle: wait for a publish, then for SettleMs of quiet after the LAST one,
     # capped at MaxWaitMs. This skips the early (often empty) parser publish in
     # favor of the settled PSScriptAnalyzer pass. [trackA] analysisMs spans exactly
     # this didChange->settle window (the debounce above is a separate, fixed wait).
     $swAnalysis = [System.Diagnostics.Stopwatch]::StartNew()
-    Invoke-LspPump -Until {
+    $quietWindow = Invoke-LspPump -Until {
         if (-not $script:diag.ContainsKey($key)) { return $false }
         $age = ((Get-Date) - $script:diag[$key].at).TotalMilliseconds
         return ($age -ge $SettleMs)
-    } -MaxMs $MaxWaitMs | Out-Null
+    } -MaxMs $MaxWaitMs
     $swAnalysis.Stop()
 
     # Did this pass SETTLE? We cleared $script:diag[$key] before the settle, so its
@@ -1682,12 +1798,24 @@ function Get-Diagnostics([string]$filePath, [string]$cwd = '') {
     # pass did NOT settle (MaxWaitMs timeout / a non-fatal PSES throw / PSES exited
     # mid-pass): we do NOT know the file is clean. This is the clean-vs-incomplete seam
     # (dispatch 000022, closes the Spine-1 false-clean).
+    #
+    # A PUBLICATION IS NOT ENOUGH ON ITS OWN: SETTLED MEANS THE QUIET WINDOW WAS SEEN (dispatch 000315,
+    # ER3, ruling ER3-R4; finding ER-F03). A publication that arrives with less than SettleMs left
+    # before the cap is exactly the early answer the quiet window exists to wait past, and the
+    # pump's own verdict -- discarded until now -- is what says whether the window was seen. Such a
+    # pass is 'incomplete', by the existing token and rendering (a scan reports the file not analyzed,
+    # reason analysis-not-settled), and is not cached. It landed on a count, not on reasoning: at the
+    # base commit, over 15 cold-start sessions per local host, no pass reached the cap holding a
+    # publication without its quiet window (the dispatch's artifacts), so no answer in that sample
+    # changed. SettleMs and MaxWaitMs are unchanged.
     $entry = if ($script:diag.ContainsKey($key)) { $script:diag[$key] } else { $null }
-    $settled = ($null -ne $entry)
+    $settled = ($null -ne $entry) -and [bool]$quietWindow
     $records = if ($settled) { $entry.records } else { @() }
     $rawDiags = if ($settled -and $entry.Contains('raw')) { @($entry.raw) } else { @() }
     if (-not $settled) {
-        $cause = if (-not (Test-PsesAlive)) { 'pses-exited' } else { 'settle-timeout' }
+        $cause = 'settle-timeout'
+        if ($null -ne $entry) { $cause = 'no-quiet-window' }
+        if (-not (Test-PsesAlive)) { $cause = 'pses-exited' }
         Write-DLog ('analysis did not settle (cause=' + $cause + ') -> incomplete: ' + $uri)
     } else {
         # A settled pass proves PSES is healthy -- refresh the re-spawn budget so a later,
@@ -1705,9 +1833,6 @@ function Get-Diagnostics([string]$filePath, [string]$cwd = '') {
         Add-CodeActionCorrections $uri $rawDiags $records
         $swCa.Stop(); $caMs = [int]$swCa.ElapsedMilliseconds
     }
-    # Cache only a SETTLED result -- never poison the content-hash cache with a
-    # non-settling pass (else an identical re-edit would serve the empty set as "clean").
-    if ($settled) { $script:lastHash[$key] = $hash }
     if (-not $script:diag.ContainsKey($key)) { $script:diag[$key] = @{ records = @(); raw = @(); at = (Get-Date); seq = 0 } }
     Write-DLog ('analyzed ' + $uri + ' -> ' + @($records).Count + ' record(s); settled=' + $settled)
     $recs = @($records)
@@ -1715,6 +1840,15 @@ function Get-Diagnostics([string]$filePath, [string]$cwd = '') {
     # (settled but parser-only). ADDITIVE -- attached only when NOT 'ok', so the warm
     # happy-path result (and the client emit) is byte-identical to before.
     $status = Resolve-AnalysisStatus -Settled $settled -PssaAvailable $script:pssaAvailable
+    # Cache only a SETTLED result -- never poison the content-hash cache with a
+    # non-settling pass (else an identical re-edit would serve the empty set as "clean").
+    # What is stored is the COMPLETED analysis itself (dispatch 000315, ER3-R5): the hash it
+    # analyzed, the records it returns (corrections already threaded on) and its status -- so a
+    # hit returns what was analyzed, not whatever was last published for the document.
+    # A pass that began with an earlier event for the document unanswered is NOT stored (review R1): its answer may
+    # be that earlier text's. It is served as it always was; the identical request that follows analyzes again.
+    if ($settled -and $unansweredBefore -eq 0) { $script:analysisCache[$key] = @{ hash = $hash; records = $recs; status = $status } }
+    elseif ($settled) { Write-DLog ('not cached: ' + $unansweredBefore + ' earlier event(s) for this document were unanswered when the pass began: ' + $uri) }
     $result = @{ ok = $true; cached = $false; records = $recs
         path = 'daemon-analyze'; analysisMs = [int]$swAnalysis.ElapsedMilliseconds; codeActionMs = $caMs
         recordCount = $recs.Count; correctionCount = (Measure-CorrectionCount $recs)

@@ -56,6 +56,41 @@ failed daemon parks **alive** as `unavailable` (never `$null`), so it is never r
 in a loop. Keep that distinction: `$null` = no daemon (relaunch); `unavailable` =
 parked-permanent (do not).
 
+## The daemon's answers mean what they say -- and there is a scripted server to prove it
+
+Four invariants of `pses-daemon.ps1`, each from dispatch 000315 (ER3), each guarded through the REAL
+daemon in `tests/PowerShellLsp.DaemonAnswers.Tests.ps1`:
+
+- **A response is a result or an error.** `Invoke-LspMessage` records a JSON-RPC `error` beside the
+  `result` under the same id (`$script:respError`). Any new request/response caller must check it
+  before reading the result: a `null` result is "nothing here", an error is "the server could not
+  answer", and the two must never read alike.
+- **A cache hit serves the stored analysis.** `$script:analysisCache` holds what a SETTLED pass
+  completed -- hash, records, status -- and the hit returns exactly that. Never answer a hit from the
+  live publication slot (`$script:diag`), which any later publication overwrites. And never store a
+  pass that began with an earlier open or change of its document unanswered (`$script:unanswered`):
+  PSES publishes without a document version, so that pass may hold the earlier text's late answer.
+  Anything that sends `didOpen`/`didChange` must count it there. The count assumes one publication per
+  event, and PSES (upstream v4.6.0, `AnalysisService.cs`) breaks that both ways: a configuration change
+  publishes an empty list for every open document, which a pass starting at zero can settle on and
+  store (review R9 of dispatch 000315); and one cancellation token serves every file, so a request
+  that supersedes another within the 750 ms analysis delay leaves it forever unanswered and that
+  document uncached until a respawn (R10). Both are open for the owner.
+- **Settled is the pump's verdict**, not "a publication exists": the last publication must have had
+  `SettleMs` of quiet before `MaxWaitMs`. A change here can add NOT-checked answers that SLO target T3
+  counts, so it is counted before it lands.
+- **Every map keyed by a document is built by `New-UriKeyMap`** and keyed by `ConvertTo-UriKey`:
+  case-folding on Windows, ordinal elsewhere. A census test fails on a `$script:` map built from a bare
+  `@{}` that is indexed by a document key -- a variable assigned from `ConvertTo-UriKey`, or the call
+  inline. It cannot follow a key handed in through a parameter, nor a map local to a function: keep
+  document maps at script scope and index them in one of those two forms.
+
+To test a server behaviour the real PSES cannot be made to show -- an error to `initialize`, an error
+to one request, a publication at a chosen moment, a second one later -- stage the scripted stand-in
+`tests/fixtures/lsp-double/Start-EditorServices.ps1` with `tests/LspDouble.Common.ps1`. It stands in
+through the data-root bundle path the daemon already reads; never add a daemon parameter, environment
+variable or branch for a test's sake.
+
 ## PSES (v4.6.0) quirks
 
 - **`PrepareRenameHandler` NullReferenceException.** PSES v4.6.0 dereferences a null
