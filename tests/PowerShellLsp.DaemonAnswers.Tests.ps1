@@ -124,3 +124,113 @@ Describe 'ER3 double -- the scripted language server, driven by a real daemon (d
         @(Get-ChildItem -LiteralPath $script:ScriptsDir -Recurse -File).Count | Should -BeGreaterThan 10 -Because 'the search must have had files to search'
     }
 }
+
+Describe 'ER3 errors -- an initialize answered with an error is a permanent start failure (dispatch 000315, ER3 errors-init)' {
+    # RED at base: the response branch kept only `result`, so an error read as a null result and the
+    # handshake completed -- the daemon reported ready and analyzed. CONTROL: a successful initialize
+    # is the [double] block above, which must still read ready.
+    BeforeAll {
+        $script:EiCtx = New-LspDoubleRoot -Scenario @{ initialize = @{ mode = 'error'; code = -32002; message = 'double cannot start' } }
+        $script:EiCtx = Start-LspDoubleDaemon -Ctx $script:EiCtx -PluginRoot $script:PluginRoot
+        $script:EiState = Wait-LspDoubleSessionState -Ctx $script:EiCtx -States @('ready', 'unavailable')
+        $script:EiDoc = New-LspDoubleDocument -Ctx $script:EiCtx -Name 'never.ps1' -Text ("Write-Output 1 # DOUBLE-DIAG:alpha`n")
+        $script:EiDiag = Invoke-LspDoubleDiagnostics -Ctx $script:EiCtx -File $script:EiDoc
+        # A heartbeat later (the daemon rewrites its session record every 10 s) it must still not read ready.
+        Start-Sleep -Milliseconds 11000
+        $script:EiStateLater = Get-LspDoubleSessionState -Ctx $script:EiCtx
+        $script:EiEvents = @(Read-LspDoubleEvents -Ctx $script:EiCtx)
+        $script:EiStop = Stop-LspDoubleDaemon -Ctx $script:EiCtx
+        $script:EiLog = Read-LspDoubleDaemonLog -Ctx $script:EiCtx
+    }
+    AfterAll { Remove-LspDoubleRoot -Ctx $script:EiCtx }
+
+    It 'the stand-in did answer initialize, and with an error (the scenario landed)' {
+        (Get-Er3SentCount -Events $script:EiEvents -Method 'initialize' -Mode 'error') | Should -Be 1
+        (Get-Er3SentCount -Events $script:EiEvents -Method 'initialize' -Mode 'result') | Should -Be 0
+    }
+
+    It 'RED: the daemon serves unavailable and never reports ready' {
+        $script:EiState | Should -BeExactly 'unavailable'
+        $script:EiStateLater | Should -BeExactly 'unavailable'
+        $script:EiLog | Should -Not -Match 'PSES initialized'
+        $script:EiLog | Should -Match ([regex]::Escape('PSES answered initialize with an error, server error -32002: double cannot start'))
+        [string](Get-Prop $script:EiDiag 'status') | Should -BeExactly 'unavailable'
+        @($script:EiEvents | Where-Object { [string](Get-Prop $_ 'method') -eq 'textDocument/didOpen' }).Count | Should -Be 0 -Because 'nothing is analyzed by a server that did not start'
+    }
+
+    It 'stopped exactly the two processes it started, and both are gone' {
+        $script:EiStop.DaemonGone | Should -BeTrue
+        $script:EiStop.DoubleGone | Should -BeTrue
+    }
+}
+
+Describe 'ER3 errors -- a semantic query answered with an error is refused (dispatch 000315, ER3 errors-query)' {
+    # RED at base: the error read as a null result, so the query returned ok with zero results and
+    # scripts/lsp-query.ps1 exited 0 -- "nothing here" for a question the server failed to answer.
+    BeforeAll {
+        $script:EqCtx = New-LspDoubleRoot -Scenario @{
+            requests = @{
+                'textDocument/references' = @{ mode = 'error'; code = -32603; message = 'double says no' }
+                'textDocument/definition' = @{ mode = 'null' }
+                'textDocument/codeAction' = @{ mode = 'error'; code = -32601; message = 'double has no code actions' }
+            }
+        }
+        $script:EqCtx = Start-LspDoubleDaemon -Ctx $script:EqCtx -PluginRoot $script:PluginRoot
+        $script:EqState = Wait-LspDoubleSessionState -Ctx $script:EqCtx -States @('ready', 'unavailable')
+        $script:EqDoc = New-LspDoubleDocument -Ctx $script:EqCtx -Name 'query.ps1' -Text ("function Get-Thing { 1 } # DOUBLE-DIAG:alpha`nGet-Thing`n")
+        $script:EqRefs = Invoke-DaemonRequest -PipeName $script:EqCtx.Pipe -Request @{
+            action = 'query'; op = 'references'; file = $script:EqDoc; line = 2; col = 1 }
+        $script:EqDef = Invoke-DaemonRequest -PipeName $script:EqCtx.Pipe -Request @{
+            action = 'query'; op = 'definition'; file = $script:EqDoc; line = 2; col = 1 }
+        $script:EqRefsClient = Invoke-Er3QueryClient -ClientArgs @('references', $script:EqDoc, '2', '1', '-SessionId', $script:EqCtx.Session)
+        $script:EqDefClient = Invoke-Er3QueryClient -ClientArgs @('definition', $script:EqDoc, '2', '1', '-SessionId', $script:EqCtx.Session)
+        # A diagnostics pass with a finding sends the code-action request the stand-in refuses.
+        [System.IO.File]::AppendAllText($script:EqDoc, "# a change, so this pass is analyzed rather than served from the cache`n")
+        $script:EqDiag = Invoke-LspDoubleDiagnostics -Ctx $script:EqCtx -File $script:EqDoc
+        $script:EqEvents = @(Read-LspDoubleEvents -Ctx $script:EqCtx)
+        $script:EqStop = Stop-LspDoubleDaemon -Ctx $script:EqCtx
+        $script:EqLog = Read-LspDoubleDaemonLog -Ctx $script:EqCtx
+    }
+    AfterAll { Remove-LspDoubleRoot -Ctx $script:EqCtx }
+
+    It 'the daemon was ready and the stand-in answered references with an error (the scenario landed)' {
+        $script:EqState | Should -BeExactly 'ready'
+        (Get-Er3SentCount -Events $script:EqEvents -Method 'textDocument/references' -Mode 'error') | Should -BeGreaterThan 0
+    }
+
+    It 'RED: the query is refused -- ok is false and the error carries the server code and message' {
+        $script:EqRefs | Should -Not -BeNullOrEmpty
+        [bool](Get-Prop $script:EqRefs 'ok') | Should -BeFalse
+        $e = [string](Get-Prop $script:EqRefs 'error')
+        $e | Should -Match ([regex]::Escape('server error -32603: double says no'))
+        $e | Should -Match ([regex]::Escape('textDocument/references'))
+    }
+
+    It 'RED: scripts/lsp-query.ps1 relays the refusal -- exit 4, the server code and message on stderr' {
+        $script:EqRefsClient.Exit | Should -Be 4 -Because ('client stdout: ' + $script:EqRefsClient.Out)
+        $script:EqRefsClient.Err | Should -Match ([regex]::Escape('server error -32603: double says no'))
+    }
+
+    It 'CONTROL: a null result is still an empty answer -- ok, zero results, and the client exits 0' {
+        [bool](Get-Prop $script:EqDef 'ok') | Should -BeTrue
+        [int](Get-Prop $script:EqDef 'count') | Should -Be 0
+        $script:EqDefClient.Exit | Should -Be 0 -Because ('client stderr: ' + $script:EqDefClient.Err)
+    }
+
+    It 'an error to codeAction costs that pass its suggested corrections and nothing else, and is logged' {
+        (Get-Er3SentCount -Events $script:EqEvents -Method 'textDocument/codeAction' -Mode 'error') | Should -BeGreaterThan 0
+        [bool](Get-Prop $script:EqDiag 'ok') | Should -BeTrue
+        @($script:EqDiag.PSObject.Properties.Name) | Should -Not -Contain 'status'
+        [bool](Get-Prop $script:EqDiag 'cached') | Should -BeFalse
+        (Get-LspDoubleMessages $script:EqDiag) | Should -BeExactly 'alpha'
+        $d = @(Get-Prop $script:EqDiag 'diagnostics')[0]
+        [string](Get-Prop $d 'correction') | Should -BeExactly ''
+        [int](Get-Prop $d 'correctionCount') | Should -Be 0
+        $script:EqLog | Should -Match ([regex]::Escape('codeAction: server error -32601: double has no code actions'))
+    }
+
+    It 'stopped exactly the two processes it started, and both are gone' {
+        $script:EqStop.DaemonGone | Should -BeTrue
+        $script:EqStop.DoubleGone | Should -BeTrue
+    }
+}

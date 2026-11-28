@@ -163,6 +163,7 @@ $script:lifecycleStamp = [DateTime]::Now.ToString('yyyyMMdd-HHmmss-fff')
 $script:lifecycleWarned = $false
 $script:respSeen  = @{}   # request id -> $true once a response arrives
 $script:respResult = @{}  # request id -> response result body (for codeAction)
+$script:respError = @{}   # request id -> the response's JSON-RPC error object, when it carried one (dispatch 000315)
 $script:reqId     = 1000  # monotonic id for daemon-initiated requests (codeAction)
 # PSScriptAnalyzerSettings honoring (000018): lazy-from-first-file. Resolve the
 # settings path ONCE on the first analyzed file, then lock -- PSES applies it
@@ -354,7 +355,27 @@ function Invoke-LspMessage([string]$body) {
         # Capture the result body so request/response calls (codeAction) can read
         # it; previously a response was acknowledged but its payload discarded.
         $script:respResult[[string]$id] = (Get-Prop $msg 'result')
+        # A RESPONSE IS A RESULT OR AN ERROR (dispatch 000315, ER3, ruling ER3-R3; finding ER-F04).
+        # JSON-RPC answers a failed request with an `error` member and no `result`, so keeping only
+        # the result made every error read as a null result: a failed initialize was taken for a
+        # completed handshake, and a failed semantic query for an empty answer. The error is kept
+        # beside the result under the same id, so each caller can tell "nothing here" from "the
+        # server could not answer".
+        $err = Get-Prop $msg 'error'
+        if ($null -ne $err) { $script:respError[[string]$id] = $err }
+        elseif ($script:respError.ContainsKey([string]$id)) { $script:respError.Remove([string]$id) | Out-Null }
     }
+}
+
+function Format-LspResponseError {
+    # One wording for a JSON-RPC error object: 'server error <code>: <message>'. Read defensively --
+    # a server that sends a malformed error object still produces a line that says it failed.
+    param($ErrorObject)
+    $code = Get-Prop $ErrorObject 'code'
+    $codeText = if ($null -ne $code) { [string]$code } else { '(no code)' }
+    $message = [string](Get-Prop $ErrorObject 'message')
+    if ([string]::IsNullOrWhiteSpace($message)) { $message = '(no message)' }
+    return ('server error ' + $codeText + ': ' + (($message -replace "[`r`n`t]", ' ').Trim()))
 }
 
 function Invoke-LspPump {
@@ -518,8 +539,9 @@ function Invoke-WarmStart {
 
 function Complete-PsesInit {
     # Cooperative, NON-BLOCKING advance of the first-start init (pipe-first). Called each loop
-    # iteration while state is 'initializing'. Pumps PSES briefly; on the `initialize` response
-    # -> Complete-PsesReady (handshake + warm + ready). On a PSES exit or the init deadline ->
+    # iteration while state is 'initializing'. Pumps PSES briefly; on a successful `initialize`
+    # response -> Complete-PsesReady (handshake + warm + ready). On an error response to
+    # initialize (dispatch 000315), a PSES exit or the init deadline ->
     # declare a PERMANENT first-start failure: serve 'unavailable', NEVER exit (the daemon stays
     # up to surface the honest banner over the already-open pipe). This is exactly the
     # bundle-present init failure that 000024 left as a silent fail-fast (sub-case B); it now
@@ -527,11 +549,20 @@ function Complete-PsesInit {
     # still initializing (sub-case A).
     if ($script:psesState -ne 'initializing') { return }
     Invoke-LspPump -Until { $script:respSeen.ContainsKey('1') } -MaxMs 80 | Out-Null
-    if ($script:respSeen.ContainsKey('1')) { Complete-PsesReady; return }
+    # An ANSWER to initialize is not a successful one (dispatch 000315, ER3-R3; ER-F04). A response
+    # carrying an error is the server saying it could not start, and it is the same permanent
+    # first-start failure as an exit or the deadline: served 'unavailable', never 'ready'.
+    $initError = $null
+    if ($script:respSeen.ContainsKey('1')) {
+        if (-not $script:respError.ContainsKey('1')) { Complete-PsesReady; return }
+        $initError = $script:respError['1']
+    }
     $exited = ($null -ne $script:proc) -and $script:proc.HasExited
     $timedOut = ((Get-Date) - $script:initSentAt).TotalMilliseconds -ge $InitTimeoutMs
-    if ($exited -or $timedOut) {
-        $cause = if ($exited) { 'PSES exited during init' } else { ('init timed out after ' + $InitTimeoutMs + 'ms') }
+    if ($null -ne $initError -or $exited -or $timedOut) {
+        $cause = ('init timed out after ' + $InitTimeoutMs + 'ms')
+        if ($exited) { $cause = 'PSES exited during init' }
+        if ($null -ne $initError) { $cause = ('PSES answered initialize with an error, ' + (Format-LspResponseError $initError)) }
         Write-DLog ('first-start PSES did not initialize (' + $cause + '); serving unavailable (permanent this session)')
         $script:serveUnavailable = $true
         $script:psesState = 'unavailable'
@@ -549,6 +580,12 @@ function Start-Pses {
     if (-not (Start-PsesProcess)) { return $false }
     if (-not (Invoke-LspPump -Until { $script:respSeen.ContainsKey('1') } -MaxMs $InitTimeoutMs)) {
         Write-DLog 'initialize response not received before deadline'
+        return $false
+    }
+    # An initialize answered with an error is a failed bring-up, not a handshake (dispatch 000315,
+    # ER3-R3): the respawn attempt fails and the supervised budget decides what happens next.
+    if ($script:respError.ContainsKey('1')) {
+        Write-DLog ('initialize answered with an error (' + (Format-LspResponseError $script:respError['1']) + ')')
         return $false
     }
     Complete-PsesReady
@@ -604,6 +641,7 @@ function Reset-PsesState {
     $script:lastHash = @{}
     $script:respSeen = @{}
     $script:respResult = @{}
+    $script:respError = @{}
     $script:settingsResolved = $false
     # Re-arm warm-start so the freshly re-spawned (cold) PSES is pre-warmed too, and mark the
     # lifecycle 'respawning' -- a DISTINCT state from first-start 'initializing' so the
@@ -676,6 +714,7 @@ function Add-CodeActionCorrections {
         $id = $script:reqId
         $idKey = [string]$id
         if ($script:respResult.ContainsKey($idKey)) { $script:respResult.Remove($idKey) | Out-Null }
+        if ($script:respError.ContainsKey($idKey)) { $script:respError.Remove($idKey) | Out-Null }
         Send-Lsp @{ jsonrpc = '2.0'; id = $id; method = 'textDocument/codeAction'
             params = @{ textDocument = @{ uri = $Uri }; range = $docRange
                 context = @{ diagnostics = @($RawDiags) } } }
@@ -684,6 +723,15 @@ function Add-CodeActionCorrections {
         if (-not $script:respResult.ContainsKey($idKey)) { Write-DLog ('codeAction: no response (id=' + $idKey + ')'); return }
         $result = $script:respResult[$idKey]
         $script:respResult.Remove($idKey) | Out-Null
+        # An error to the code-action request costs this pass its suggested corrections and nothing
+        # else (dispatch 000315, ER3-R3): the diagnostics stand as published, and the log says why
+        # no correction was offered -- where before the error read as an empty answer, unrecorded.
+        if ($script:respError.ContainsKey($idKey)) {
+            $why = Format-LspResponseError $script:respError[$idKey]
+            $script:respError.Remove($idKey) | Out-Null
+            Write-DLog ('codeAction: ' + $why + ' (id=' + $idKey + '); no suggested corrections for this pass: ' + $Uri)
+            return
+        }
         if ($null -eq $result) { return }
 
         # Group correction text by 0-based "line,character" start position. A
@@ -900,6 +948,7 @@ function Invoke-SemanticQuery {
     $id = $script:reqId
     $idKey = [string]$id
     if ($script:respResult.ContainsKey($idKey)) { $script:respResult.Remove($idKey) | Out-Null }
+    if ($script:respError.ContainsKey($idKey)) { $script:respError.Remove($idKey) | Out-Null }
     Send-Lsp @{ jsonrpc = '2.0'; id = $id; method = $plan.method; params = $plan.params }
 
     Invoke-LspPump -Until { $script:respResult.ContainsKey($idKey) } -MaxMs $WaitMs | Out-Null
@@ -909,6 +958,18 @@ function Invoke-SemanticQuery {
     }
     $result = $script:respResult[$idKey]
     $script:respResult.Remove($idKey) | Out-Null
+
+    # AN ERROR IS NOT AN EMPTY ANSWER (dispatch 000315, ER3-R3; finding ER-F04). A response that
+    # carries an error has no result, and reading it as one reported "nothing here" -- ok, zero
+    # results -- for a question the server failed to answer. It is refused instead, with the
+    # server's own code and message, through the error path the query client already relays
+    # (scripts/lsp-query.ps1 exits 4 with it on stderr).
+    if ($script:respError.ContainsKey($idKey)) {
+        $why = Format-LspResponseError $script:respError[$idKey]
+        $script:respError.Remove($idKey) | Out-Null
+        Write-DLog ('query ' + $plan.op + ': ' + $why + ' (id=' + $idKey + ')')
+        return @{ ok = $false; error = ($plan.method + ' failed: ' + $why) }
+    }
 
     # A null result is a legitimate ANSWER -- "nothing here" -- and is reported as an
     # empty result set, never as an error. hover answers with one object; the two
