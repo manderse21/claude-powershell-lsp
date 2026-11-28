@@ -59,7 +59,12 @@ pass completes, and a hit serves exactly that; only settled passes are stored, a
 began with no earlier open or change of the document still unanswered: PSES publishes without a document
 version, so the late answer to earlier text can land in a later pass and be taken for its answer (pre-existing,
 and served as before); such a pass is not stored, and the identical request that follows analyzes again -- the
-independent review's finding R1, measured against the scripted server and the real one. The one visible
+independent review's finding R1, measured against the scripted server and the real one. That rule is a heuristic
+with two known limits, left open for the owner (the review's findings R9 and R10): a server that publishes twice for
+one change can still have the extra answer stored as the next text's analysis -- PSES publishes an empty list for
+every open document when its configuration changes -- and a change the server never answers (PSES drops an analysis
+that a newer request supersedes within its 750 ms delay) leaves that document uncached until the analyzer restarts,
+each identical request then analyzing afresh. The one visible
 difference is the one ruling ER3-R7 names: a `status` (for instance `degraded`) may now appear on a cache hit where
 it was missing. Measured RED at the base by four tests on both hosts, green after; the R1 case failed at the leg's
 first head, before that fix.

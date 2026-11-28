@@ -70,7 +70,12 @@ daemon in `tests/PowerShellLsp.DaemonAnswers.Tests.ps1`:
   live publication slot (`$script:diag`), which any later publication overwrites. And never store a
   pass that began with an earlier open or change of its document unanswered (`$script:unanswered`):
   PSES publishes without a document version, so that pass may hold the earlier text's late answer.
-  Anything that sends `didOpen`/`didChange` must count it there.
+  Anything that sends `didOpen`/`didChange` must count it there. The count assumes one publication per
+  event, and PSES (upstream v4.6.0, `AnalysisService.cs`) breaks that both ways: a configuration change
+  publishes an empty list for every open document, which a pass starting at zero can settle on and
+  store (review R9 of dispatch 000315); and one cancellation token serves every file, so a request
+  that supersedes another within the 750 ms analysis delay leaves it forever unanswered and that
+  document uncached until a respawn (R10). Both are open for the owner.
 - **Settled is the pump's verdict**, not "a publication exists": the last publication must have had
   `SettleMs` of quiet before `MaxWaitMs`. A change here can add NOT-checked answers that SLO target T3
   counts, so it is counted before it lands.
