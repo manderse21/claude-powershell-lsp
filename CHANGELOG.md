@@ -30,6 +30,70 @@ A pin bump that changes observable diagnostics behavior ships as a MINOR; a pure
 security/patch re-pin with no behavior change ships as a PATCH.
 
 ## [Unreleased]
+PATCH: **A language-server error is reported as an error, never as an empty answer** (dispatch 000315, leg ER3 --
+enterprise-review finding ER-F04, owner ruling ER3-R3; pre-existing). The daemon's response reducer kept only a
+response's `result`, so a JSON-RPC error read as a null result: an error to `initialize` completed the handshake
+(the daemon reported ready and went on to analyze with a server that had said it could not start), an error to a
+semantic query returned `ok` with zero results (the query client exited 0 with "nothing here"), and an error to
+the code-action request vanished without a trace. Each response is now recorded as a result or an error. An error
+to `initialize` is a permanent start failure served as the existing `unavailable`, and the daemon never reports
+ready -- on a first start and on a mid-session respawn alike (a respawned server that answers `initialize` with an
+error will not do better on the next attempt) -- and the server that refused is stopped, on Windows PowerShell 5.1
+too, where `Process.Kill(bool)` does not exist and the failed server used to live as long as the daemon. A semantic
+query is served only by a server that completed the handshake, as diagnostics already were; otherwise it is refused.
+An error to a semantic query returns `ok=false` with the server's code and message, which `scripts/lsp-query.ps1`
+relays as exit 4 on stderr, as it already did for every daemon refusal; a null result is still an empty answer. An
+error to the code-action request costs that pass its suggested corrections and nothing else, and is logged.
+Measured RED at the base by four tests on both hosts against a scripted language server, and green after; the
+query refusal, the stopped server and the respawn case were added after the independent review (its findings R2,
+R3 and R4).
+
+PATCH: **A cache hit returns the analysis it cached, with that analysis's status** (dispatch 000315, leg ER3 --
+finding ER-F03, ruling ER3-R5; pre-existing). The content-hash hit returned the daemon's live publication slot and
+no status. So a degraded (parser-only) pass came back as a clean one on the next identical request; a publication
+that arrived after the analysis completed -- unsolicited, or provoked by a semantic query re-sending the document --
+became what the hit returned, for content it never analyzed; and after a pass that did not settle, going back to
+content analyzed earlier was a hit on an emptied slot: zero records, no status. The completed analysis itself --
+its content hash, its records with their suggested corrections, and its status -- is now stored when a settled
+pass completes, and a hit serves exactly that; only settled passes are stored, as before. And only a pass that
+began with no earlier open or change of the document still unanswered: PSES publishes without a document
+version, so the late answer to earlier text can land in a later pass and be taken for its answer (pre-existing,
+and served as before); such a pass is not stored, and the identical request that follows analyzes again -- the
+independent review's finding R1, measured against the scripted server and the real one. That rule is a heuristic
+with two known limits, left open for the owner (the review's findings R9 and R10): a server that publishes twice for
+one change can still have the extra answer stored as the next text's analysis -- PSES publishes an empty list for
+every open document when its configuration changes -- and a change the server never answers (PSES drops an analysis
+that a newer request supersedes within its 750 ms delay) leaves that document uncached until the analyzer restarts,
+each identical request then analyzing afresh. The one visible
+difference is the one ruling ER3-R7 names: a `status` (for instance `degraded`) may now appear on a cache hit where
+it was missing. Measured RED at the base by four tests on both hosts, green after; the R1 case failed at the leg's
+first head, before that fix.
+
+PATCH: **On Linux, two files whose names differ only in case are two documents** (dispatch 000315, leg ER3 --
+finding ER-F09, ruling ER3-R6; pre-existing). The daemon keyed every per-document map by the URI lowercased, in
+PowerShell hashtables that fold case anyway, so on a case-sensitive filesystem `Foo.ps1` and `foo.ps1` shared one
+key: one open document, one set of diagnostics, one document version, one cache entry. On Linux -- where PowerShell
+Editor Services itself keys a document by its path as given -- the key is now the URI as spelled and every map the
+daemon keys by document compares it ordinally (`New-UriKeyMap`, `scripts/lib/lsp-common.ps1`), except that the hex
+digits of a percent-escape compare without regard to case -- a server may echo them in the other case -- and a
+Windows drive letter in either case is still one key. Everywhere else the key still folds case, byte for byte as
+before, because PSES folds its own key there: on Windows it echoes the drive letter in the other case, and on macOS
+a key that kept two spellings of one file apart would never see the answer PSES gives under the first spelling (the
+independent review's finding N1; the charter's fork for exactly that case keeps the base's folding there). A test
+through the real daemon runs on Linux where the filesystem is case-sensitive (the Linux CI legs) and skips, saying
+why, elsewhere; on every host a path holding a space and a non-ASCII character still receives its diagnostics, from
+the scripted server echoing its escapes in the other case and from the real PowerShell Editor Services.
+
+PATCH: **A scripted language server for the daemon's tests** (test-only; dispatch 000315, leg ER3 -- ruling ER3-R2).
+`tests/fixtures/lsp-double/Start-EditorServices.ps1` stands in for PowerShell Editor Services: staged as the bundle's
+start script in a temporary data root (`tests/LspDouble.Common.ps1`), it is started by the real daemon exactly as the
+real server is, and a scenario file beside it decides what it answers -- `initialize` with a result, an error or
+nothing; any request with a result, a null result, an error or nothing; publications at chosen times after an open
+or a change, derived from the document text. It records every message it receives and sends, so a test can assert
+what the daemon sent, and both processes are stopped and proven gone. The daemon gained no parameter, environment
+variable or branch for it, and nothing under `scripts/` names it. `tests/PowerShellLsp.DaemonAnswers.Tests.ps1`
+drives the shipped daemon against it on Windows PowerShell 5.1 and PowerShell 7. No shipped file changes.
+
 MINOR: **A scan declares its children's configuration: an ambient rule list, profile or analysis host no longer
 changes what a scan reports** (dispatch 000314, leg ER2 -- enterprise-review finding ER-F02, owner rulings ER2-R2,
 ER2-R3, ER2-R6; pre-existing, measured by dispatch 000302). A scan's children -- the session-start that launches its

@@ -514,6 +514,22 @@ cold. None is a contract change; each is banked here deliberately.
   token, no CLI flag and no exit code is added**; the scan's exit codes are unchanged (0 / 2 / 3 / 4), and
   `doctor -Json`'s `orgPolicy` keys keep their names, order and types. Recorded here as a **note, not an
   amendment**.
+- **The daemon's answers mean what they say (NOT a Tier-1 frozen surface) -- dispatch 000315.** Corrections in the
+  daemon (`scripts/pses-daemon.ps1`, with its per-document key rule in `scripts/lib/lsp-common.ps1`), each reaching
+  the user only through a token and a path that already exist (owner rulings ER3-R3 and ER3-R5 to ER3-R7): an
+  error answer to the language server's `initialize`, on a first start or a respawn, is a permanent start failure
+  served as the existing `unavailable`; a semantic query is answered only by a server that completed the
+  handshake, and an error answer to one is the daemon's existing refusal (`ok=false`, which the semantic query
+  client already relays as exit 4), now carrying the server's code and message; and a cache hit returns the
+  analysis it cached -- a pass that began while an earlier open or change of its document was still
+  unanswered is not cached, a heuristic with known limits (docs/DEV_NOTES.md), since a publication carries no
+  document version -- so a `status`, one of the four frozen tokens, may now appear on a hit where it was missing
+  (ruling ER3-R7). On Linux the daemon's per-document keys stop folding case, matching PSES's own keys there;
+  everywhere else they fold exactly as before, as PSES's keys do. Response fields keep
+  their names and types, the status token set in 1.2 is unchanged, and `SettleMs`, `DebounceMs` and `MaxWaitMs` are
+  unchanged. What counts as a settled pass is unchanged too: the leg's settle rule (ruling ER3-R4) is not landed,
+  because a count taken at the base was not zero on Windows PowerShell 5.1. **No knob, no status token, no CLI
+  flag and no exit code is added.** Recorded here as a **note, not an amendment**.
 
 ---
 
