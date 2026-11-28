@@ -72,20 +72,10 @@ additive, scan-only field:
 | `ok` | the byte pre-pass stopped the analysis (smart punctuation) | `partial` (`pre-pssa-short-circuit`) | no -- findings reported, exit 4 |
 | `ok` | a per-file cap or an edit-range scope applied | `partial` | no |
 | `degraded` | parser-only pass, PSScriptAnalyzer absent | `partial` (`pssa-unavailable`) | no |
-| `incomplete` | the pass did not settle: no publication, or one without its quiet window before the cap | `failed` (`analysis-not-settled`) | no |
+| `incomplete` | the pass did not settle | `failed` (`analysis-not-settled`) | no |
 | `unavailable` | PSES could not start, or managed policy refused | `failed` | no |
 | (none) | no receipt, an unreadable one, or one for another request, file or bytes | `failed` | no |
 | (none) | nothing: a directory below the scan root that the scan could not list (`directory-unreadable`) | -- | no -- the directory is named, exit 4 |
-
-**Settled means the quiet window was seen (dispatch 000315).** The daemon waits for PSES to publish
-for the file and then for a quiet window with no further publication (`SettleMs`), capped at the
-scan's settle cap (`MaxWaitMs`, 15000 ms). A pass whose last publication arrived with less than the
-quiet window left before the cap is `incomplete` -- the early answer the window exists to wait past --
-and the file is reported not analyzed with `analysis-not-settled`, exactly as a pass with no
-publication at all (owner ruling ER3-R4). Before, any publication counted as settled. Neither constant
-changed. The change landed on a count taken at the base commit on the EDIT path (its 5000 ms cap, 15
-cold-start sessions per local host): no pass of 130 reached the cap holding a publication without its
-quiet window (the dispatch 000315 record). Scans themselves were not counted.
 
 Every file that is not complete is named in the INCOMPLETE report with machine reason codes -- on
 stderr, in text mode, and in the SARIF `invocations[].toolExecutionNotifications[]` entry for the

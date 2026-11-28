@@ -87,21 +87,6 @@ difference is the one ruling ER3-R7 names: a `status` (for instance `degraded`) 
 it was missing. Measured RED at the base by four tests on both hosts, green after; the R1 case failed at the leg's
 first head, before that fix.
 
-PATCH: **A pass is settled only when its publication had the quiet window before the cap** (dispatch 000315, leg
-ER3 -- finding ER-F03, ruling ER3-R4; pre-existing). The edit path waits for the server to publish and then for
-`SettleMs` (600 ms) of quiet, capped at `MaxWaitMs` (5000 ms) -- the quiet window is what tells the server's early
-answer from its settled one. But the pass discarded the wait's own verdict and called itself settled whenever any
-publication existed, so one that arrived with less than the window left before the cap was served, and cached, as
-a settled answer. The wait's verdict now decides: such a pass is the existing `incomplete` (a scan reports the file
-not analyzed with the existing reason `analysis-not-settled`), it is not cached, and the daemon log names the cause
-`no-quiet-window`. Because this can add "NOT checked" answers, which SLO target T3 counts, it was counted before it
-landed (ruling ER3-R4): at the base commit, with the real server, every pass of 15 cold-start sessions per local
-host -- 10 on a small file, 5 on the largest shipped runtime file -- was recorded with the wait's verdict, and on
-PowerShell 7 and Windows PowerShell 5.1 alike none of 65 passes reached the cap holding a publication without its
-quiet window, so no answer in that sample changes. T3 was not re-measured on a quiet host. `SettleMs`, `DebounceMs`
-and `MaxWaitMs` are unchanged. Measured RED at the base by three tests on both hosts (one of them a real
-`lsp-scan.ps1` run), green after.
-
 PATCH: **Off Windows, two files whose names differ only in case are two documents** (dispatch 000315, leg ER3 --
 finding ER-F09, ruling ER3-R6; pre-existing). The daemon keyed every per-document map by the URI lowercased, in
 PowerShell hashtables that fold case anyway, so on a case-sensitive filesystem `Foo.ps1` and `foo.ps1` shared one

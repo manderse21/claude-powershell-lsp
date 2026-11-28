@@ -1785,11 +1785,11 @@ function Get-Diagnostics([string]$filePath, [string]$cwd = '') {
     # favor of the settled PSScriptAnalyzer pass. [trackA] analysisMs spans exactly
     # this didChange->settle window (the debounce above is a separate, fixed wait).
     $swAnalysis = [System.Diagnostics.Stopwatch]::StartNew()
-    $quietWindow = Invoke-LspPump -Until {
+    Invoke-LspPump -Until {
         if (-not $script:diag.ContainsKey($key)) { return $false }
         $age = ((Get-Date) - $script:diag[$key].at).TotalMilliseconds
         return ($age -ge $SettleMs)
-    } -MaxMs $MaxWaitMs
+    } -MaxMs $MaxWaitMs | Out-Null
     $swAnalysis.Stop()
 
     # Did this pass SETTLE? We cleared $script:diag[$key] before the settle, so its
@@ -1798,24 +1798,12 @@ function Get-Diagnostics([string]$filePath, [string]$cwd = '') {
     # pass did NOT settle (MaxWaitMs timeout / a non-fatal PSES throw / PSES exited
     # mid-pass): we do NOT know the file is clean. This is the clean-vs-incomplete seam
     # (dispatch 000022, closes the Spine-1 false-clean).
-    #
-    # A PUBLICATION IS NOT ENOUGH ON ITS OWN: SETTLED MEANS THE QUIET WINDOW WAS SEEN (dispatch 000315,
-    # ER3, ruling ER3-R4; finding ER-F03). A publication that arrives with less than SettleMs left
-    # before the cap is exactly the early answer the quiet window exists to wait past, and the
-    # pump's own verdict -- discarded until now -- is what says whether the window was seen. Such a
-    # pass is 'incomplete', by the existing token and rendering (a scan reports the file not analyzed,
-    # reason analysis-not-settled), and is not cached. It landed on a count, not on reasoning: at the
-    # base commit, over 15 cold-start sessions per local host, no pass reached the cap holding a
-    # publication without its quiet window (the dispatch's artifacts), so no answer in that sample
-    # changed. SettleMs and MaxWaitMs are unchanged.
     $entry = if ($script:diag.ContainsKey($key)) { $script:diag[$key] } else { $null }
-    $settled = ($null -ne $entry) -and [bool]$quietWindow
+    $settled = ($null -ne $entry)
     $records = if ($settled) { $entry.records } else { @() }
     $rawDiags = if ($settled -and $entry.Contains('raw')) { @($entry.raw) } else { @() }
     if (-not $settled) {
-        $cause = 'settle-timeout'
-        if ($null -ne $entry) { $cause = 'no-quiet-window' }
-        if (-not (Test-PsesAlive)) { $cause = 'pses-exited' }
+        $cause = if (-not (Test-PsesAlive)) { 'pses-exited' } else { 'settle-timeout' }
         Write-DLog ('analysis did not settle (cause=' + $cause + ') -> incomplete: ' + $uri)
     } else {
         # A settled pass proves PSES is healthy -- refresh the re-spawn budget so a later,

@@ -58,8 +58,8 @@ parked-permanent (do not).
 
 ## The daemon's answers mean what they say -- and there is a scripted server to prove it
 
-Four invariants of `pses-daemon.ps1`, each from dispatch 000315 (ER3), each guarded through the REAL
-daemon in `tests/PowerShellLsp.DaemonAnswers.Tests.ps1`:
+Three invariants of `pses-daemon.ps1`, each from dispatch 000315 (ER3), each guarded through the REAL
+daemon in `tests/PowerShellLsp.DaemonAnswers.Tests.ps1` -- and one rule that did not change:
 
 - **A response is a result or an error.** `Invoke-LspMessage` records a JSON-RPC `error` beside the
   `result` under the same id (`$script:respError`). Any new request/response caller must check it
@@ -76,9 +76,12 @@ daemon in `tests/PowerShellLsp.DaemonAnswers.Tests.ps1`:
   store (review R9 of dispatch 000315); and one cancellation token serves every file, so a request
   that supersedes another within the 750 ms analysis delay leaves it forever unanswered and that
   document uncached until a respawn (R10). Both are open for the owner.
-- **Settled is the pump's verdict**, not "a publication exists": the last publication must have had
-  `SettleMs` of quiet before `MaxWaitMs`. A change here can add NOT-checked answers that SLO target T3
-  counts, so it is counted before it lands.
+- **Settled still means "a publication exists".** Dispatch 000315 proposed the pump's own verdict (the
+  last publication must have had `SettleMs` of quiet before `MaxWaitMs`) and did not land it: a change
+  here can add NOT-checked answers that SLO target T3 counts, and of two counts taken at the base (15
+  cold-start sessions per host each) the second was not zero on Windows PowerShell 5.1 (a large file's
+  second cold-start pass reaching the cap with a fresh publication). Count again before changing it;
+  the decision waits on ruling R12.
 - **Every map keyed by a document is built by `New-UriKeyMap`** and keyed by `ConvertTo-UriKey`:
   case-folding on Windows, ordinal elsewhere. A census test fails on a `$script:` map built from a bare
   `@{}` that is indexed by a document key -- a variable assigned from `ConvertTo-UriKey`, or the call
