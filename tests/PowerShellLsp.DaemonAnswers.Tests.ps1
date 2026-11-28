@@ -479,3 +479,297 @@ Describe 'ER3 settle -- a scan reports such a file not analyzed, with the existi
         $script:SsDaemonsLeft | Should -Be 0
     }
 }
+
+Describe 'ER3 identity -- one document, one key; two documents, two keys (dispatch 000315, ER3 identity-key)' {
+    # PURE: ConvertTo-UriKey and New-UriKeyMap with the platform INJECTED (-OnWindows), so both arms
+    # run on every host. Ruling ER3-R6: on Windows the key folds case, as it always did; elsewhere it
+    # is the URI as spelled, compared ordinally, except that a percent-escape's hex digits compare
+    # without regard to case and a Windows drive letter in either case gives one key.
+    It 'on Windows, two URIs that differ only in case give ONE key' {
+        (ConvertTo-UriKey 'file:///C:/work/Foo.ps1' -OnWindows $true) |
+            Should -BeExactly (ConvertTo-UriKey 'file:///C:/work/foo.ps1' -OnWindows $true)
+    }
+
+    It 'elsewhere, two URIs that differ only in case give TWO keys' {
+        $a = ConvertTo-UriKey 'file:///home/u/Foo.ps1' -OnWindows $false
+        $b = ConvertTo-UriKey 'file:///home/u/foo.ps1' -OnWindows $false
+        $a | Should -Not -BeExactly $b
+        $a | Should -BeExactly 'file:///home/u/Foo.ps1'
+        $b | Should -BeExactly 'file:///home/u/foo.ps1'
+    }
+
+    It 'a Windows drive letter in either case gives one key, on both platforms' {
+        foreach ($w in @($true, $false)) {
+            (ConvertTo-UriKey 'file:///C:/work/a.ps1' -OnWindows $w) |
+                Should -BeExactly (ConvertTo-UriKey 'file:///c:/work/a.ps1' -OnWindows $w) -Because ('OnWindows=' + $w)
+        }
+    }
+
+    It 'elsewhere, the hex digits of a percent-escape compare without regard to case -- and nothing else does' {
+        $a = ConvertTo-UriKey 'file:///home/u/a%20b/caf%C3%A9.ps1' -OnWindows $false
+        $b = ConvertTo-UriKey 'file:///home/u/a%20b/caf%c3%a9.ps1' -OnWindows $false
+        $a | Should -BeExactly $b
+        $a | Should -BeExactly 'file:///home/u/a%20b/caf%C3%A9.ps1'
+        # The letters around an escape keep their case.
+        (ConvertTo-UriKey 'file:///home/u/CAF%c3%a9.ps1' -OnWindows $false) | Should -BeExactly 'file:///home/u/CAF%C3%A9.ps1'
+        (ConvertTo-UriKey 'file:///home/u/CAF%c3%a9.ps1' -OnWindows $false) |
+            Should -Not -BeExactly (ConvertTo-UriKey 'file:///home/u/caf%c3%a9.ps1' -OnWindows $false)
+    }
+
+    It 'on Windows the key is the whole URI lower-cased, exactly as before' {
+        (ConvertTo-UriKey 'file:///C:/Work/Caf%C3%A9 X.ps1' -OnWindows $true) | Should -BeExactly 'file:///c:/work/caf%c3%a9 x.ps1'
+    }
+
+    It 'with no -OnWindows, the key follows the platform this host runs on' {
+        foreach ($u in @('file:///C:/Work/Foo.ps1', 'file:///home/u/Foo%c3%a9.ps1')) {
+            (ConvertTo-UriKey $u) | Should -BeExactly (ConvertTo-UriKey $u -OnWindows (Test-OnWindows))
+        }
+    }
+
+    It 'the maps: on Windows keys that differ only in case meet; elsewhere they stay two entries' {
+        $w = New-UriKeyMap -OnWindows $true
+        $w['file:///x/Foo.ps1'] = 1
+        $w.ContainsKey('file:///x/foo.ps1') | Should -BeTrue
+        $p = New-UriKeyMap -OnWindows $false
+        $p['file:///x/Foo.ps1'] = 1
+        $p['file:///x/foo.ps1'] = 2
+        $p.Count | Should -Be 2
+        $p.ContainsKey('file:///x/FOO.ps1') | Should -BeFalse
+        $p['file:///x/Foo.ps1'] | Should -Be 1
+    }
+
+    It 'RED CONTROL: the rule the daemon used everywhere before -- the Windows arm -- gives the two files one entry' {
+        # Off Windows the base daemon keyed through ToLowerInvariant into a PowerShell @{}: exactly the
+        # Windows arm. Applied to two POSIX files that differ only in case, it yields one entry.
+        $m = New-UriKeyMap -OnWindows $true
+        $m[(ConvertTo-UriKey 'file:///home/u/Foo.ps1' -OnWindows $true)] = 'Foo'
+        $m[(ConvertTo-UriKey 'file:///home/u/foo.ps1' -OnWindows $true)] = 'foo'
+        $m.Count | Should -Be 1
+    }
+}
+
+Describe 'ER3 identity -- every map the daemon keys by document is built for its platform (dispatch 000315, ER3 identity-maps)' {
+    # A census over the daemon's AST, not a list: the variables that hold a document key are found
+    # (assigned from ConvertTo-UriKey), then every $script: map indexed by one of them, then every
+    # place that map is (re)built. Each must be built by New-UriKeyMap -- one @{} left anywhere is a
+    # map that folds case off Windows. RED CONTROL: the same census over the daemon with one of those
+    # builds put back to @{} reports it.
+    BeforeAll {
+        function Get-Er3UriMapCensus {
+            param([string] $Text)
+            $ast = [System.Management.Automation.Language.Parser]::ParseInput($Text, [ref]$null, [ref]$null)
+            $assigns = @($ast.FindAll({ param($n) $n -is [System.Management.Automation.Language.AssignmentStatementAst] }, $true))
+            $keyVars = @{}
+            foreach ($a in $assigns) {
+                if ($a.Left -isnot [System.Management.Automation.Language.VariableExpressionAst]) { continue }
+                $cmd = $a.Right.Find({ param($n) $n -is [System.Management.Automation.Language.CommandAst] -and
+                        $n.GetCommandName() -eq 'ConvertTo-UriKey' }, $true)
+                if ($null -ne $cmd) { $keyVars[$a.Left.VariablePath.UserPath] = $true }
+            }
+            $maps = @{}
+            $isKey = { param($e) ($e -is [System.Management.Automation.Language.VariableExpressionAst]) -and $keyVars.ContainsKey($e.VariablePath.UserPath) }
+            foreach ($ix in @($ast.FindAll({ param($n) $n -is [System.Management.Automation.Language.IndexExpressionAst] }, $true))) {
+                if ($ix.Target -is [System.Management.Automation.Language.VariableExpressionAst] -and $ix.Target.VariablePath.IsScript -and (& $isKey $ix.Index)) {
+                    $maps[(([string]$ix.Target.VariablePath.UserPath) -replace '^script:', '')] = $true
+                }
+            }
+            foreach ($im in @($ast.FindAll({ param($n) $n -is [System.Management.Automation.Language.InvokeMemberExpressionAst] }, $true))) {
+                # A call with no arguments has Arguments = $null, and @($null).Count is 1 -- test for $null.
+                if ($im.Expression -is [System.Management.Automation.Language.VariableExpressionAst] -and $im.Expression.VariablePath.IsScript -and
+                    $null -ne $im.Arguments -and $im.Arguments.Count -ge 1 -and (& $isKey $im.Arguments[0])) {
+                    $maps[(([string]$im.Expression.VariablePath.UserPath) -replace '^script:', '')] = $true
+                }
+            }
+            $builds = @()
+            foreach ($a in $assigns) {
+                if ($a.Left -isnot [System.Management.Automation.Language.VariableExpressionAst]) { continue }
+                if (-not $a.Left.VariablePath.IsScript) { continue }
+                $name = ([string]$a.Left.VariablePath.UserPath) -replace '^script:', ''
+                if (-not $maps.ContainsKey($name)) { continue }
+                $builds += [pscustomobject]@{ Map = $name; Rhs = $a.Right.Extent.Text.Trim(); Line = $a.Extent.StartLineNumber }
+            }
+            return [pscustomobject]@{
+                KeyVars    = @($keyVars.Keys | Sort-Object)
+                Maps       = @($maps.Keys | Sort-Object)
+                Builds     = $builds
+                Violations = @($builds | Where-Object { $_.Rhs -ne 'New-UriKeyMap' })
+            }
+        }
+        $script:ImText = [System.IO.File]::ReadAllText((Join-Path $script:ScriptsDir 'pses-daemon.ps1'))
+        $script:ImCensus = Get-Er3UriMapCensus -Text $script:ImText
+    }
+
+    It 'the census found the document keys and the maps they index (it cannot pass vacuously)' {
+        @($script:ImCensus.KeyVars) | Should -Contain 'key'
+        foreach ($m in @('diag', 'openDocs', 'analysisCache', 'lastSurfaced')) { @($script:ImCensus.Maps) | Should -Contain $m }
+        @($script:ImCensus.Builds).Count | Should -BeGreaterOrEqual 7 -Because 'four maps at load, three rebuilt on a PSES respawn'
+    }
+
+    It 'every build of every such map is New-UriKeyMap' {
+        @($script:ImCensus.Violations | ForEach-Object { $_.Map + '@' + $_.Line + '=' + $_.Rhs }) -join '; ' | Should -BeExactly ''
+    }
+
+    It 'RED CONTROL: one build put back to @{} is reported' {
+        $anchor = '$script:openDocs  = New-UriKeyMap'
+        ([regex]::Matches($script:ImText, [regex]::Escape($anchor))).Count | Should -Be 1
+        $mutant = Get-Er3UriMapCensus -Text ($script:ImText.Replace($anchor, '$script:openDocs  = @{}'))
+        @($mutant.Violations).Count | Should -Be 1
+        $mutant.Violations[0].Map | Should -BeExactly 'openDocs'
+    }
+}
+
+Describe 'ER3 identity -- Foo.ps1 and foo.ps1 are two documents where the filesystem tells them apart (dispatch 000315, ER3 identity-case)' {
+    # Through the REAL daemon. Runs where the filesystem under the OS temp directory is case-sensitive
+    # (the Linux CI legs); skips, saying why, where it folds case (Windows, and macOS by default) --
+    # there Foo.ps1 and foo.ps1 are one file and the question does not arise.
+    # RED at base (where it runs): the folded key sent foo.ps1 a didChange for Foo.ps1's open
+    # document and shared one cache entry between them.
+    BeforeAll {
+        $probe = Join-Path ([System.IO.Path]::GetTempPath()) ('psls-er3case-' + [guid]::NewGuid().ToString('N').Substring(0, 8))
+        New-Item -ItemType Directory -Force -Path $probe | Out-Null
+        try {
+            [System.IO.File]::WriteAllText((Join-Path $probe 'CaseProbe.tmp'), 'x')
+            $script:IcFolds = Test-Path -LiteralPath (Join-Path $probe 'caseprobe.tmp')
+        } finally { Remove-Item -LiteralPath $probe -Recurse -Force -ErrorAction SilentlyContinue }
+        $script:IcReason = 'the filesystem under the OS temp directory folds case here, so Foo.ps1 and foo.ps1 are one file'
+        $script:IcCtx = $null
+        if (-not $script:IcFolds) {
+            $script:IcCtx = New-LspDoubleRoot -Scenario @{ publish = @(@{ delayMs = 50; tag = '' }) }
+            $script:IcCtx = Start-LspDoubleDaemon -Ctx $script:IcCtx -PluginRoot $script:PluginRoot
+            $script:IcState = Wait-LspDoubleSessionState -Ctx $script:IcCtx -States @('ready', 'unavailable')
+            $script:IcUpper = New-LspDoubleDocument -Ctx $script:IcCtx -Name 'Foo.ps1' -Text ("Write-Output 1 # DOUBLE-DIAG:upper`n")
+            $script:IcLower = New-LspDoubleDocument -Ctx $script:IcCtx -Name 'foo.ps1' -Text ("Write-Output 2 # DOUBLE-DIAG:lower`n")
+            $script:IcU1 = Invoke-LspDoubleDiagnostics -Ctx $script:IcCtx -File $script:IcUpper
+            $script:IcL1 = Invoke-LspDoubleDiagnostics -Ctx $script:IcCtx -File $script:IcLower
+            $script:IcU2 = Invoke-LspDoubleDiagnostics -Ctx $script:IcCtx -File $script:IcUpper
+            $script:IcL2 = Invoke-LspDoubleDiagnostics -Ctx $script:IcCtx -File $script:IcLower
+            $script:IcEvents = @(Read-LspDoubleEvents -Ctx $script:IcCtx)
+            $script:IcStop = Stop-LspDoubleDaemon -Ctx $script:IcCtx
+        }
+    }
+    AfterAll { if ($null -ne $script:IcCtx) { Remove-LspDoubleRoot -Ctx $script:IcCtx } }
+
+    It 'RED: Foo.ps1 and foo.ps1 each get an open of their own, and neither is sent as a change to the other' {
+        if ($script:IcFolds) { Set-ItResult -Skipped -Because $script:IcReason; return }
+        $script:IcState | Should -BeExactly 'ready'
+        $docEvents = @($script:IcEvents | Where-Object { [string](Get-Prop $_ 'dir') -eq 'recv' -and
+                [string](Get-Prop $_ 'uri') -match '/(Foo|foo)\.ps1$' })
+        @($docEvents | Where-Object { [string](Get-Prop $_ 'method') -eq 'textDocument/didOpen' -and [string](Get-Prop $_ 'uri') -cmatch '/Foo\.ps1$' }).Count | Should -Be 1
+        @($docEvents | Where-Object { [string](Get-Prop $_ 'method') -eq 'textDocument/didOpen' -and [string](Get-Prop $_ 'uri') -cmatch '/foo\.ps1$' }).Count | Should -Be 1
+        @($docEvents | Where-Object { [string](Get-Prop $_ 'method') -eq 'textDocument/didChange' }).Count | Should -Be 0
+    }
+
+    It 'each gets its own diagnostics' {
+        if ($script:IcFolds) { Set-ItResult -Skipped -Because $script:IcReason; return }
+        (Get-LspDoubleMessages $script:IcU1) | Should -BeExactly 'upper'
+        (Get-LspDoubleMessages $script:IcL1) | Should -BeExactly 'lower'
+    }
+
+    It 'RED: each gets its own cache entry -- the identical requests are both hits, with their own records' {
+        if ($script:IcFolds) { Set-ItResult -Skipped -Because $script:IcReason; return }
+        [bool](Get-Prop $script:IcU2 'cached') | Should -BeTrue
+        (Get-LspDoubleMessages $script:IcU2) | Should -BeExactly 'upper'
+        [bool](Get-Prop $script:IcL2 'cached') | Should -BeTrue
+        (Get-LspDoubleMessages $script:IcL2) | Should -BeExactly 'lower'
+    }
+
+    It 'stopped exactly the two processes it started, and both are gone' {
+        if ($script:IcFolds) { Set-ItResult -Skipped -Because $script:IcReason; return }
+        $script:IcStop.DaemonGone | Should -BeTrue
+        $script:IcStop.DoubleGone | Should -BeTrue
+    }
+}
+
+Describe 'ER3 identity -- CONTROL: a path with a space and a non-ASCII character still gets its diagnostics (dispatch 000315, ER3 identity-path)' {
+    # On every host. Two servers: the stand-in echoing every percent-escape with its hex digits in the
+    # OTHER case (a server is free to), and the real PowerShell Editor Services from the provisioned
+    # data root the integration suite uses. The second is the one that matters off Windows: it is
+    # what the real server echoes that the key must still meet.
+    BeforeAll {
+        $nonAscii = [string][char]0x00E9
+        $script:IpName = 'caf' + $nonAscii + ' x.ps1'
+
+        # (a) The stand-in, echoing hex in the other case.
+        $script:IpCtx = New-LspDoubleRoot -Scenario @{ echoUri = 'flip-hex'; publish = @(@{ delayMs = 50; tag = '' }) }
+        $script:IpCtx = Start-LspDoubleDaemon -Ctx $script:IpCtx -PluginRoot $script:PluginRoot
+        $script:IpState = Wait-LspDoubleSessionState -Ctx $script:IpCtx -States @('ready', 'unavailable')
+        $script:IpDoc = New-LspDoubleDocument -Ctx $script:IpCtx -Name ('a b/' + $script:IpName) -Text ("Write-Output 1 # DOUBLE-DIAG:spaced`n")
+        $script:IpResp = Invoke-LspDoubleDiagnostics -Ctx $script:IpCtx -File $script:IpDoc
+        $script:IpEvents = @(Read-LspDoubleEvents -Ctx $script:IpCtx)
+        $script:IpStop = Stop-LspDoubleDaemon -Ctx $script:IpCtx
+    }
+    AfterAll { Remove-LspDoubleRoot -Ctx $script:IpCtx }
+
+    It 'the stand-in echoed the URI with its escapes in the other case (the scenario landed)' {
+        $script:IpState | Should -BeExactly 'ready'
+        $sent = @($script:IpEvents | Where-Object { [string](Get-Prop $_ 'dir') -eq 'recv' -and [string](Get-Prop $_ 'method') -eq 'textDocument/didOpen' -and [string](Get-Prop $_ 'uri') -match 'caf' })
+        $pub = @($script:IpEvents | Where-Object { [string](Get-Prop $_ 'dir') -eq 'send' -and [string](Get-Prop $_ 'method') -eq 'textDocument/publishDiagnostics' -and [string](Get-Prop $_ 'uri') -match 'caf' })
+        $sent.Count | Should -Be 1
+        $pub.Count | Should -BeGreaterThan 0
+        [string](Get-Prop $sent[0] 'uri') | Should -Match '%20'
+        [string](Get-Prop $pub[0] 'uri') | Should -Not -BeExactly ([string](Get-Prop $sent[0] 'uri'))
+        [string](Get-Prop $pub[0] 'uri') | Should -Be ([string](Get-Prop $sent[0] 'uri')) -Because 'only the case of the hex digits differs'
+    }
+
+    It 'CONTROL: the document still receives its diagnostics' {
+        [bool](Get-Prop $script:IpResp 'ok') | Should -BeTrue
+        @($script:IpResp.PSObject.Properties.Name) | Should -Not -Contain 'status'
+        (Get-LspDoubleMessages $script:IpResp) | Should -BeExactly 'spaced'
+    }
+
+    It 'stopped exactly the two processes it started, and both are gone' {
+        $script:IpStop.DaemonGone | Should -BeTrue
+        $script:IpStop.DoubleGone | Should -BeTrue
+    }
+}
+
+Describe 'ER3 identity -- CONTROL: the real server still answers a path with a space and a non-ASCII character (dispatch 000315, ER3 identity-real)' {
+    # The real PowerShell Editor Services, from the provisioned data root the integration suite uses
+    # (PSLS_TEST_DATA_DIR, else psls-pester-data -- provisioned here exactly as the semantic-query
+    # integration block provisions it). Off Windows this is the case the key change could break: the
+    # key must meet whatever URI the real server echoes for a document it was opened under.
+    BeforeAll {
+        $script:IrShared = if (-not [string]::IsNullOrWhiteSpace($env:PSLS_TEST_DATA_DIR)) { $env:PSLS_TEST_DATA_DIR } else {
+            Join-Path ([System.IO.Path]::GetTempPath()) 'psls-pester-data' }
+        New-Item -ItemType Directory -Force -Path $script:IrShared | Out-Null
+        $prevData = $env:CLAUDE_PLUGIN_DATA
+        $env:CLAUDE_PLUGIN_DATA = $script:IrShared
+        try {
+            & pwsh -NoLogo -NoProfile -ExecutionPolicy Bypass -File (Join-Path $script:ScriptsDir 'ensure-pses.ps1') 2>&1 | Out-Null
+            & pwsh -NoLogo -NoProfile -ExecutionPolicy Bypass -File (Join-Path $script:ScriptsDir 'ensure-pssa.ps1') 2>&1 | Out-Null
+        } finally { $env:CLAUDE_PLUGIN_DATA = $prevData }
+        $script:IrDocsRoot = Join-Path ([System.IO.Path]::GetTempPath()) ('psls-er3-real-' + [guid]::NewGuid().ToString('N').Substring(0, 10))
+        New-Item -ItemType Directory -Force -Path $script:IrDocsRoot | Out-Null
+        Set-PslsOwnerMarker -DataRoot $script:IrDocsRoot -MintingFile 'tests/PowerShellLsp.DaemonAnswers.Tests.ps1'
+        $script:IrCtx = New-LspRealRoot -DataRoot $script:IrShared -DocsDir (Join-Path $script:IrDocsRoot 'a b')
+        $script:IrCtx = Start-LspDoubleDaemon -Ctx $script:IrCtx -PluginRoot $script:PluginRoot -ReadyTimeoutMs 60000
+        $script:IrState = Wait-LspDoubleSessionState -Ctx $script:IrCtx -States @('ready', 'unavailable') -TimeoutMs 90000
+        $script:IrDoc = New-LspDoubleDocument -Ctx $script:IrCtx -Name ('caf' + [string][char]0x00E9 + '.ps1') `
+            -Text ("function Frobnicate-Er3Target {`n    param([string]`$Name)`n    Get-Process -Name `$Name`n}`n")
+        $script:IrText = ''
+        $script:IrError = ''
+        try {
+            $script:IrText = Wait-DaemonDiagReady -GetDiag { (Invoke-LspDoubleDiagnostics -Ctx $script:IrCtx -File $script:IrDoc) | ConvertTo-Json -Compress -Depth 8 } `
+                -ReadyPattern 'PSUseApprovedVerbs' -Scenario 'er3-identity-real' -SessionId $script:IrCtx.Session -TimeoutMs 60000 -HardCapMs 120000
+        } catch { $script:IrError = $_.Exception.Message }
+        $script:IrStop = Stop-LspDoubleDaemon -Ctx $script:IrCtx
+    }
+    AfterAll { Remove-PslsRootWithRetry -Path $script:IrDocsRoot }
+
+    It 'the real server came up for this daemon' {
+        $script:IrState | Should -BeExactly 'ready'
+    }
+
+    It 'CONTROL: the real server diagnostics for a document under a b/caf(e-acute).ps1 reach it' {
+        $script:IrError | Should -BeExactly ''
+        $resp = $script:IrText | ConvertFrom-Json
+        [bool](Get-Prop $resp 'ok') | Should -BeTrue
+        @(@(Get-Prop $resp 'diagnostics') | ForEach-Object { [string](Get-Prop $_ 'code') }) | Should -Contain 'PSUseApprovedVerbs'
+    }
+
+    It 'stopped exactly the daemon it started and the server that daemon started, and both are gone' {
+        $script:IrStop.DoublePid | Should -BeGreaterThan 0 -Because 'the server pid comes from the daemon session record'
+        $script:IrStop.DaemonGone | Should -BeTrue
+        $script:IrStop.DoubleGone | Should -BeTrue
+    }
+}

@@ -4226,15 +4226,43 @@ function ConvertFrom-FileUri {
 }
 
 function ConvertTo-UriKey {
-    # Normalize a file URI to a case-insensitive lookup key (landmine 1, match side).
+    # Normalize a file URI to the key the daemon's per-document maps are indexed by.
+    #
+    # WINDOWS -- a case-insensitive lookup key (landmine 1, match side), unchanged.
     # ConvertTo-FileUri emits the Windows drive letter UPPERCASED, but PSES echoes
     # it back LOWERCASED in publishDiagnostics. The daemon keys both the stored
     # publish and the request lookup through here so the two still correlate;
     # without the fold the drive-letter case mismatches and diagnostics are
     # silently dropped. Lower-casing the whole URI (not just the drive) preserves
     # the daemon's long-standing keying behavior verbatim.
-    param([string]$Uri)
-    return $Uri.ToLowerInvariant()
+    #
+    # ELSEWHERE -- the URI as spelled (dispatch 000315, ER3, ruling ER3-R6; finding ER-F09). The
+    # filesystem is normally case-sensitive there, so Foo.ps1 and foo.ps1 are two files, and folding
+    # their URIs gave them one key: one set of diagnostics, one document version, one cache entry.
+    # The key keeps every character as spelled and the maps compare it ordinally (New-UriKeyMap),
+    # with two exceptions that keep a server's echo correlating with the document that was opened:
+    #   - the hex digits of a percent-escape are upper-cased: %c3 and %C3 are the same octet
+    #     (RFC 3986), and a server may echo an escape in the other case;
+    #   - a Windows drive letter (file:///C:/...) is lower-cased, so a drive in either case gives one
+    #     key on every platform, as it does on Windows.
+    # -OnWindows exists so both arms can be tested on either platform; every caller omits it.
+    param([string]$Uri, [bool]$OnWindows = (Test-OnWindows))
+    if ($OnWindows) { return $Uri.ToLowerInvariant() }
+    $key = [regex]::Replace([string]$Uri, '%[0-9A-Fa-f]{2}', { param($m) $m.Value.ToUpperInvariant() })
+    # -cmatch, not -match: case-insensitive matching lets [A-Za-z] admit the Kelvin sign (U+212A).
+    if ($key -cmatch '^file:///[A-Za-z]:') { $key = $key.Substring(0, 8) + $key.Substring(8, 1).ToLowerInvariant() + $key.Substring(9) }
+    return $key
+}
+
+function New-UriKeyMap {
+    # A new map for keys made by ConvertTo-UriKey (dispatch 000315, ER3-R6). On Windows it is the
+    # ordinary PowerShell hashtable -- case-insensitive, exactly what the daemon always used. Elsewhere
+    # it compares keys ORDINALLY: a PowerShell @{} folds case whatever its keys hold, so keys that
+    # differ only in case would still meet in one entry, which is the other half of finding ER-F09.
+    # -OnWindows exists so both arms can be tested on either platform; every caller omits it.
+    param([bool]$OnWindows = (Test-OnWindows))
+    if ($OnWindows) { return @{} }
+    return (New-Object System.Collections.Hashtable ([System.StringComparer]::Ordinal))
 }
 
 # --- stdin (BOM-tolerant) --------------------------------------------------

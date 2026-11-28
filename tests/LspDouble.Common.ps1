@@ -65,6 +65,26 @@ function New-LspDoubleRoot {
     }
 }
 
+function New-LspRealRoot {
+    # A context over an ALREADY PROVISIONED data root (PSES and PSScriptAnalyzer vendored by
+    # ensure-pses.ps1 / ensure-pssa.ps1), so Start-LspDoubleDaemon starts the daemon against the REAL
+    # server. -DocsDir is where the test's documents live (a root of the test's own; the shared data
+    # root is not written to beyond the daemon's own logs and session record).
+    param([Parameter(Mandatory = $true)][string] $DataRoot, [Parameter(Mandatory = $true)][string] $DocsDir)
+    New-Item -ItemType Directory -Force -Path $DocsDir | Out-Null
+    return [pscustomobject]@{
+        Root       = $DataRoot
+        BundleDir  = (Join-Path $DataRoot 'PowerShellEditorServices/PowerShellEditorServices')
+        DocsDir    = $DocsDir
+        EventsPath = ''
+        PidPath    = ''
+        LogPath    = (Join-Path $DataRoot 'logs/pses-daemon.log')
+        Session    = ''
+        Pipe       = ''
+        Proc       = $null
+    }
+}
+
 function Start-LspDoubleDaemon {
     # Launch the REAL pses-daemon.ps1 from -PluginRoot against the double's data root. -ExtraArgs
     # are existing daemon parameters only (for instance -SettleMs / -MaxWaitMs). Returns $Ctx with
@@ -120,7 +140,7 @@ function Read-LspDoubleEvents {
     # Every event the stand-in recorded so far, parsed. Read with FileShare.ReadWrite: the stand-in
     # holds the file open for append while the test reads it.
     param([Parameter(Mandatory = $true)] $Ctx)
-    if (-not (Test-Path -LiteralPath $Ctx.EventsPath)) { return @() }
+    if ([string]::IsNullOrWhiteSpace([string]$Ctx.EventsPath) -or -not (Test-Path -LiteralPath $Ctx.EventsPath)) { return @() }
     $text = ''
     $fs = $null
     try {
@@ -215,8 +235,18 @@ function Stop-LspDoubleDaemon {
     param([Parameter(Mandatory = $true)] $Ctx)
     $daemonPid = 0
     if ($null -ne $Ctx.Proc) { try { $daemonPid = $Ctx.Proc.Id } catch { $daemonPid = 0 } }
+    # The server's pid: the stand-in records its own; for the real server (a context over a provisioned
+    # root, New-LspRealRoot) it is the psesPid the daemon writes to its session record.
     $doublePid = 0
-    if (Test-Path -LiteralPath $Ctx.PidPath) { try { $doublePid = [int]([System.IO.File]::ReadAllText($Ctx.PidPath).Trim()) } catch { $doublePid = 0 } }
+    if (-not [string]::IsNullOrWhiteSpace([string]$Ctx.PidPath) -and (Test-Path -LiteralPath $Ctx.PidPath)) {
+        try { $doublePid = [int]([System.IO.File]::ReadAllText($Ctx.PidPath).Trim()) } catch { $doublePid = 0 }
+    }
+    if ($doublePid -le 0 -and -not [string]::IsNullOrWhiteSpace([string]$Ctx.Session)) {
+        $sf = Join-Path $Ctx.Root ('session/' + $Ctx.Session + '.json')
+        if (Test-Path -LiteralPath $sf) {
+            try { $doublePid = [int](Get-Prop ((Get-Content -LiteralPath $sf -Raw) | ConvertFrom-Json) 'psesPid') } catch { $doublePid = 0 }
+        }
+    }
 
     if ($null -ne $Ctx.Proc -and -not $Ctx.Proc.HasExited -and -not [string]::IsNullOrWhiteSpace($Ctx.Pipe)) {
         [void](Invoke-DaemonRequest -PipeName $Ctx.Pipe -Request @{ action = 'shutdown' } -ConnectMs 2000 -ReadMs 5000)

@@ -140,21 +140,25 @@ $script:nextId    = 100
 $script:initDone  = $false
 # Per-URI: latest diagnostics records, last-publish time, a sequence stamp, and
 # the content hash that produced them (for coalescing) and open/version state.
-$script:diag      = @{}   # uri -> @{ records=@(); at=DateTime; seq=int }
-$script:openDocs  = @{}   # uri -> version int
+# EVERY MAP KEYED BY A DOCUMENT is built by New-UriKeyMap (dispatch 000315, ER3-R6; finding ER-F09):
+# on Windows the ordinary case-insensitive hashtable, as always; elsewhere an ORDINAL one, so two files
+# whose names differ only in case -- two files on a case-sensitive filesystem -- keep separate opens,
+# diagnostics and cache entries. The key itself comes from ConvertTo-UriKey (lib/lsp-common.ps1).
+$script:diag      = New-UriKeyMap   # uri -> @{ records=@(); at=DateTime; seq=int }
+$script:openDocs  = New-UriKeyMap   # uri -> version int
 # The completed analysis per document (dispatch 000315, ER3-R5): uri -> @{ hash; records; status } --
 # the content hash a SETTLED pass analyzed, the records it returned and the status it carried. A
 # cache hit serves exactly this, never the live publication slot above (which a later publication
 # for the same document overwrites).
-$script:analysisCache = @{}
+$script:analysisCache = New-UriKeyMap
 # Closed-loop agentic correction (dispatch 000061, PL-4 slice 1): per-URI memory of what was
 # SURFACED last turn, so the NEXT edit turn can diff this pass against it and confirm a prior
 # finding CLEARED or escalate that it is STILL-PRESENT. uri-key -> @{ shapeHash -> @{ ruleId;
 # line; message; attempts } }. The daemon is the ONLY per-session-persistent component, so this
 # memory can only live here (the PostToolUse client is a fresh process per edit). NOT cleared on
 # a PSES respawn (Reset-PsesState) -- it tracks findings about the file, not PSES lifecycle state,
-# so a respawn must not wipe the closed-loop memory.
-$script:lastSurfaced = @{}
+# so a respawn must not wipe the closed-loop memory. Keyed by document, so built by New-UriKeyMap.
+$script:lastSurfaced = New-UriKeyMap
 # Per-rule lifecycle persistence (dispatch 000171 leg 2). ONE stamp per daemon process, so the
 # sibling log is one file per daemon run and therefore a member of a rolling family that
 # session-start.ps1's existing Invoke-LogSweep already trims to keepLastN. Computed once here
@@ -640,9 +644,9 @@ function Reset-PsesState {
     $script:pending = $null
     $script:buf.Clear()
     $script:initDone = $false
-    $script:diag = @{}
-    $script:openDocs = @{}
-    $script:analysisCache = @{}
+    $script:diag = New-UriKeyMap
+    $script:openDocs = New-UriKeyMap
+    $script:analysisCache = New-UriKeyMap
     $script:respSeen = @{}
     $script:respResult = @{}
     $script:respError = @{}
