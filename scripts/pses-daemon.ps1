@@ -142,7 +142,11 @@ $script:initDone  = $false
 # the content hash that produced them (for coalescing) and open/version state.
 $script:diag      = @{}   # uri -> @{ records=@(); at=DateTime; seq=int }
 $script:openDocs  = @{}   # uri -> version int
-$script:lastHash  = @{}   # uri -> content hash string
+# The completed analysis per document (dispatch 000315, ER3-R5): uri -> @{ hash; records; status } --
+# the content hash a SETTLED pass analyzed, the records it returned and the status it carried. A
+# cache hit serves exactly this, never the live publication slot above (which a later publication
+# for the same document overwrites).
+$script:analysisCache = @{}
 # Closed-loop agentic correction (dispatch 000061, PL-4 slice 1): per-URI memory of what was
 # SURFACED last turn, so the NEXT edit turn can diff this pass against it and confirm a prior
 # finding CLEARED or escalate that it is STILL-PRESENT. uri-key -> @{ shapeHash -> @{ ruleId;
@@ -617,7 +621,7 @@ function Reset-PsesState {
     # Each clear is load-bearing -- otherwise the restarted session is silently corrupt:
     #   - respSeen still holding init id '1' would make the new Start-Pses believe
     #     initialize was already answered and skip the handshake wait;
-    #   - diag/openDocs/lastHash carrying the dead child's per-URI state would make the
+    #   - diag/openDocs/analysisCache carrying the dead child's per-URI state would make the
     #     next request send a didChange (not didOpen) for a doc the new PSES never opened
     #     -> no publish -> a FALSE 'incomplete' (the restart proving-test would catch this);
     #   - settingsResolved left $true would skip re-pushing the analyzer settings the new
@@ -638,7 +642,7 @@ function Reset-PsesState {
     $script:initDone = $false
     $script:diag = @{}
     $script:openDocs = @{}
-    $script:lastHash = @{}
+    $script:analysisCache = @{}
     $script:respSeen = @{}
     $script:respResult = @{}
     $script:respError = @{}
@@ -1687,14 +1691,22 @@ function Get-Diagnostics([string]$filePath, [string]$cwd = '') {
     $text = $snap.Text
     $hash = Get-ContentHash $text
 
-    # Coalesce: identical content already analyzed -> return cached set.
-    if ($script:lastHash.ContainsKey($key) -and $script:lastHash[$key] -eq $hash -and $script:diag.ContainsKey($key)) {
+    # Coalesce: identical content already analyzed -> return THAT analysis (dispatch 000315, ER3-R5;
+    # finding ER-F03). The hit used to return the live publication slot ($script:diag) with no
+    # status, so a degraded pass came back clean on the next identical request, and any later
+    # publication for the document -- a semantic query re-sends it -- replaced what the hit returned.
+    # It now serves the completed analysis exactly as it was stored: its records, and its status
+    # when that was not 'ok' (a 'status' on a hit is the one surface change, ruling ER3-R7).
+    if ($script:analysisCache.ContainsKey($key) -and [string]$script:analysisCache[$key].hash -eq $hash) {
+        $done = $script:analysisCache[$key]
         Write-DLog ('cache-hit ' + $uri)
-        $cachedRecs = @($script:diag[$key].records)
-        return @{ ok = $true; cached = $true; records = $cachedRecs
+        $cachedRecs = @($done.records)
+        $hit = @{ ok = $true; cached = $true; records = $cachedRecs
             path = 'cache-hit'; analysisMs = 0; codeActionMs = 0
             recordCount = $cachedRecs.Count; correctionCount = (Measure-CorrectionCount $cachedRecs)
             analyzedPath = $full; snapshot = $snap; settled = $true }
+        if ([string]$done.status -ne 'ok') { $hit['status'] = [string]$done.status }
+        return $hit
     }
 
     # Debounce: let edits landing within the window fold into one pass, then
@@ -1766,9 +1778,6 @@ function Get-Diagnostics([string]$filePath, [string]$cwd = '') {
         Add-CodeActionCorrections $uri $rawDiags $records
         $swCa.Stop(); $caMs = [int]$swCa.ElapsedMilliseconds
     }
-    # Cache only a SETTLED result -- never poison the content-hash cache with a
-    # non-settling pass (else an identical re-edit would serve the empty set as "clean").
-    if ($settled) { $script:lastHash[$key] = $hash }
     if (-not $script:diag.ContainsKey($key)) { $script:diag[$key] = @{ records = @(); raw = @(); at = (Get-Date); seq = 0 } }
     Write-DLog ('analyzed ' + $uri + ' -> ' + @($records).Count + ' record(s); settled=' + $settled)
     $recs = @($records)
@@ -1776,6 +1785,12 @@ function Get-Diagnostics([string]$filePath, [string]$cwd = '') {
     # (settled but parser-only). ADDITIVE -- attached only when NOT 'ok', so the warm
     # happy-path result (and the client emit) is byte-identical to before.
     $status = Resolve-AnalysisStatus -Settled $settled -PssaAvailable $script:pssaAvailable
+    # Cache only a SETTLED result -- never poison the content-hash cache with a
+    # non-settling pass (else an identical re-edit would serve the empty set as "clean").
+    # What is stored is the COMPLETED analysis itself (dispatch 000315, ER3-R5): the hash it
+    # analyzed, the records it returns (corrections already threaded on) and its status -- so a
+    # hit returns what was analyzed, not whatever was last published for the document.
+    if ($settled) { $script:analysisCache[$key] = @{ hash = $hash; records = $recs; status = $status } }
     $result = @{ ok = $true; cached = $false; records = $recs
         path = 'daemon-analyze'; analysisMs = [int]$swAnalysis.ElapsedMilliseconds; codeActionMs = $caMs
         recordCount = $recs.Count; correctionCount = (Measure-CorrectionCount $recs)

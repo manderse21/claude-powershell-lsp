@@ -234,3 +234,104 @@ Describe 'ER3 errors -- a semantic query answered with an error is refused (disp
         $script:EqStop.DoubleGone | Should -BeTrue
     }
 }
+
+Describe 'ER3 cache -- a hit carries the status of the analysis it returns (dispatch 000315, ER3 cache-status)' {
+    # RED at base: the hit path returned no status, so a degraded (parser-only) pass came back as a
+    # clean one on the next identical request.
+    BeforeAll {
+        $script:CsCtx = New-LspDoubleRoot -Scenario @{ publish = @(@{ delayMs = 50; tag = '' }) } -WithoutAnalyzer
+        $script:CsCtx = Start-LspDoubleDaemon -Ctx $script:CsCtx -PluginRoot $script:PluginRoot
+        $script:CsState = Wait-LspDoubleSessionState -Ctx $script:CsCtx -States @('ready', 'unavailable')
+        $script:CsDoc = New-LspDoubleDocument -Ctx $script:CsCtx -Name 'degraded.ps1' -Text ("Write-Output 1 # DOUBLE-DIAG:alpha`n")
+        $script:CsFirst = Invoke-LspDoubleDiagnostics -Ctx $script:CsCtx -File $script:CsDoc
+        $script:CsSecond = Invoke-LspDoubleDiagnostics -Ctx $script:CsCtx -File $script:CsDoc
+        $script:CsStop = Stop-LspDoubleDaemon -Ctx $script:CsCtx
+        $script:CsLog = Read-LspDoubleDaemonLog -Ctx $script:CsCtx
+    }
+    AfterAll { Remove-LspDoubleRoot -Ctx $script:CsCtx }
+
+    It 'with the analyzer module unavailable, the settled pass is degraded' {
+        $script:CsState | Should -BeExactly 'ready'
+        $script:CsLog | Should -Match 'vendored PSSA dir absent'
+        [string](Get-Prop $script:CsFirst 'status') | Should -BeExactly 'degraded'
+        [bool](Get-Prop $script:CsFirst 'cached') | Should -BeFalse
+        (Get-LspDoubleMessages $script:CsFirst) | Should -BeExactly 'alpha'
+    }
+
+    It 'RED: the identical request that follows is a cache hit that says degraded' {
+        [bool](Get-Prop $script:CsSecond 'cached') | Should -BeTrue
+        [string](Get-Prop $script:CsSecond 'path') | Should -BeExactly 'cache-hit'
+        [string](Get-Prop $script:CsSecond 'status') | Should -BeExactly 'degraded'
+        (Get-LspDoubleMessages $script:CsSecond) | Should -BeExactly 'alpha'
+    }
+
+    It 'stopped exactly the two processes it started, and both are gone' {
+        $script:CsStop.DaemonGone | Should -BeTrue
+        $script:CsStop.DoubleGone | Should -BeTrue
+    }
+}
+
+Describe 'ER3 cache -- a hit returns the completed analysis, not a later publication (dispatch 000315, ER3 cache-identity)' {
+    # RED at base: the hit returned the live publication slot, so a publication that arrived after
+    # the analysis completed -- unsolicited, or provoked by a semantic query re-sending the document --
+    # was served as the cached analysis of content it never analyzed.
+    BeforeAll {
+        $script:CiCtx = New-LspDoubleRoot -Scenario @{
+            versionTag = $true
+            publish    = @(
+                @{ delayMs = 50; tag = '' },
+                @{ delayMs = 2500; tag = 'late-'; on = 'open'; uriContains = 'late.ps1' }
+            )
+        }
+        $script:CiCtx = Start-LspDoubleDaemon -Ctx $script:CiCtx -PluginRoot $script:PluginRoot
+        $script:CiState = Wait-LspDoubleSessionState -Ctx $script:CiCtx -States @('ready', 'unavailable')
+
+        # (a) An unsolicited second publication, 2.5 s after the open the first pass completed on.
+        $script:CiLate = New-LspDoubleDocument -Ctx $script:CiCtx -Name 'late.ps1' -Text ("Write-Output 1 # DOUBLE-DIAG:alpha`n")
+        $script:CiLateFirst = Invoke-LspDoubleDiagnostics -Ctx $script:CiCtx -File $script:CiLate
+        $lateUri = [regex]::Escape('publishDiagnostics ' + (ConvertTo-FileUri $script:CiLate) + ' ')
+        $script:CiLatePublishes = Wait-LspDoubleDaemonLog -Ctx $script:CiCtx -Pattern $lateUri -Count 2 -TimeoutMs 20000
+        $script:CiLateSecond = Invoke-LspDoubleDiagnostics -Ctx $script:CiCtx -File $script:CiLate
+
+        # (b) A semantic query re-sends the document (didChange, version 1); the stand-in publishes for it.
+        $script:CiQuery = New-LspDoubleDocument -Ctx $script:CiCtx -Name 'requery.ps1' -Text ("Write-Output 1 # DOUBLE-DIAG:beta`n")
+        $script:CiQueryFirst = Invoke-LspDoubleDiagnostics -Ctx $script:CiCtx -File $script:CiQuery
+        $script:CiQueryAnswer = Invoke-DaemonRequest -PipeName $script:CiCtx.Pipe -Request @{
+            action = 'query'; op = 'documentSymbol'; file = $script:CiQuery }
+        $queryUri = [regex]::Escape('publishDiagnostics ' + (ConvertTo-FileUri $script:CiQuery) + ' ')
+        $script:CiQueryPublishes = Wait-LspDoubleDaemonLog -Ctx $script:CiCtx -Pattern $queryUri -Count 2 -TimeoutMs 20000
+        $script:CiQuerySecond = Invoke-LspDoubleDiagnostics -Ctx $script:CiCtx -File $script:CiQuery
+
+        $script:CiStop = Stop-LspDoubleDaemon -Ctx $script:CiCtx
+    }
+    AfterAll { Remove-LspDoubleRoot -Ctx $script:CiCtx }
+
+    It 'the first pass on each document completed on the first publication' {
+        $script:CiState | Should -BeExactly 'ready'
+        [bool](Get-Prop $script:CiLateFirst 'cached') | Should -BeFalse
+        (Get-LspDoubleMessages $script:CiLateFirst) | Should -BeExactly 'alpha@v0'
+        [bool](Get-Prop $script:CiQueryFirst 'cached') | Should -BeFalse
+        (Get-LspDoubleMessages $script:CiQueryFirst) | Should -BeExactly 'beta@v0'
+    }
+
+    It 'the daemon took in the second publication for each document before the identical request (the scenario landed)' {
+        $script:CiLatePublishes | Should -BeGreaterOrEqual 2
+        $script:CiQueryPublishes | Should -BeGreaterOrEqual 2
+        [bool](Get-Prop $script:CiQueryAnswer 'ok') | Should -BeTrue
+    }
+
+    It 'RED: after an unsolicited later publication, the identical request returns the completed analysis records' {
+        [bool](Get-Prop $script:CiLateSecond 'cached') | Should -BeTrue
+        (Get-LspDoubleMessages $script:CiLateSecond) | Should -BeExactly 'alpha@v0'
+    }
+
+    It 'RED: after a semantic query re-sent the document, the identical request returns the completed analysis records' {
+        [bool](Get-Prop $script:CiQuerySecond 'cached') | Should -BeTrue
+        (Get-LspDoubleMessages $script:CiQuerySecond) | Should -BeExactly 'beta@v0'
+    }
+
+    It 'stopped exactly the two processes it started, and both are gone' {
+        $script:CiStop.DaemonGone | Should -BeTrue
+        $script:CiStop.DoubleGone | Should -BeTrue
+    }
+}
