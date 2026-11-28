@@ -339,6 +339,45 @@ Describe 'ER3 cache -- a hit returns the completed analysis, not a later publica
     }
 }
 
+Describe 'ER3 cache -- after a pass that did not settle, content analyzed before returns its own analysis (dispatch 000315, ER3 cache-revert)' {
+    # RED at base: a pass that did not settle refilled the publication slot EMPTY while the hash of the
+    # earlier settled pass stayed recorded, so going back to that earlier content was a cache hit on the
+    # empty slot -- zero records and no status, a clean answer for content that has a finding.
+    BeforeAll {
+        # The stand-in publishes for an OPEN and never for a change, so the change below cannot settle.
+        $script:CrCtx = New-LspDoubleRoot -Scenario @{ publish = @(@{ delayMs = 50; tag = ''; on = 'open' }) }
+        $script:CrCtx = Start-LspDoubleDaemon -Ctx $script:CrCtx -PluginRoot $script:PluginRoot
+        $script:CrState = Wait-LspDoubleSessionState -Ctx $script:CrCtx -States @('ready', 'unavailable')
+        $script:CrFirstText = "Write-Output 1 # DOUBLE-DIAG:alpha`n"
+        $script:CrDoc = New-LspDoubleDocument -Ctx $script:CrCtx -Name 'revert.ps1' -Text $script:CrFirstText
+        $script:CrFirst = Invoke-LspDoubleDiagnostics -Ctx $script:CrCtx -File $script:CrDoc
+        [System.IO.File]::WriteAllText($script:CrDoc, "Write-Output 2 # DOUBLE-DIAG:beta`n", (New-Object System.Text.UTF8Encoding($false)))
+        $script:CrChanged = Invoke-LspDoubleDiagnostics -Ctx $script:CrCtx -File $script:CrDoc
+        [System.IO.File]::WriteAllText($script:CrDoc, $script:CrFirstText, (New-Object System.Text.UTF8Encoding($false)))
+        $script:CrBack = Invoke-LspDoubleDiagnostics -Ctx $script:CrCtx -File $script:CrDoc
+        $script:CrStop = Stop-LspDoubleDaemon -Ctx $script:CrCtx
+    }
+    AfterAll { Remove-LspDoubleRoot -Ctx $script:CrCtx }
+
+    It 'the first content settled, and the change to other content did not (the scenario landed)' {
+        $script:CrState | Should -BeExactly 'ready'
+        @($script:CrFirst.PSObject.Properties.Name) | Should -Not -Contain 'status'
+        (Get-LspDoubleMessages $script:CrFirst) | Should -BeExactly 'alpha'
+        [string](Get-Prop $script:CrChanged 'status') | Should -BeExactly 'incomplete'
+    }
+
+    It 'RED: back on the first content, the hit returns that analysis records -- not an empty, clean set' {
+        [bool](Get-Prop $script:CrBack 'cached') | Should -BeTrue
+        @($script:CrBack.PSObject.Properties.Name) | Should -Not -Contain 'status'
+        (Get-LspDoubleMessages $script:CrBack) | Should -BeExactly 'alpha'
+    }
+
+    It 'stopped exactly the two processes it started, and both are gone' {
+        $script:CrStop.DaemonGone | Should -BeTrue
+        $script:CrStop.DoubleGone | Should -BeTrue
+    }
+}
+
 Describe 'ER3 settle -- settled means the quiet window was seen before the cap (dispatch 000315, ER3 settle)' {
     # RED at base: Get-Diagnostics discarded Invoke-LspPump's verdict and called a pass settled when
     # any publication existed, so a publication that arrived with less than the quiet window left
