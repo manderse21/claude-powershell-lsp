@@ -39,9 +39,12 @@ BeforeAll {
         # One run of the REAL scripts/lsp-query.ps1 under this host: @{ Exit; Out; Err }. Streams go
         # to the process's own pipes and are read asynchronously -- never merged into this runspace,
         # where Windows PowerShell 5.1 would turn the client's stderr into a terminating error.
-        param([string[]] $ClientArgs, [int] $CapMs = 30000)
+        # The document is named RELATIVE to -WorkingDirectory, the way a caller types it: the client
+        # resolves its -File argument against its own working directory.
+        param([string[]] $ClientArgs, [string] $WorkingDirectory, [int] $CapMs = 30000)
         $psi = New-Object System.Diagnostics.ProcessStartInfo
         $psi.FileName = Get-LspDoubleHost
+        $psi.WorkingDirectory = $WorkingDirectory
         $psi.UseShellExecute = $false
         $psi.RedirectStandardInput = $true
         $psi.RedirectStandardOutput = $true
@@ -182,8 +185,8 @@ Describe 'ER3 errors -- a semantic query answered with an error is refused (disp
             action = 'query'; op = 'references'; file = $script:EqDoc; line = 2; col = 1 }
         $script:EqDef = Invoke-DaemonRequest -PipeName $script:EqCtx.Pipe -Request @{
             action = 'query'; op = 'definition'; file = $script:EqDoc; line = 2; col = 1 }
-        $script:EqRefsClient = Invoke-Er3QueryClient -ClientArgs @('references', $script:EqDoc, '2', '1', '-SessionId', $script:EqCtx.Session)
-        $script:EqDefClient = Invoke-Er3QueryClient -ClientArgs @('definition', $script:EqDoc, '2', '1', '-SessionId', $script:EqCtx.Session)
+        $script:EqRefsClient = Invoke-Er3QueryClient -WorkingDirectory $script:EqCtx.DocsDir -ClientArgs @('references', 'query.ps1', '2', '1', '-SessionId', $script:EqCtx.Session)
+        $script:EqDefClient = Invoke-Er3QueryClient -WorkingDirectory $script:EqCtx.DocsDir -ClientArgs @('definition', 'query.ps1', '2', '1', '-SessionId', $script:EqCtx.Session)
         # A diagnostics pass with a finding sends the code-action request the stand-in refuses.
         [System.IO.File]::AppendAllText($script:EqDoc, "# a change, so this pass is analyzed rather than served from the cache`n")
         $script:EqDiag = Invoke-LspDoubleDiagnostics -Ctx $script:EqCtx -File $script:EqDoc
