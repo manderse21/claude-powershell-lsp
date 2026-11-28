@@ -1,0 +1,335 @@
+#Requires -Version 5.1
+
+# Start-EditorServices.ps1 -- a SCRIPTED language-server stand-in for the daemon's tests
+# (dispatch 000315, ER3, ruling ER3-R2). This is NOT PowerShell Editor Services.
+#
+# HOW IT STANDS IN. pses-daemon.ps1 starts its language server from the bundle under the data
+# root -- <data root>/PowerShellEditorServices/PowerShellEditorServices/Start-EditorServices.ps1,
+# launched with -Stdio (Get-PsesStartScript in scripts/lib/lsp-common.ps1) -- and speaks LSP to
+# it over stdin and stdout. A test stages THIS file at that path in a temporary data root, with a
+# scenario file beside it, and the real daemon starts it exactly as it starts the real server.
+# The daemon gains nothing for it: no parameter, no environment variable, no branch. Test-only:
+# it lives under tests/ and nothing under scripts/ names it.
+#
+# WHAT IT SPEAKS -- just enough LSP to be scripted by lsp-double-scenario.json beside this file:
+#   initialize            -> a result, an error (code and message), or silence
+#   any other request     -> a result, a null result, an error, or silence, chosen by method
+#   didOpen / didChange   -> publishDiagnostics at chosen delays, once or several times (so a
+#                            later, different publication for the same document is scriptable)
+#   shutdown / exit       -> the usual
+# Diagnostics are DERIVED FROM THE DOCUMENT TEXT, so two documents with different content get
+# different answers: every line holding 'DOUBLE-DIAG:<word>' yields one Warning on that line
+# whose message is <word>, prefixed with the publication step's tag and, when the scenario asks
+# for it, suffixed with '@v<version>' (the document version the publication answers).
+#
+# WHAT IT RECORDS. Every message it receives and every message it sends is appended to
+# lsp-double-events.jsonl beside this file, and its pid is written to lsp-double.pid, so a test
+# can assert what the daemon sent (one open per document, for instance) and prove afterwards
+# that this process is gone.
+#
+# It exits when its stdin closes, on 'exit', or after the scenario's lifetimeSec, so a test that
+# goes wrong cannot leave it running. Nothing but LSP frames is ever written to stdout.
+#
+# ASCII-only (Windows PowerShell 5.1 reads a UTF-8-without-BOM file through Windows-1252).
+
+param(
+    # The daemon's launch arguments (Start-PsesProcess). Accepted so the launch binds exactly as
+    # the real server's does, and otherwise unused.
+    [string] $HostName = '',
+    [string] $HostProfileId = '',
+    [string] $HostVersion = '',
+    [string] $BundledModulesPath = '',
+    [string] $LogPath = '',
+    [string] $LogLevel = '',
+    [string] $SessionDetailsPath = '',
+    [switch] $Stdio,
+    [Parameter(ValueFromRemainingArguments = $true)] $Rest
+)
+
+$ErrorActionPreference = 'Stop'
+
+$script:Here = $PSScriptRoot
+$script:EventsPath = Join-Path $script:Here 'lsp-double-events.jsonl'
+$script:ScenarioPath = Join-Path $script:Here 'lsp-double-scenario.json'
+$script:Started = [System.Diagnostics.Stopwatch]::StartNew()
+
+# One append handle, shared for read by the test that tails it.
+$script:EventsStream = New-Object System.IO.FileStream($script:EventsPath,
+    [System.IO.FileMode]::Append, [System.IO.FileAccess]::Write, [System.IO.FileShare]::ReadWrite)
+
+function Write-DoubleEvent {
+    param([hashtable] $Fields)
+    try {
+        $Fields['t'] = (Get-Date).ToString('o')
+        $Fields['ms'] = [int]$script:Started.ElapsedMilliseconds
+        $line = ($Fields | ConvertTo-Json -Compress -Depth 4) + "`n"
+        $bytes = [System.Text.Encoding]::UTF8.GetBytes($line)
+        $script:EventsStream.Write($bytes, 0, $bytes.Length)
+        $script:EventsStream.Flush()
+    } catch { }
+}
+
+function Get-DoubleProp {
+    param($Object, [string] $Name)
+    if ($null -eq $Object) { return $null }
+    $p = $Object.PSObject.Properties[$Name]
+    if ($null -eq $p) { return $null }
+    return $p.Value
+}
+
+[System.IO.File]::WriteAllText((Join-Path $script:Here 'lsp-double.pid'), [string]$PID)
+
+$script:Scenario = $null
+try { $script:Scenario = ([System.IO.File]::ReadAllText($script:ScenarioPath)) | ConvertFrom-Json } catch { $script:Scenario = $null }
+if ($null -eq $script:Scenario) { $script:Scenario = New-Object psobject }
+$lifetimeSec = 600
+$lt = Get-DoubleProp $script:Scenario 'lifetimeSec'
+if ($null -ne $lt) { $lifetimeSec = [int]$lt }
+
+Write-DoubleEvent @{ dir = 'start'; pid = $PID; host = $PSVersionTable.PSEdition; stdio = [bool]$Stdio }
+
+$script:In = [Console]::OpenStandardInput()
+$script:Out = [Console]::OpenStandardOutput()
+$script:Buf = New-Object System.Collections.Generic.List[byte]
+$script:Chunk = New-Object byte[] 16384
+$script:Pending = $null
+# Scheduled outgoing frames: each @{ due = [DateTime]; json = [string]; note = [hashtable] }.
+$script:Queue = New-Object System.Collections.ArrayList
+
+function Send-DoubleFrame {
+    param([string] $Json, [hashtable] $Note)
+    $body = [System.Text.Encoding]::UTF8.GetBytes($Json)
+    $header = [System.Text.Encoding]::ASCII.GetBytes('Content-Length: ' + $body.Length + "`r`n`r`n")
+    $script:Out.Write($header, 0, $header.Length)
+    $script:Out.Write($body, 0, $body.Length)
+    $script:Out.Flush()
+    $Note['dir'] = 'send'
+    Write-DoubleEvent $Note
+}
+
+function Read-DoubleFrame {
+    # One complete frame body out of the buffer, or $null when the buffer holds no whole frame.
+    $n = $script:Buf.Count
+    if ($n -lt 4) { return $null }
+    $sep = -1
+    for ($i = 0; $i -le $n - 4; $i++) {
+        if ($script:Buf[$i] -eq 13 -and $script:Buf[$i + 1] -eq 10 -and $script:Buf[$i + 2] -eq 13 -and $script:Buf[$i + 3] -eq 10) { $sep = $i; break }
+    }
+    if ($sep -lt 0) { return $null }
+    $header = [System.Text.Encoding]::ASCII.GetString($script:Buf.GetRange(0, $sep).ToArray())
+    $len = -1
+    foreach ($h in ($header -split "`r`n")) { if ($h -match '(?i)^\s*Content-Length:\s*(\d+)\s*$') { $len = [int]$Matches[1] } }
+    if ($len -lt 0) { $script:Buf.RemoveRange(0, $sep + 4); return $null }
+    if ($script:Buf.Count -lt $sep + 4 + $len) { return $null }
+    $body = [System.Text.Encoding]::UTF8.GetString($script:Buf.GetRange($sep + 4, $len).ToArray())
+    $script:Buf.RemoveRange(0, $sep + 4 + $len)
+    return $body
+}
+
+function ConvertTo-DoubleIdJson {
+    param($Id)
+    if ($Id -is [string]) { return (ConvertTo-Json $Id -Compress) }
+    return [string]$Id
+}
+
+function Get-DoubleRequestPlan {
+    # How to answer a request: the scenario's entry for the method, else the default -- a result
+    # for initialize, [] for codeAction, null for everything else.
+    param([string] $Method)
+    $entry = $null
+    if ($Method -eq 'initialize') { $entry = Get-DoubleProp $script:Scenario 'initialize' }
+    else {
+        $reqs = Get-DoubleProp $script:Scenario 'requests'
+        if ($null -ne $reqs) { $entry = Get-DoubleProp $reqs $Method }
+    }
+    $mode = [string](Get-DoubleProp $entry 'mode')
+    if ([string]::IsNullOrWhiteSpace($mode)) {
+        if ($Method -eq 'initialize') { $mode = 'result' }
+        elseif ($Method -eq 'textDocument/codeAction') { $mode = 'result' }
+        else { $mode = 'null' }
+    }
+    $resultJson = 'null'
+    $hasResult = ($null -ne $entry) -and ($null -ne $entry.PSObject.Properties['result'])
+    if ($mode -eq 'result') {
+        if ($hasResult) { $resultJson = ConvertTo-Json -InputObject $entry.result -Compress -Depth 12 }
+        elseif ($Method -eq 'initialize') {
+            $resultJson = '{"capabilities":{"textDocumentSync":1,"definitionProvider":true,"referencesProvider":true,' +
+                '"hoverProvider":true,"documentSymbolProvider":true,"workspaceSymbolProvider":true,"codeActionProvider":true},' +
+                '"serverInfo":{"name":"lsp-double","version":"0"}}'
+        }
+        elseif ($Method -eq 'textDocument/codeAction') { $resultJson = '[]' }
+    }
+    $code = Get-DoubleProp $entry 'code'
+    if ($null -eq $code) { $code = -32603 }
+    $message = [string](Get-DoubleProp $entry 'message')
+    if ([string]::IsNullOrWhiteSpace($message)) { $message = 'lsp-double scripted error for ' + $Method }
+    $delayMs = Get-DoubleProp $entry 'delayMs'
+    if ($null -eq $delayMs) { $delayMs = 0 }
+    return @{ mode = $mode; resultJson = $resultJson; code = [int]$code; message = $message; delayMs = [int]$delayMs }
+}
+
+function ConvertTo-DoubleEchoUri {
+    # The URI the double publishes for a document, from the URI the daemon sent. 'verbatim' (the
+    # default) echoes it exactly; 'flip-hex' swaps the case of every percent-escape's hex digits
+    # (a server echoing them in the other case); 'lower-drive' lower-cases a Windows drive letter
+    # (what PSES does on Windows, and the reason the daemon folds case there).
+    param([string] $Uri)
+    $mode = [string](Get-DoubleProp $script:Scenario 'echoUri')
+    switch ($mode) {
+        'flip-hex' {
+            return [regex]::Replace($Uri, '%[0-9A-Fa-f]{2}', {
+                    param($m)
+                    $s = $m.Value
+                    $out = '%'
+                    foreach ($c in $s.Substring(1).ToCharArray()) {
+                        if ([char]::IsUpper($c)) { $out += [string][char]::ToLowerInvariant($c) }
+                        elseif ([char]::IsLower($c)) { $out += [string][char]::ToUpperInvariant($c) }
+                        else { $out += [string]$c }
+                    }
+                    return $out
+                })
+        }
+        'lower-drive' {
+            if ($Uri -match '^file:///[A-Za-z]:') { return $Uri.Substring(0, 8) + $Uri.Substring(8, 1).ToLowerInvariant() + $Uri.Substring(9) }
+            return $Uri
+        }
+        default { return $Uri }
+    }
+}
+
+function Get-DoubleDiagnostics {
+    # One Warning per line holding 'DOUBLE-DIAG:<word>'.
+    param([string] $Text, [string] $Tag, [int] $Version)
+    $out = New-Object System.Collections.ArrayList
+    $versionTag = [bool](Get-DoubleProp $script:Scenario 'versionTag')
+    $lines = $Text -split "`n"
+    for ($i = 0; $i -lt $lines.Count; $i++) {
+        $m = [regex]::Match($lines[$i], 'DOUBLE-DIAG:([A-Za-z0-9_\-]+)')
+        if (-not $m.Success) { continue }
+        $msg = $Tag + $m.Groups[1].Value
+        if ($versionTag) { $msg = $msg + '@v' + $Version }
+        [void]$out.Add([ordered]@{
+                range    = [ordered]@{ start = [ordered]@{ line = $i; character = $m.Index }; end = [ordered]@{ line = $i; character = ($m.Index + $m.Length) } }
+                severity = 2
+                code     = 'DoubleRule'
+                source   = 'lsp-double'
+                message  = $msg
+            })
+    }
+    # Leading comma: hand the caller the list itself, so an empty or one-element list stays a list.
+    return , $out
+}
+
+function Add-DoublePublications {
+    # Schedule the scenario's publication steps for one document event.
+    param([string] $Uri, [string] $Text, [int] $Version, [string] $EventKind)
+    $steps = @(Get-DoubleProp $script:Scenario 'publish')
+    if ($steps.Count -eq 0 -or ($steps.Count -eq 1 -and $null -eq $steps[0])) { $steps = @([pscustomobject]@{ delayMs = 50; tag = '' }) }
+    $echo = ConvertTo-DoubleEchoUri -Uri $Uri
+    $stepIndex = 0
+    foreach ($s in $steps) {
+        $stepIndex++
+        # A step may be limited to opens or changes ('on') and to documents whose URI contains a
+        # given string ('uriContains'), so one daemon can carry several scenarios without crossing.
+        $on = [string](Get-DoubleProp $s 'on')
+        if (-not [string]::IsNullOrWhiteSpace($on) -and $on -ne $EventKind) { continue }
+        $only = [string](Get-DoubleProp $s 'uriContains')
+        if (-not [string]::IsNullOrWhiteSpace($only) -and -not $Uri.Contains($only)) { continue }
+        $delay = Get-DoubleProp $s 'delayMs'
+        if ($null -eq $delay) { $delay = 50 }
+        $tag = [string](Get-DoubleProp $s 'tag')
+        $diags = Get-DoubleDiagnostics -Text $Text -Tag $tag -Version $Version
+        $json = ([ordered]@{ jsonrpc = '2.0'; method = 'textDocument/publishDiagnostics'
+                params = [ordered]@{ uri = $echo; version = $Version; diagnostics = @($diags) } } | ConvertTo-Json -Compress -Depth 12)
+        [void]$script:Queue.Add(@{ due = (Get-Date).AddMilliseconds([int]$delay); json = $json
+                note = @{ method = 'textDocument/publishDiagnostics'; uri = $echo; version = $Version; count = @($diags).Count; step = $stepIndex; tag = $tag } })
+    }
+}
+
+function Invoke-DoubleMessage {
+    param([string] $Body)
+    $msg = $null
+    try { $msg = $Body | ConvertFrom-Json } catch { Write-DoubleEvent @{ dir = 'recv'; error = 'bad json' }; return }
+    $method = [string](Get-DoubleProp $msg 'method')
+    $hasId = ($null -ne $msg.PSObject.Properties['id'])
+    $id = Get-DoubleProp $msg 'id'
+    $params = Get-DoubleProp $msg 'params'
+    $doc = Get-DoubleProp $params 'textDocument'
+    $uri = [string](Get-DoubleProp $doc 'uri')
+    $version = Get-DoubleProp $doc 'version'
+    Write-DoubleEvent @{ dir = 'recv'; method = $method; id = $id; uri = $uri; version = $version }
+
+    if ([string]::IsNullOrWhiteSpace($method)) { return }   # a response to something we never ask
+
+    if ($hasId) {
+        $plan = Get-DoubleRequestPlan -Method $method
+        if ($method -eq 'shutdown') { $plan = @{ mode = 'null'; resultJson = 'null'; code = 0; message = ''; delayMs = 0 } }
+        if ($plan.mode -eq 'silent') { Write-DoubleEvent @{ dir = 'silent'; method = $method; id = $id }; return }
+        $idJson = ConvertTo-DoubleIdJson $id
+        if ($plan.mode -eq 'error') {
+            $errJson = ([ordered]@{ code = $plan.code; message = $plan.message } | ConvertTo-Json -Compress)
+            $json = '{"jsonrpc":"2.0","id":' + $idJson + ',"error":' + $errJson + '}'
+        } elseif ($plan.mode -eq 'result') {
+            $json = '{"jsonrpc":"2.0","id":' + $idJson + ',"result":' + $plan.resultJson + '}'
+        } else {
+            $json = '{"jsonrpc":"2.0","id":' + $idJson + ',"result":null}'
+        }
+        [void]$script:Queue.Add(@{ due = (Get-Date).AddMilliseconds($plan.delayMs); json = $json
+                note = @{ method = $method; id = $id; mode = $plan.mode } })
+        return
+    }
+
+    switch ($method) {
+        'exit' { Write-DoubleEvent @{ dir = 'exit'; reason = 'exit notification' }; exit 0 }
+        'textDocument/didOpen' {
+            Add-DoublePublications -Uri $uri -Text ([string](Get-DoubleProp $doc 'text')) -Version ([int]$version) -EventKind 'open'
+        }
+        'textDocument/didChange' {
+            $changes = @(Get-DoubleProp $params 'contentChanges')
+            $text = ''
+            if ($changes.Count -gt 0) { $text = [string](Get-DoubleProp $changes[$changes.Count - 1] 'text') }
+            Add-DoublePublications -Uri $uri -Text $text -Version ([int]$version) -EventKind 'change'
+        }
+        default { }
+    }
+}
+
+try {
+    while ($true) {
+        if ($script:Started.Elapsed.TotalSeconds -ge $lifetimeSec) { Write-DoubleEvent @{ dir = 'exit'; reason = 'lifetime' }; break }
+
+        # Send whatever is due, oldest first.
+        $now = Get-Date
+        $due = @($script:Queue | Where-Object { $_.due -le $now } | Sort-Object { $_.due })
+        foreach ($d in $due) {
+            [void]$script:Queue.Remove($d)
+            Send-DoubleFrame -Json $d.json -Note $d.note
+        }
+
+        # Handle every whole frame already buffered.
+        $f = Read-DoubleFrame
+        while ($null -ne $f) { Invoke-DoubleMessage $f; $f = Read-DoubleFrame }
+
+        # Wait for more input, but never past the next scheduled send.
+        $waitMs = 50
+        if ($script:Queue.Count -gt 0) {
+            $next = @($script:Queue | Sort-Object { $_.due })[0].due
+            $untilNext = [int][Math]::Max(0, ($next - (Get-Date)).TotalMilliseconds)
+            $waitMs = [Math]::Min($waitMs, $untilNext)
+        }
+        if ($null -eq $script:Pending) { $script:Pending = $script:In.ReadAsync($script:Chunk, 0, $script:Chunk.Length) }
+        if ($script:Pending.Wait([Math]::Max(1, $waitMs))) {
+            $count = $script:Pending.Result
+            $script:Pending = $null
+            if ($count -le 0) { Write-DoubleEvent @{ dir = 'exit'; reason = 'stdin closed' }; break }
+            $sub = New-Object byte[] $count
+            [Array]::Copy($script:Chunk, 0, $sub, 0, $count)
+            $script:Buf.AddRange($sub)
+        }
+    }
+} catch {
+    Write-DoubleEvent @{ dir = 'error'; message = $_.Exception.Message }
+} finally {
+    try { $script:EventsStream.Dispose() } catch { }
+}
+exit 0
