@@ -661,8 +661,9 @@ Describe 'ER3 identity -- Foo.ps1 and foo.ps1 are two documents where the filesy
     # Through the REAL daemon. Runs where the filesystem under the OS temp directory is case-sensitive
     # (the Linux CI legs); skips, saying why, where it folds case (Windows, and macOS by default) --
     # there Foo.ps1 and foo.ps1 are one file and the question does not arise.
-    # RED at base (where it runs): the folded key sent foo.ps1 a didChange for Foo.ps1's open
-    # document and shared one cache entry between them.
+    # At base (finding ER-F09, as charted -- NOT measured by this leg: no case-sensitive filesystem was at hand,
+    # and CI runs the head only) the folded key sends foo.ps1 a didChange for Foo.ps1's open
+    # document and shares one cache entry between them.
     BeforeAll {
         $probe = Join-Path ([System.IO.Path]::GetTempPath()) ('psls-er3case-' + [guid]::NewGuid().ToString('N').Substring(0, 8))
         New-Item -ItemType Directory -Force -Path $probe | Out-Null
@@ -688,7 +689,7 @@ Describe 'ER3 identity -- Foo.ps1 and foo.ps1 are two documents where the filesy
     }
     AfterAll { if ($null -ne $script:IcCtx) { Remove-LspDoubleRoot -Ctx $script:IcCtx } }
 
-    It 'RED: Foo.ps1 and foo.ps1 each get an open of their own, and neither is sent as a change to the other' {
+    It 'Foo.ps1 and foo.ps1 each get an open of their own, and neither is sent as a change to the other' {
         if ($script:IcFolds) { Set-ItResult -Skipped -Because $script:IcReason; return }
         $script:IcState | Should -BeExactly 'ready'
         $docEvents = @($script:IcEvents | Where-Object { [string](Get-Prop $_ 'dir') -eq 'recv' -and
@@ -704,7 +705,7 @@ Describe 'ER3 identity -- Foo.ps1 and foo.ps1 are two documents where the filesy
         (Get-LspDoubleMessages $script:IcL1) | Should -BeExactly 'lower'
     }
 
-    It 'RED: each gets its own cache entry -- the identical requests are both hits, with their own records' {
+    It 'each gets its own cache entry -- the identical requests are both hits, with their own records' {
         if ($script:IcFolds) { Set-ItResult -Skipped -Because $script:IcReason; return }
         [bool](Get-Prop $script:IcU2 'cached') | Should -BeTrue
         (Get-LspDoubleMessages $script:IcU2) | Should -BeExactly 'upper'
