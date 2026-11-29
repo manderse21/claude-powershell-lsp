@@ -87,7 +87,7 @@ $stagingId = [Guid]::NewGuid().ToString('N').Substring(0, 8)
 $tmpZip = Join-Path $dataRoot ('pses-stage-' + $stagingId + '.zip')
 $extractRoot = Join-Path $dataRoot ('pses-stage-' + $stagingId)
 $backupDir = Join-Path $dataRoot ('pses-old-' + $stagingId)
-$url ='https://github.com/PowerShell/PowerShellEditorServices/releases/download/' + $PsesTag + '/PowerShellEditorServices.zip'
+$url = 'https://github.com/PowerShell/PowerShellEditorServices/releases/download/' + $PsesTag + '/PowerShellEditorServices.zip'
 
 try {
     Write-Log ('Bootstrapping PSES ' + $PsesTag)
