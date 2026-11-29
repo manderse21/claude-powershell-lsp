@@ -163,6 +163,30 @@ function Get-Diagnostics([string]$pipeName, [string]$filePath, [int]$connectMs, 
     $sw = [System.Diagnostics.Stopwatch]::StartNew()
     $client = $null
     try {
+        # THE REQUEST LINE IS BUILT BEFORE CONNECTING (dispatch 000316, review finding R10). The daemon's
+        # 5,000 ms request bound starts when it accepts this connection, so nothing that grows with the
+        # edit -- the touched ranges and their serialization -- may sit between the connect and the
+        # write. Building still counts against the hard cap ($sw); the connect timing below excludes it.
+        $reqObj = [ordered]@{ action = 'diagnostics'; file = $filePath; cwd = $cwd }
+        # Protocol handshake (dispatch 000282, P1-4). Additive: a daemon that predates it
+        # ignores both keys, and a daemon that has it treats an absent version as 1.
+        $reqObj['protocolVersion'] = Get-LspProtocolVersion
+        $reqObj['capabilities'] = Get-LspClientCapabilities
+        # Edit-range scoping (000019): send the touched ranges only when present.
+        # Omitting them is the whole-file path (scoping off or an indeterminate range).
+        if ($null -ne $touchedRanges -and @($touchedRanges).Count -gt 0) { $reqObj['touchedRanges'] = @($touchedRanges) }
+        # Scan completion receipt (dispatch 000304): a scan-mode request asks the daemon to echo this id
+        # and bind what it analyzed. Never sent on an interactive edit, so that request is unchanged.
+        if (-not [string]::IsNullOrWhiteSpace($requestId)) { $reqObj['requestId'] = $requestId }
+        # Within the daemon's request cap (dispatch 000316): an edit with so many touched ranges that the
+        # line would outgrow it goes whole-file instead -- the scoping fail-open -- rather than refused.
+        $reqLine = ConvertTo-DaemonRequestLine -Request $reqObj
+        if ($reqLine.Dropped) {
+            Write-CLog ('touched ranges dropped: the request would exceed the daemon''s ' + (Get-DaemonRequestMaxBytes) +
+                '-byte cap; whole-file (scoping fail-open)')
+        }
+        $buildMs = [int]$sw.ElapsedMilliseconds
+
         $attempts = 0
         $connected = $false
         while ($attempts -lt 2 -and -not $connected) {
@@ -173,9 +197,9 @@ function Get-Diagnostics([string]$pipeName, [string]$filePath, [int]$connectMs, 
                 $remaining = [Math]::Max(1, $hardCapMs - [int]$sw.ElapsedMilliseconds)
                 $client.Connect([Math]::Min($connectMs, $remaining))
                 $connected = $true
-                # Track A: connect ms = elapsed to here (connect is this function's
-                # first work, so $sw measures the pipe connect, retries included).
-                $script:StatConnectMs = [int]$sw.ElapsedMilliseconds
+                # Track A: connect ms = the pipe connect alone, retries included (the request was
+                # built before it, and that time is subtracted).
+                $script:StatConnectMs = [int]$sw.ElapsedMilliseconds - $buildMs
             } catch {
                 Write-CLog ('connect attempt ' + $attempts + ' failed: ' + $_.Exception.Message)
                 try { $client.Dispose() } catch { }
@@ -188,19 +212,7 @@ function Get-Diagnostics([string]$pipeName, [string]$filePath, [int]$connectMs, 
         $writer = New-Object System.IO.StreamWriter($client, (New-Object System.Text.UTF8Encoding($false)), 4096, $true)
         $writer.NewLine = "`n"; $writer.AutoFlush = $true
         $reader = New-Object System.IO.StreamReader($client, [System.Text.Encoding]::UTF8, $false, 4096, $true)
-
-        $reqObj = [ordered]@{ action = 'diagnostics'; file = $filePath; cwd = $cwd }
-        # Protocol handshake (dispatch 000282, P1-4). Additive: a daemon that predates it
-        # ignores both keys, and a daemon that has it treats an absent version as 1.
-        $reqObj['protocolVersion'] = Get-LspProtocolVersion
-        $reqObj['capabilities'] = Get-LspClientCapabilities
-        # Edit-range scoping (000019): send the touched ranges only when present.
-        # Omitting them is the whole-file path (scoping off or an indeterminate range).
-        if ($null -ne $touchedRanges -and @($touchedRanges).Count -gt 0) { $reqObj['touchedRanges'] = @($touchedRanges) }
-        # Scan completion receipt (dispatch 000304): a scan-mode request asks the daemon to echo this id
-        # and bind what it analyzed. Never sent on an interactive edit, so that request is unchanged.
-        if (-not [string]::IsNullOrWhiteSpace($requestId)) { $reqObj['requestId'] = $requestId }
-        $writer.WriteLine(($reqObj | ConvertTo-Json -Compress))
+        $writer.WriteLine($reqLine.Line)
         $writer.Flush()
 
         $remaining = [Math]::Max(1, $hardCapMs - [int]$sw.ElapsedMilliseconds)

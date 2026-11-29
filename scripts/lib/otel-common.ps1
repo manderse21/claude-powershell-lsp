@@ -171,6 +171,61 @@ function Get-OtelUnixNano {
     return ([string]($ms * 1000000L))
 }
 
+function Get-OtelRecordInstant {
+    # The instant one record was written, read from its own `ts` field, as a UTC [datetime] --
+    # or $null when the record carries no usable timestamp (absent, empty, or not a date).
+    #
+    # TWO SHAPES OF THE SAME FIELD, ONE ANSWER. The writers stamp `ts` with Get-Date -Format 'o'
+    # (an ISO 8601 string with its UTC offset). Windows PowerShell 5.1's ConvertFrom-Json hands
+    # that back as the string; PowerShell 7's converts it to a [datetime] on the way in. Both
+    # are reduced to the same UTC instant, so two hosts reading one log agree on it. A string
+    # without an offset is read as local time, which is also what PowerShell 7 does with the
+    # [datetime] it makes of one.
+    param([object] $Record)
+    $v = Get-OtelField -Record $Record -Name 'ts'
+    if ($null -eq $v) { return $null }
+    if ($v -is [datetime]) { return $v.ToUniversalTime() }
+    if ($v -is [System.DateTimeOffset]) { return $v.UtcDateTime }
+    $s = [string]$v
+    if ([string]::IsNullOrWhiteSpace($s)) { return $null }
+    $parsed = [System.DateTimeOffset]::MinValue
+    if ([System.DateTimeOffset]::TryParse($s, [System.Globalization.CultureInfo]::InvariantCulture,
+            [System.Globalization.DateTimeStyles]::AssumeLocal, [ref]$parsed)) {
+        return $parsed.UtcDateTime
+    }
+    return $null
+}
+
+function Get-OtelWindowStart {
+    # THE START OF A CUMULATIVE SERIES (dispatch 000316, owner ruling ER4-R7): the timestamp of
+    # the OLDEST record in the window a sum was taken over -- the log and its one rolled sibling.
+    #
+    # WHY THE DATA AND NOT THE CLOCK. Every sum this exporter emits is cumulative and monotonic,
+    # and its totals are recomputed from that window on every run. Stamped with the time of the
+    # export itself, as they used to be, each export claimed to begin a new series, so a
+    # collector could not join two exports into one. Stamped with the oldest record they summed,
+    # successive exports of a growing log share one start and form one series; when the log
+    # rotates and the rolled sibling is replaced, the oldest record -- and so the start -- moves
+    # forward, which is exactly the reset that rotation is. The start comes from the data, so two
+    # machines, or one machine twice, agree on it without any state file.
+    #
+    # Returns Start (UTC [datetime], or $null when no record has a usable timestamp), and how many
+    # records had one (Usable) and how many did not (Unusable) -- the latter are skipped when
+    # choosing the start, and the exporter reports the count.
+    param([object[]] $Records)
+    $oldest = $null
+    $usable = 0
+    $unusable = 0
+    foreach ($r in @($Records)) {
+        if ($null -eq $r) { continue }
+        $t = Get-OtelRecordInstant -Record $r
+        if ($null -eq $t) { $unusable++; continue }
+        $usable++
+        if ($null -eq $oldest -or $t -lt $oldest) { $oldest = $t }
+    }
+    return [pscustomobject]@{ Start = $oldest; Usable = $usable; Unusable = $unusable }
+}
+
 function New-OtelSumMetric {
     # A cumulative, monotonic Sum -- a counter. aggregationTemporality 2 is CUMULATIVE.
     param([string] $Name, [string] $Unit, [object[]] $DataPoints)
@@ -288,7 +343,21 @@ function ConvertTo-OtelResourceMetrics {
     )
     $rows = @($Records)
     $tNow = Get-OtelUnixNano -When $Now
+    # THE START TIME OF EVERY SUM (dispatch 000316, owner ruling ER4-R7) is the timestamp of the
+    # oldest record in the window it summed (Get-OtelWindowStart): the stats rows for the stats
+    # sums, the capture rows for the shapes sum. Only a window with no usable timestamp falls back
+    # to $Start -- by default the moment of this export, which is what every sum carried before.
+    # A caller that passes -Start explicitly gets exactly that start on every sum, as before: the
+    # payload tests pin it that way. scripts/export-otel.ps1 never passes it. Nothing else in the
+    # payload depends on the start, so names, types, units, attributes and values are unchanged.
     $tStart = Get-OtelUnixNano -When $Start
+    $tCaptureStart = $tStart
+    if (-not $PSBoundParameters.ContainsKey('Start')) {
+        $statsWindow = Get-OtelWindowStart -Records $rows
+        if ($null -ne $statsWindow.Start) { $tStart = Get-OtelUnixNano -When $statsWindow.Start }
+        $captureWindow = Get-OtelWindowStart -Records @($CaptureRecords)
+        if ($null -ne $captureWindow.Start) { $tCaptureStart = Get-OtelUnixNano -When $captureWindow.Start }
+    }
 
     # --- powershell_lsp.edits: one counter point per allowlisted bucket ---------------
     $buckets = [ordered]@{}
@@ -362,7 +431,7 @@ function ConvertTo-OtelResourceMetrics {
             -DataPoints (New-OtelPlainSumPoints -Value $trimmed -TimeUnixNano $tNow -StartTimeUnixNano $tStart))
 
     # --- powershell_lsp.diagnostics.shapes: DISTINCT shapes, never the shapes themselves -----
-    $shapePoints = New-OtelShapeCountPoints -Records @($CaptureRecords) -TimeUnixNano $tNow -StartTimeUnixNano $tStart
+    $shapePoints = New-OtelShapeCountPoints -Records @($CaptureRecords) -TimeUnixNano $tNow -StartTimeUnixNano $tCaptureStart
     if (@($shapePoints).Count -gt 0) {
         $metrics += (New-OtelSumMetric -Name 'powershell_lsp.diagnostics.shapes' -Unit '1' -DataPoints $shapePoints)
     }

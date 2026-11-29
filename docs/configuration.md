@@ -1134,6 +1134,24 @@ absolute `http`/`https` URL leaves export off entirely and `-Show` reports it as
 Resource attributes are `service.name` and `service.version` and nothing else -- no hostname, no
 `service.instance.id`, no user.
 
+**Each sum starts at the oldest record in the window it summed.** The sums are cumulative and
+monotonic, and every export recomputes them from `stats.jsonl` and its one rolled sibling,
+`stats.jsonl.1` (the shapes sum from the capture log the exporter reads). Each sum's
+`startTimeUnixNano` is the timestamp (`ts`) of the oldest record in that window -- for the shapes
+sum, a row without a shape hash counts toward the window though it adds no shape. So successive exports of a growing log carry the same
+start and form one series, and when the log rotates and the rolled sibling is replaced, the start
+moves forward -- the reset a rotation is. The start comes from the data, so two machines, or one
+machine run twice, agree on it without any state file. A record with no usable timestamp is skipped
+when the start is chosen; when no record has one, that export's sums start at the time of the
+export, as every export's did before (dispatch 000316), and `-Show` says so. `-Show` prints the
+start an export would carry.
+
+**The writer identity is added at the collector, not here.** With no host, instance or user in the
+resource attributes, two machines' payloads carry the same attributes. A fleet that needs to tell
+its writers apart adds the writer identity -- which host or instance sent a payload -- at its
+collector, from the connection or a per-host collector agent. The plugin adds none; `-Show` prints
+this as its writer-identity line.
+
 **`powershell_lsp.diagnostics.shapes` reads the capture log, and it counts shapes without naming
 them.** Its source is `dogfood/diagnostics.jsonl` -- the same opt-in capture log
 [`POWERSHELL_LSP_CAPTURE_MODE`](#powershell_lsp_capture_mode) governs -- rather than

@@ -44,11 +44,53 @@ function Write-Log([string]$m) {
     ('[' + (Get-Date -Format 'o') + '] ' + $m) | Out-File -FilePath $log -Append -Encoding ascii
 }
 
+# ONE INSTALLER AT A TIME (dispatch 000316, owner rulings ER4-R2 and ER4-R3). Taken AFTER the
+# marker fast path above, which stays lock-free, so a healthy session never pays for it; held
+# from before any staging until after the marker is written. Every line this script logs from
+# here on is written while holding it. A wait that reaches the bound fails the way this script
+# already fails -- stderr, then exit 1 -- naming the lock, and installs nothing.
+$installLock = Enter-InstallLock -Path (Get-InstallLockPath -DataRoot $dataRoot -Component 'pses') `
+    -TimeoutMs (Get-InstallLockWaitMs)
+if (-not $installLock.Acquired) {
+    $lockMsg = 'install lock ' + $installLock.Path + ' not acquired: ' + $installLock.Error +
+        '; nothing was installed'
+    [Console]::Error.WriteLine('ensure-pses: PSES bootstrap failed for ' + $PsesTag + ' (' + $lockMsg + '); see ' + $log)
+    try { Write-Log ('PSES bootstrap FAILED (pid ' + $PID + '): ' + $lockMsg) } catch { }
+    exit 1
+}
+# These lock-path log lines are diagnostics, so a failed write (another process appending at the
+# same instant) is ignored rather than allowed to end the run.
+if ($installLock.Waited) {
+    try { Write-Log ('waited ' + $installLock.WaitedMs + ' ms for install lock ' + $installLock.Path + ' (pid ' + $PID + ')') } catch { }
+}
+# RE-CHECK under the lock: an arrival that waited finds the work another installer just did.
+if ((Test-Path -LiteralPath $startScript) -and (Test-Path -LiteralPath $marker)) {
+    try {
+        Write-Log ('PSES ' + $PsesTag + ' marker found under the install lock (pid ' + $PID +
+            '): another installer completed it; nothing to do.')
+    } catch { }
+    Exit-InstallLock -Lock $installLock
+    return
+}
+# Leftovers of an installer that died -- its per-process staging below, or the fixed names an
+# earlier version used -- are removed here and only here, under the lock (ER4-R3).
+$leftover = Remove-InstallStagingLeftover -DataRoot $dataRoot -Pattern @(
+    '^pses-stage-[0-9a-f]{8}(\.zip)?$', '^pses-old-[0-9a-f]{8}$',
+    ('^' + [regex]::Escape('pses-' + $PsesTag + '.zip') + '$'),
+    ('^' + [regex]::Escape('pses-extract-' + $PsesTag) + '$'),
+    ('^' + [regex]::Escape('PowerShellEditorServices.old-' + $PsesTag) + '$'))
+foreach ($n in $leftover.Removed) { try { Write-Log ('removed staging a stopped installer left behind: ' + $n) } catch { } }
+foreach ($n in $leftover.Kept) { try { Write-Log ('could not remove leftover staging (ignored; staging names are per-process): ' + $n) } catch { } }
+
 # Path handles for the staging area and the swap-aside backup. Defined BEFORE the try so the
 # catch can always clean them up (StrictMode: referencing an unset var would throw).
-$tmpZip = Join-Path $dataRoot ('pses-' + $PsesTag + '.zip')
-$extractRoot = Join-Path $dataRoot ('pses-extract-' + $PsesTag)
-$backupDir = $installDir + '.old-' + $PsesTag
+# PER-PROCESS NAMES (ER4-R3): a fresh token per run, so no two processes ever share one. The
+# extraction directory's name is exactly as long as the one it replaces (19 characters), so
+# no extracted path is longer than before.
+$stagingId = [Guid]::NewGuid().ToString('N').Substring(0, 8)
+$tmpZip = Join-Path $dataRoot ('pses-stage-' + $stagingId + '.zip')
+$extractRoot = Join-Path $dataRoot ('pses-stage-' + $stagingId)
+$backupDir = Join-Path $dataRoot ('pses-old-' + $stagingId)
 $url = 'https://github.com/PowerShell/PowerShellEditorServices/releases/download/' + $PsesTag + '/PowerShellEditorServices.zip'
 
 try {
@@ -165,6 +207,9 @@ try {
     # layer recorded and the doctor reports that honestly rather than inventing one.
     Set-Content -LiteralPath $marker -Value $sourceLayer -Encoding ascii -Force
     Write-Log ('PSES bootstrap complete (source: ' + $sourceLayer + ').')
+    # Released only now, after the marker and its log line (ER4-R2). The failure path below
+    # needs no release: its exit ends the process, and the system releases the lock with it.
+    Exit-InstallLock -Lock $installLock
 }
 catch {
     $msg = $_.Exception.Message

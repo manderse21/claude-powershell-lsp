@@ -2215,11 +2215,29 @@ try {
         $lastActivity = Get-Date
 
         try {
-            $reader = New-Object System.IO.StreamReader($server, [System.Text.Encoding]::UTF8, $false, 4096, $true)
             $writer = New-Object System.IO.StreamWriter($server, (New-Object System.Text.UTF8Encoding($false)), 4096, $true)
             $writer.NewLine = "`n"; $writer.AutoFlush = $true
-            $line = $reader.ReadLine()
-            if ([string]::IsNullOrWhiteSpace($line)) { Write-DLog 'empty request'; }
+            # THE REQUEST BOUND (dispatch 000316, owner ruling ER4-R5). This was an unbounded
+            # ReadLine, so a client that connected and sent nothing held the whole loop --
+            # every other client, the heartbeat, the idle expiry, shutdown. The line must now
+            # arrive within the time bound and under the size cap; a client outside either is
+            # disconnected here, logged, and the loop goes on serving.
+            $read = Read-BoundedRequestLine -Stream $server -TimeoutMs (Get-DaemonRequestTimeoutMs) -MaxBytes (Get-DaemonRequestMaxBytes)
+            $line = $read.Line
+            if ($read.Refused) {
+                $refusedReset = Reset-PipeServerConnection -Server $server
+                # A read still outstanding must END before this stream accepts again, or the
+                # next client's bytes could land in it. The disconnect ends it (measured: zero
+                # bytes, about 15 ms, on both Windows hosts); if it has not, rebuild instead.
+                $stillPending = $false
+                if ($read.ReadPending) {
+                    try { $stillPending = -not $read.PendingRead.Wait(2000) } catch { $stillPending = $false }
+                }
+                if ($stillPending -or -not $refusedReset.Ok) { $pipeNeedsRebuild = $true }
+                Write-DLog ('request refused: ' + $read.Reason + '; client disconnected (' + $refusedReset.Reason +
+                    $(if ($pipeNeedsRebuild) { '; rebuilding the pipe server' } else { '' }) + '); still serving')
+            }
+            elseif ([string]::IsNullOrWhiteSpace($line)) { Write-DLog 'empty request'; }
             else {
                 $req = $null
                 try { $req = $line | ConvertFrom-Json } catch { }
