@@ -34,7 +34,7 @@ BeforeAll {
     New-Item -ItemType Directory -Force -Path $script:BrRoot | Out-Null
     Set-PslsOwnerMarker -DataRoot $script:BrRoot -MintingFile 'tests/PowerShellLsp.DaemonRequestBound.Tests.ps1'
     $script:BrSid = 'er4br' + [guid]::NewGuid().ToString('N').Substring(0, 10)
-    $script:BrPipe = 'powershell-lsp-' + $script:BrSid
+    $script:BrPipe = Get-DaemonPipeName -SessionId $script:BrSid
     $script:BrLog = Join-Path (Join-Path $script:BrRoot 'logs') 'pses-daemon.log'
     $script:BrSession = Join-Path (Join-Path $script:BrRoot 'session') ($script:BrSid + '.json')
     $script:BrClients = New-Object System.Collections.ArrayList
