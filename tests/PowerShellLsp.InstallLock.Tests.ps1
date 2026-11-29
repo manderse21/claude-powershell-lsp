@@ -28,7 +28,11 @@ BeforeAll {
     $script:ScriptsDir = Join-Path $script:RepoRoot 'scripts'
     . (Join-Path $script:ScriptsDir 'lib/lsp-common.ps1')
     . (Join-Path $PSScriptRoot 'Integration.Common.ps1')   # Set-PslsOwnerMarker, Remove-PslsRootWithRetry
-    Add-Type -AssemblyName System.IO.Compression.FileSystem
+    # The zip reader: System.IO.Compression.FileSystem on Windows PowerShell 5.1; on PowerShell 7 that
+    # name is a facade over System.IO.Compression.ZipFile. Either may supply it on a given runtime.
+    foreach ($asm in @('System.IO.Compression.FileSystem', 'System.IO.Compression.ZipFile')) {
+        try { Add-Type -AssemblyName $asm -ErrorAction Stop } catch { }
+    }
 
     # The child host is THIS host, so the file proves the installers on whichever interpreter
     # runs it -- Windows PowerShell 5.1 as well as PowerShell 7.
