@@ -108,9 +108,10 @@ From dispatch 000316 (ER4); each is guarded through real processes on both Windo
   processes come to hold "the" lock on two different files. The marker fast path stays lock-free.
 - **An install's log lines are written while holding the lock.** Two installers appending to one log
   at once is itself a failure (`Out-File -Append` opens with `FileShare.Read`, so the second writer
-  throws; at the base this was one of the measured failures). Two writes stay outside the lock by
-  design: the PSScriptAnalyzer fast path's "already vendored; no-op." line (the fast path is
-  lock-free), and the failure line of a waiter that reaches the 180 s bound. Either can meet the
+  throws; at the base this was one of the measured failures). Two kinds of write stay outside the
+  lock by design: the PSScriptAnalyzer fast path's own lines -- its import check's, and "already
+  vendored; no-op." (the fast path is lock-free) -- and the failure line of a waiter that reaches
+  the 180 s bound. Either can meet the
   holder's write at the same instant and lose a line: `ensure-pssa`'s log writer swallows the error;
   the waiter writes stderr first and its log line under `try`; and `ensure-pses` guards its lock-path
   lines. Its pre-existing install lines are not guarded, so a collision at that one instant can fail

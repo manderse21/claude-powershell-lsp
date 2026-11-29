@@ -3799,10 +3799,12 @@ function Enter-InstallLock {
     # this process had to wait, and for how long), and Error (why it was not acquired).
     #
     # Writes NOTHING -- no log, no stream. The installers log the wait after they hold the lock, so
-    # the lines of an install are written under it. Two writes stay outside it by design: the
-    # PSScriptAnalyzer fast path's no-op line (the fast path is lock-free) and the failure line of a
-    # waiter that reached the bound. Either can meet the holder's write at the same instant and lose
-    # a line; ensure-pssa's log writer swallows that, and ensure-pses guards its lock-path lines.
+    # the lines of an install are written under it. Two kinds of write stay outside it by design: the
+    # PSScriptAnalyzer fast path's own lines (its import check and its no-op line; the fast path is
+    # lock-free) and the failure line of a waiter that reached the bound. One meeting the holder's
+    # write at the same instant loses a line where the writer swallows the error (ensure-pssa, and
+    # ensure-pses's lock-path lines); ensure-pses's pre-existing install lines do not swallow it, so
+    # there a collision can fail the holder's run (docs/DEV_NOTES.md).
     #
     # The poll sleeps with Thread.Sleep rather than Start-Sleep, so a caller that shadows
     # Start-Sleep (the pin tests' driver does) cannot turn the wait into a spin.

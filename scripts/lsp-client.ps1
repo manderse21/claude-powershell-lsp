@@ -163,32 +163,10 @@ function Get-Diagnostics([string]$pipeName, [string]$filePath, [int]$connectMs, 
     $sw = [System.Diagnostics.Stopwatch]::StartNew()
     $client = $null
     try {
-        $attempts = 0
-        $connected = $false
-        while ($attempts -lt 2 -and -not $connected) {
-            $attempts++
-            $client = New-Object System.IO.Pipes.NamedPipeClientStream('.', $pipeName,
-                [System.IO.Pipes.PipeDirection]::InOut, [System.IO.Pipes.PipeOptions]::Asynchronous)
-            try {
-                $remaining = [Math]::Max(1, $hardCapMs - [int]$sw.ElapsedMilliseconds)
-                $client.Connect([Math]::Min($connectMs, $remaining))
-                $connected = $true
-                # Track A: connect ms = elapsed to here (connect is this function's
-                # first work, so $sw measures the pipe connect, retries included).
-                $script:StatConnectMs = [int]$sw.ElapsedMilliseconds
-            } catch {
-                Write-CLog ('connect attempt ' + $attempts + ' failed: ' + $_.Exception.Message)
-                try { $client.Dispose() } catch { }
-                $client = $null
-                if ($sw.ElapsedMilliseconds -ge $hardCapMs) { break }
-            }
-        }
-        if (-not $connected) { Write-CLog 'daemon unreachable (degrading to log-only)'; return $null }
-
-        $writer = New-Object System.IO.StreamWriter($client, (New-Object System.Text.UTF8Encoding($false)), 4096, $true)
-        $writer.NewLine = "`n"; $writer.AutoFlush = $true
-        $reader = New-Object System.IO.StreamReader($client, [System.Text.Encoding]::UTF8, $false, 4096, $true)
-
+        # THE REQUEST LINE IS BUILT BEFORE CONNECTING (dispatch 000316, review finding R10). The daemon's
+        # 5,000 ms request bound starts when it accepts this connection, so nothing that grows with the
+        # edit -- the touched ranges and their serialization -- may sit between the connect and the
+        # write. Building still counts against the hard cap ($sw); the connect timing below excludes it.
         $reqObj = [ordered]@{ action = 'diagnostics'; file = $filePath; cwd = $cwd }
         # Protocol handshake (dispatch 000282, P1-4). Additive: a daemon that predates it
         # ignores both keys, and a daemon that has it treats an absent version as 1.
@@ -207,6 +185,33 @@ function Get-Diagnostics([string]$pipeName, [string]$filePath, [int]$connectMs, 
             Write-CLog ('touched ranges dropped: the request would exceed the daemon''s ' + (Get-DaemonRequestMaxBytes) +
                 '-byte cap; whole-file (scoping fail-open)')
         }
+        $buildMs = [int]$sw.ElapsedMilliseconds
+
+        $attempts = 0
+        $connected = $false
+        while ($attempts -lt 2 -and -not $connected) {
+            $attempts++
+            $client = New-Object System.IO.Pipes.NamedPipeClientStream('.', $pipeName,
+                [System.IO.Pipes.PipeDirection]::InOut, [System.IO.Pipes.PipeOptions]::Asynchronous)
+            try {
+                $remaining = [Math]::Max(1, $hardCapMs - [int]$sw.ElapsedMilliseconds)
+                $client.Connect([Math]::Min($connectMs, $remaining))
+                $connected = $true
+                # Track A: connect ms = the pipe connect alone, retries included (the request was
+                # built before it, and that time is subtracted).
+                $script:StatConnectMs = [int]$sw.ElapsedMilliseconds - $buildMs
+            } catch {
+                Write-CLog ('connect attempt ' + $attempts + ' failed: ' + $_.Exception.Message)
+                try { $client.Dispose() } catch { }
+                $client = $null
+                if ($sw.ElapsedMilliseconds -ge $hardCapMs) { break }
+            }
+        }
+        if (-not $connected) { Write-CLog 'daemon unreachable (degrading to log-only)'; return $null }
+
+        $writer = New-Object System.IO.StreamWriter($client, (New-Object System.Text.UTF8Encoding($false)), 4096, $true)
+        $writer.NewLine = "`n"; $writer.AutoFlush = $true
+        $reader = New-Object System.IO.StreamReader($client, [System.Text.Encoding]::UTF8, $false, 4096, $true)
         $writer.WriteLine($reqLine.Line)
         $writer.Flush()
 

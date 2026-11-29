@@ -332,5 +332,11 @@ Describe 'ER4 bound-client: a shipped client never sends a request over the cap 
         $body | Should -Match ([regex]::Escape('$reqLine = ConvertTo-DaemonRequestLine -Request $reqObj'))
         $body | Should -Match ([regex]::Escape('$writer.WriteLine($reqLine.Line)'))
         $body | Should -Not -Match ([regex]::Escape('$writer.WriteLine(($reqObj | ConvertTo-Json -Compress))'))
+        # Review finding R10: the line is built BEFORE the connect, so its cost never eats into the
+        # daemon's 5,000 ms window, which starts when the daemon accepts.
+        $build = $body.IndexOf('$reqLine = ConvertTo-DaemonRequestLine -Request $reqObj')
+        $connect = $body.IndexOf('$client.Connect(')
+        $build | Should -BeGreaterThan 0
+        $connect | Should -BeGreaterThan $build -Because 'the request must be built before connecting'
     }
 }

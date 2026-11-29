@@ -541,10 +541,9 @@ cold. None is a contract change; each is banked here deliberately.
   SessionEnd reports a graceful shutdown only on a valid acknowledgement: a shutdown request delivered but not
   acknowledged leaves the session record for the reap and the idle expiry and kills nothing, and a pipe that cannot
   be reached, or a request that cannot be written, takes the existing verified-pid fallback unchanged; the two-second
-  wait and the exit 0 are unchanged (ER4-R6). The OTLP exporter
-  stamps each cumulative sum with the timestamp of the oldest record it summed (ER4-R7); its metric names, types,
-  units, attributes and allowlist are unchanged, and no host or instance identifier is added -- the writer identity
-  is the collector's to add (ER4-R8). The hooks' declarations and budgets and the status token set are unchanged.
+  wait and the exit 0 are unchanged (ER4-R6). The OTLP exporter stamps each cumulative sum with the timestamp of the
+  oldest record in the window it summed (ER4-R7); its metric names, types, units, attributes and allowlist are
+  unchanged, and no host or instance identifier is added -- the writer identity is the collector's to add (ER4-R8). The hooks' declarations and budgets and the status token set are unchanged.
   **No knob, no status token, no CLI flag and no exit code is added.** Recorded here as a **note, not an amendment**.
 
 ---
