@@ -30,6 +30,75 @@ A pin bump that changes observable diagnostics behavior ships as a MINOR; a pure
 security/patch re-pin with no behavior change ships as a PATCH.
 
 ## [Unreleased]
+PATCH: **One installer at a time: two sessions starting together no longer break each other's install** (dispatch
+000316, leg ER4 -- enterprise-review finding ER-F06, owner rulings ER4-R2 to ER4-R4; pre-existing). Two first sessions
+on one data root both ran `scripts/ensure-pses.ps1` and `scripts/ensure-pssa.ps1` before either marker existed, and
+neither held a lock: `ensure-pses` named its download, extraction directory and swap-aside backup from the version tag
+alone and deleted all three on entry, and `ensure-pssa` deleted the shared final directory and copied into it.
+Measured at the base on both local hosts with the shipped installers run offline, in an orchestrated pair -- the
+second started the moment the first was extracting: every trial ended with a failed installer or an install that
+failed verification for PSES on both hosts (10 of 10 each; in 12 of those 20 a first installer exited 0 and wrote its
+marker over a module missing between 1 and 158 of its 168 files) and for PSScriptAnalyzer on Windows PowerShell 5.1
+(10 of 10), and 24 of 30 trials did for PSScriptAnalyzer on PowerShell 7, where the race is therefore shown
+statistically; three cold installers on one empty data root ended with an installer failing. Each installer now takes an exclusive operating-system lock on `<data root>/<component>-install.lock`
+(`pses-install.lock`, `pssa-install.lock`; the file opened with `FileShare.None` -- a sharing check on Windows,
+`flock` on Linux and macOS -- and released by the system if its holder dies) after its marker fast path, which is
+unchanged and takes no lock, and holds it until its marker is written. An installer that waited re-checks the marker
+and exits 0 without installing when another process did the work. The wait is bounded at 180 seconds, inside the
+SessionStart hook's budget (the plugin declares none, and Claude Code's documented default for a command hook is 600
+seconds); past it the installer fails with its existing exit 1, naming the lock, and installs nothing. Staging names
+are per process (`pses-stage-<token>`, `pses-old-<token>`, `pssa-stage-<token>` -- PSScriptAnalyzer's staging moves
+from the shared temp directory to the data root, where the lock covers it), and what an installer that died left
+behind is removed only while holding the lock. The swap keeps its order and its rollback, and every pin, hash, URL,
+source layer, retry, fallback and pre-swap verification is unchanged line for line. At the head the same pair ended
+clean in every trial: 10 per installer and host, and 30 for PSScriptAnalyzer on PowerShell 7. `tests/PowerShellLsp.InstallLock.Tests.ps1` drives the shipped
+installers as real child processes from an offline bundle on Windows PowerShell 5.1 and PowerShell 7: three cold
+installers, the orchestrated pair, an installer stopped mid-extraction, the lock held past the bound, and the
+marker-present control. The pin and airgap tests pass unedited.
+
+PATCH: **A client that connects and sends nothing can no longer hold the daemon** (dispatch 000316, leg ER4 --
+enterprise-review finding ER-F10, owner ruling ER4-R5; pre-existing). The daemon serves every client, writes its
+heartbeat, checks its idle expiry and honours shutdown from one loop, and it read each request with an unbounded
+`ReadLine` -- so a client that connected and stayed silent, or sent a line that never ended, held all of it, and with
+the pipe's single instance no other client could even connect. The request line must now arrive within 5,000 ms of
+the connection and within 1 MiB (`Read-BoundedRequestLine`, `Get-DaemonRequestTimeoutMs` and
+`Get-DaemonRequestMaxBytes` in `scripts/lib/lsp-common.ps1`; constants, not knobs). A client outside either is
+disconnected and logged ("request refused: ..."), and the loop goes on serving. The cap is ruling ER4-R5's 1 MiB
+floor, because four times the largest request a shipped client sends is far below it: measured in this leg against a
+capture double on both hosts, the largest was 1,015 bytes (a scan-mode request carrying 28 touched ranges, the most
+in 3,492 real scoped edits recorded on the measuring machine), 53,152 bytes for a stress edit of 2,000 ranges; the
+longest pause from connecting to the end of a request was 110 ms. Otherwise a line is read exactly as before: it ends
+at LF, CR or CR LF, a leading byte order mark is dropped, and a client that connects and closes without sending --
+the POSIX presence probe does -- is still an empty request, not a refusal. Measured RED at the base on both hosts (a
+second client was never answered while the first stayed silent, the heartbeat stopped, and an oversized line was
+read on), green after; `tests/PowerShellLsp.DaemonRequestBound.Tests.ps1`.
+
+PATCH: **An unacknowledged shutdown is not reported as a success** (dispatch 000316, leg ER4 -- finding ER-F10,
+ruling ER4-R6; pre-existing). `scripts/session-end.ps1` sent the daemon its shutdown, waited two seconds for a reply,
+ignored whether one came, logged "graceful shutdown sent" and removed the session record -- so a daemon that took
+the request and never answered stayed alive with nothing left that named it. Success now needs a valid
+acknowledgement, the daemon's own `{"ok":true,"action":"shutdown"}`. Without one -- no answer within the same two
+seconds, a refusal, text that is not JSON, or a connection that failed after the request went out -- the hook logs
+that the daemon did not acknowledge, leaves the session record in place for the reap at a later SessionStart and the
+daemon's own idle expiry, kills nothing, and still exits 0, now without the 600 ms the success path waits. An
+acknowledged shutdown behaves as before, and a pipe that cannot be reached at all still takes the existing
+verified-pid fallback, unchanged. Measured RED at the base on both hosts against a test double that accepts the
+request and never answers; `tests/PowerShellLsp.SessionEndAck.Tests.ps1`.
+
+PATCH: **Exported counters start at the oldest record they summed** (dispatch 000316, leg ER4 -- finding ER-F12,
+rulings ER4-R7 and ER4-R8; pre-existing since 1.35.0). `scripts/export-otel.ps1` labels its sums cumulative and
+monotonic and recomputes them on every run from the log and its one rolled sibling, but stamped every sum with a
+start time of the export itself, so each export claimed to begin a new series. Each sum now carries the timestamp of
+the oldest record in the window it summed (`Get-OtelWindowStart`, `scripts/lib/otel-common.ps1`) -- the stats log
+for the stats sums, the capture log for the shapes sum -- so successive exports of a growing log form one series,
+and a rotation, the rolled sibling replaced, moves the start forward: the reset it is. A record with no usable
+timestamp is skipped when the start is chosen; when no record has one, that export keeps its own time as its start,
+as before, and `-Show` says so. Names, types, units, attributes and values do not change: for a fixed log the payload
+differs from the base's only in its start times. No host identifier is added: `-Show`, `docs/configuration.md` and
+`docs/fleet-deployment.md` now say a fleet adds the writer identity at its collector. Measured RED at the base on
+both hosts; `tests/PowerShellLsp.OtelStart.Tests.ps1`. No existing export test changed: every one pins its start
+with an explicit `-Start`, which still applies.
+
 PATCH: **A language-server error is reported as an error, never as an empty answer** (dispatch 000315, leg ER3 --
 enterprise-review finding ER-F04, owner ruling ER3-R3; pre-existing). The daemon's response reducer kept only a
 response's `result`, so a JSON-RPC error read as a null result: an error to `initialize` completed the handshake
