@@ -137,7 +137,7 @@ if ($Show) {
         $win = Get-OtelWindowStart -Records $w.Rows
         if ($null -ne $win.Start) {
             Write-Host ('  ' + $w.Label + ': ' + $win.Start.ToString('o') +
-                ' (the oldest record summed; successive exports share it until the log rotates)')
+                ' (the oldest record in the window; successive exports share it until the log rotates)')
         } elseif ($win.Unusable -gt 0) {
             Write-Host ('  ' + $w.Label + ': the time of each export -- none of the ' + $win.Unusable +
                 ' records carries a usable timestamp')

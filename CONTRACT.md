@@ -536,9 +536,12 @@ cold. None is a contract change; each is banked here deliberately.
   stage under per-process names; a wait past 180 seconds fails with each installer's existing exit 1, naming the lock
   (ER4-R2 to ER4-R4) -- pins, hashes, URLs, source layers, retries, fallbacks and what is verified before a swap are
   unchanged. The daemon disconnects a client whose request line does not arrive within 5,000 ms of connecting or
-  outgrows 1 MiB, and keeps serving (ER4-R5); a request that fits is read and answered exactly as before. SessionEnd
-  reports a graceful shutdown only on a valid acknowledgement, and otherwise leaves the session record for the reap
-  and the idle expiry, killing nothing; its two-second wait and its exit 0 are unchanged (ER4-R6). The OTLP exporter
+  outgrows 1 MiB, and keeps serving (ER4-R5); a request that fits is read and answered exactly as before, and the
+  PostToolUse client drops an edit's touched ranges -- analyzing it whole-file -- rather than send a line over the cap.
+  SessionEnd reports a graceful shutdown only on a valid acknowledgement: a shutdown request delivered but not
+  acknowledged leaves the session record for the reap and the idle expiry and kills nothing, and a pipe that cannot
+  be reached, or a request that cannot be written, takes the existing verified-pid fallback unchanged; the two-second
+  wait and the exit 0 are unchanged (ER4-R6). The OTLP exporter
   stamps each cumulative sum with the timestamp of the oldest record it summed (ER4-R7); its metric names, types,
   units, attributes and allowlist are unchanged, and no host or instance identifier is added -- the writer identity
   is the collector's to add (ER4-R8). The hooks' declarations and budgets and the status token set are unchanged.

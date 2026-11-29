@@ -3798,9 +3798,11 @@ function Enter-InstallLock {
     # let go. Returns Acquired (and the open Stream that IS the lock), Waited / WaitedMs (whether
     # this process had to wait, and for how long), and Error (why it was not acquired).
     #
-    # Writes NOTHING -- no log, no stream. Every installer log line is written by a process that
-    # holds this lock, so two installers never append to one log at the same moment; the
-    # caller logs the wait after it has the lock.
+    # Writes NOTHING -- no log, no stream. The installers log the wait after they hold the lock, so
+    # the lines of an install are written under it. Two writes stay outside it by design: the
+    # PSScriptAnalyzer fast path's no-op line (the fast path is lock-free) and the failure line of a
+    # waiter that reached the bound. Either can meet the holder's write at the same instant and lose
+    # a line; ensure-pssa's log writer swallows that, and ensure-pses guards its lock-path lines.
     #
     # The poll sleeps with Thread.Sleep rather than Start-Sleep, so a caller that shadows
     # Start-Sleep (the pin tests' driver does) cannot turn the wait into a spin.
@@ -4188,6 +4190,26 @@ function Get-DaemonRequestMaxBytes {
     # the dispatch 000316 evidence: the largest real request carries a path and at most a few
     # dozen touched ranges).
     return 1048576
+}
+
+function ConvertTo-DaemonRequestLine {
+    # A client's request as the one line it writes to the daemon -- never over the daemon's size cap
+    # (dispatch 000316, ruling ER4-R5; review finding R3). An edit's touched ranges are the one part of
+    # a shipped request that grows without bound: one per hunk of the edit's patch. When they would
+    # carry the line past Get-DaemonRequestMaxBytes they are dropped -- the existing scoping
+    # fail-open, so the daemon analyzes and reports the whole file instead of refusing the request.
+    # Otherwise the line is exactly what the client wrote before: the same ConvertTo-Json call.
+    # Returns Line and Dropped (whether the ranges were dropped, for the caller's log).
+    param([Parameter(Mandatory = $true)][System.Collections.IDictionary]$Request)
+    $line = ($Request | ConvertTo-Json -Compress)
+    $dropped = $false
+    if ($Request.Contains('touchedRanges') -and
+        [System.Text.Encoding]::UTF8.GetByteCount($line) -gt (Get-DaemonRequestMaxBytes)) {
+        $Request.Remove('touchedRanges')
+        $line = ($Request | ConvertTo-Json -Compress)
+        $dropped = $true
+    }
+    return [pscustomobject]@{ Line = $line; Dropped = $dropped }
 }
 
 function Read-BoundedRequestLine {

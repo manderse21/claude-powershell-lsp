@@ -106,13 +106,15 @@ From dispatch 000316 (ER4); each is guarded through real processes on both Windo
   Windows, `flock(LOCK_EX | LOCK_NB)` as .NET emulates it on Linux and macOS. It belongs to the open
   handle, so a killed holder loses it with its process. Never delete the lock file -- that is how two
   processes come to hold "the" lock on two different files. The marker fast path stays lock-free.
-- **Every installer log line after the fast path is written while holding the lock.** Two installers
-  appending to one log at once is itself a failure (`Out-File -Append` opens with `FileShare.Read`, so
-  the second writer throws; at the base this was one of the measured failures). One write is outside
-  the lock by necessity: a waiter that reaches the 180 s bound writes its failure line while another
-  process holds the lock. It writes stderr first and its log line under `try`. The holder's own
-  `ensure-pses` log write has no `try`, so a collision at that one instant would fail the holder's run;
-  the next session start repeats it.
+- **An install's log lines are written while holding the lock.** Two installers appending to one log
+  at once is itself a failure (`Out-File -Append` opens with `FileShare.Read`, so the second writer
+  throws; at the base this was one of the measured failures). Two writes stay outside the lock by
+  design: the PSScriptAnalyzer fast path's "already vendored; no-op." line (the fast path is
+  lock-free), and the failure line of a waiter that reaches the 180 s bound. Either can meet the
+  holder's write at the same instant and lose a line: `ensure-pssa`'s log writer swallows the error;
+  the waiter writes stderr first and its log line under `try`; and `ensure-pses` guards its lock-path
+  lines. Its pre-existing install lines are not guarded, so a collision at that one instant can fail
+  the holder's run; the next session start repeats it.
 - **Staging names are per process, and leftovers are removed only under the lock**
   (`Remove-InstallStagingLeftover`, anchored patterns). PSScriptAnalyzer stages under the data root
   (`pssa-stage-<token>`), not the shared temp directory, because a lock on one data root cannot tell its

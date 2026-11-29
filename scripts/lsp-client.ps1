@@ -200,7 +200,14 @@ function Get-Diagnostics([string]$pipeName, [string]$filePath, [int]$connectMs, 
         # Scan completion receipt (dispatch 000304): a scan-mode request asks the daemon to echo this id
         # and bind what it analyzed. Never sent on an interactive edit, so that request is unchanged.
         if (-not [string]::IsNullOrWhiteSpace($requestId)) { $reqObj['requestId'] = $requestId }
-        $writer.WriteLine(($reqObj | ConvertTo-Json -Compress))
+        # Within the daemon's request cap (dispatch 000316): an edit with so many touched ranges that the
+        # line would outgrow it goes whole-file instead -- the scoping fail-open -- rather than refused.
+        $reqLine = ConvertTo-DaemonRequestLine -Request $reqObj
+        if ($reqLine.Dropped) {
+            Write-CLog ('touched ranges dropped: the request would exceed the daemon''s ' + (Get-DaemonRequestMaxBytes) +
+                '-byte cap; whole-file (scoping fail-open)')
+        }
+        $writer.WriteLine($reqLine.Line)
         $writer.Flush()
 
         $remaining = [Math]::Max(1, $hardCapMs - [int]$sw.ElapsedMilliseconds)

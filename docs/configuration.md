@@ -1134,10 +1134,11 @@ absolute `http`/`https` URL leaves export off entirely and `-Show` reports it as
 Resource attributes are `service.name` and `service.version` and nothing else -- no hostname, no
 `service.instance.id`, no user.
 
-**Each sum starts at the oldest record it summed.** The sums are cumulative and monotonic, and every
-export recomputes them from `stats.jsonl` and its one rolled sibling, `stats.jsonl.1` (the shapes
-sum from the capture log and its sibling). Each sum's `startTimeUnixNano` is the timestamp (`ts`)
-of the oldest record in the window it summed. So successive exports of a growing log carry the same
+**Each sum starts at the oldest record in the window it summed.** The sums are cumulative and
+monotonic, and every export recomputes them from `stats.jsonl` and its one rolled sibling,
+`stats.jsonl.1` (the shapes sum from the capture log the exporter reads). Each sum's
+`startTimeUnixNano` is the timestamp (`ts`) of the oldest record in that window -- for the shapes
+sum, a row without a shape hash counts toward the window though it adds no shape. So successive exports of a growing log carry the same
 start and form one series, and when the log rotates and the rolled sibling is replaced, the start
 moves forward -- the reset a rotation is. The start comes from the data, so two machines, or one
 machine run twice, agree on it without any state file. A record with no usable timestamp is skipped

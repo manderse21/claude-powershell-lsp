@@ -285,3 +285,52 @@ Describe 'ER4 bound-reader: Read-BoundedRequestLine reads a line as the ReadLine
         $ok.Line | Should -BeExactly ('a' * 10)
     }
 }
+
+Describe 'ER4 bound-client: a shipped client never sends a request over the cap (dispatch 000316)' {
+    # Review finding R3: an edit's touched ranges, one per hunk of its patch, are the one part of a
+    # shipped request that grows without bound. The client drops them -- the existing scoping
+    # fail-open, whole-file -- rather than send a line the daemon would refuse.
+    BeforeAll {
+        function script:New-BrEditRequest {
+            # A diagnostics request shaped as scripts/lsp-client.ps1 builds one, with $Ranges ranges.
+            param([int]$Ranges)
+            $list = New-Object System.Collections.Generic.List[object]
+            for ($i = 0; $i -lt $Ranges; $i++) { $list.Add([pscustomobject]@{ start = 100000 + 8 * $i; end = 100000 + 8 * $i }) }
+            $req = [ordered]@{ action = 'diagnostics'; file = 'C:\work\edited.ps1'; cwd = 'C:\work' }
+            $req['protocolVersion'] = Get-LspProtocolVersion
+            $req['capabilities'] = Get-LspClientCapabilities
+            if ($Ranges -gt 0) { $req['touchedRanges'] = @($list.ToArray()) }
+            return $req
+        }
+    }
+    It 'an edit whose touched ranges would outgrow 1 MiB goes whole-file instead of over the cap' {
+        $req = New-BrEditRequest -Ranges 45000
+        ([Text.Encoding]::UTF8.GetByteCount(($req | ConvertTo-Json -Compress))) | Should -BeGreaterThan 1048576 -Because 'the case must really be over the cap'
+        $r = ConvertTo-DaemonRequestLine -Request $req
+        $r.Dropped | Should -BeTrue
+        [Text.Encoding]::UTF8.GetByteCount($r.Line) | Should -BeLessOrEqual 1048576
+        # The ranges ARRAY is gone (the capabilities object's own touchedRanges flag stays).
+        $r.Line | Should -Not -Match '"touchedRanges":\['
+        $o = $r.Line | ConvertFrom-Json
+        @($o.PSObject.Properties.Name) | Should -Not -Contain 'touchedRanges'
+        $o.action | Should -Be 'diagnostics'
+        $o.file | Should -Be 'C:\work\edited.ps1'
+    }
+    It 'control: an ordinary edit''s request is byte-identical to the line the client wrote before' {
+        $req = New-BrEditRequest -Ranges 28
+        $before = ($req | ConvertTo-Json -Compress)
+        $r = ConvertTo-DaemonRequestLine -Request $req
+        $r.Dropped | Should -BeFalse
+        $r.Line | Should -BeExactly $before
+        $r.Line | Should -Match '"touchedRanges":\[\{'
+    }
+    It 'the client''s diagnostics request is the line ConvertTo-DaemonRequestLine returns' {
+        $ast = [System.Management.Automation.Language.Parser]::ParseFile((Join-Path $script:BrRepo 'scripts/lsp-client.ps1'), [ref]$null, [ref]$null)
+        $fn = @($ast.FindAll({ param($n) $n -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $n.Name -eq 'Get-Diagnostics' }, $true))
+        $fn.Count | Should -Be 1
+        $body = $fn[0].Extent.Text
+        $body | Should -Match ([regex]::Escape('$reqLine = ConvertTo-DaemonRequestLine -Request $reqObj'))
+        $body | Should -Match ([regex]::Escape('$writer.WriteLine($reqLine.Line)'))
+        $body | Should -Not -Match ([regex]::Escape('$writer.WriteLine(($reqObj | ConvertTo-Json -Compress))'))
+    }
+}

@@ -68,7 +68,8 @@ seconds); past it the installer fails with its existing exit 1, naming the lock,
 are per process (`pses-stage-<token>`, `pses-old-<token>`, `pssa-stage-<token>` -- PSScriptAnalyzer's staging moves
 from the shared temp directory to the data root, where the lock covers it), and what an installer that died left
 behind is removed only while holding the lock. The swap keeps its order and its rollback, and every pin, hash, URL,
-source layer, retry, fallback and pre-swap verification is unchanged line for line. At the head the same pair ended
+source layer, retry, fallback and pre-swap verification is unchanged line for line; the only lines that name the
+version and changed are the three PSES staging names ruling ER4-R3 replaces. At the head the same pair ended
 clean in every trial: 10 per installer and host, and 30 for PSScriptAnalyzer on PowerShell 7. `tests/PowerShellLsp.InstallLock.Tests.ps1` drives the shipped
 installers as real child processes from an offline bundle on Windows PowerShell 5.1 and PowerShell 7: three cold
 installers, the orchestrated pair, an installer stopped mid-extraction, the lock held past the bound, and the
@@ -85,9 +86,12 @@ disconnected and logged ("request refused: ..."), and the loop goes on serving. 
 floor, because four times the largest request a shipped client sends is far below it: measured in this leg against a
 capture double on both hosts, the largest was 1,015 bytes (a scan-mode request carrying 28 touched ranges, the most
 in 3,492 real scoped edits recorded on the measuring machine), 53,152 bytes for a stress edit of 2,000 ranges; the
-longest pause from connecting to the end of a request was 110 ms. Otherwise a line is read exactly as before: it ends
-at LF, CR or CR LF, a leading byte order mark is dropped, and a client that connects and closes without sending --
-the POSIX presence probe does -- is still an empty request, not a refusal. Measured RED at the base on both hosts (a
+longest pause from connecting to the end of a request was 110 ms. A shipped client never sends a line over the cap:
+an edit's touched ranges -- one per hunk, the one part of a request that grows without bound -- are dropped when they
+would carry the line past it, and the edit is analyzed whole-file, the scoping fail-open (`ConvertTo-DaemonRequestLine`;
+the independent review's finding R3). Otherwise a line is read exactly as before: it ends at LF, CR or CR LF, a
+leading byte order mark is dropped, and a client that connects and closes without sending -- the POSIX presence probe
+does -- is still an empty request, not a refusal. Measured RED at the base on both hosts (a
 second client was never answered while the first stayed silent, the heartbeat stopped, and an oversized line was
 read on), green after; `tests/PowerShellLsp.DaemonRequestBound.Tests.ps1`.
 
@@ -95,12 +99,15 @@ PATCH: **An unacknowledged shutdown is not reported as a success** (dispatch 000
 ruling ER4-R6; pre-existing). `scripts/session-end.ps1` sent the daemon its shutdown, waited two seconds for a reply,
 ignored whether one came, logged "graceful shutdown sent" and removed the session record -- so a daemon that took
 the request and never answered stayed alive with nothing left that named it. Success now needs a valid
-acknowledgement, the daemon's own `{"ok":true,"action":"shutdown"}`. Without one -- no answer within the same two
-seconds, a refusal, text that is not JSON, or a connection that failed after the request went out -- the hook logs
-that the daemon did not acknowledge, leaves the session record in place for the reap at a later SessionStart and the
-daemon's own idle expiry, kills nothing, and still exits 0, now without the 600 ms the success path waits. An
-acknowledged shutdown behaves as before, and a pipe that cannot be reached at all still takes the existing
-verified-pid fallback, unchanged. Measured RED at the base on both hosts against a test double that accepts the
+acknowledgement, the daemon's own `{"ok":true,"action":"shutdown"}`. When the request was delivered but no valid
+acknowledgement came -- no answer within the same two seconds, a refusal, text that is not JSON, or a connection that
+failed after the request went out -- the hook leaves the session record in place for the reap at a later
+SessionStart and the daemon's own idle expiry, kills nothing, and still exits 0, now without the 600 ms the success
+path waits; given the time, it logs that the daemon did not acknowledge (Claude Code gives SessionEnd hooks a shared
+1.5-second budget unless a hook declares more, and the plugin declares none, so that line can be cut off -- the
+record stays either way). An acknowledged shutdown behaves as before. When the pipe cannot be reached, or the request
+cannot be written, the existing verified-pid fallback runs unchanged: it stops a daemon it can verify as this
+plugin's, and removes the record. Measured RED at the base on both hosts against a test double that accepts the
 request and never answers; `tests/PowerShellLsp.SessionEndAck.Tests.ps1`.
 
 PATCH: **Exported counters start at the oldest record they summed** (dispatch 000316, leg ER4 -- finding ER-F12,

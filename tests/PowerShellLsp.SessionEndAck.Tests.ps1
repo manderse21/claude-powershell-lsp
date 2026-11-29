@@ -187,7 +187,11 @@ Describe 'ER4 shutdown-ack: SessionEnd reports success only on a valid acknowled
             # none of the 600 ms the success path spends; 10 s also absorbs process start-up.
             $r.ElapsedMs | Should -BeGreaterOrEqual 2000 -Because 'the two-second wait is unchanged'
             $r.ElapsedMs | Should -BeLessThan 10100
-            $case.Double.HasExited | Should -BeFalse -Because 'SessionEnd kills nothing'
+            # SessionEnd kills nothing: its only kill is the verified-pid fallback, which never ran here
+            # (the double could not be killed by it anyway -- it is no daemon -- so the log is the proof).
+            $r.Log | Should -Not -Match 'pipe shutdown failed' -Because 'the unreachable-pipe fallback did not run'
+            $r.Log | Should -Not -Match 'fallback kill'
+            $case.Double.HasExited | Should -BeFalse
         } finally { Stop-SeDouble -Case $case }
     }
 

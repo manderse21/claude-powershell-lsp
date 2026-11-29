@@ -58,13 +58,17 @@ if (-not $installLock.Acquired) {
     try { Write-Log ('PSES bootstrap FAILED (pid ' + $PID + '): ' + $lockMsg) } catch { }
     exit 1
 }
+# These lock-path log lines are diagnostics, so a failed write (another process appending at the
+# same instant) is ignored rather than allowed to end the run.
 if ($installLock.Waited) {
-    Write-Log ('waited ' + $installLock.WaitedMs + ' ms for install lock ' + $installLock.Path + ' (pid ' + $PID + ')')
+    try { Write-Log ('waited ' + $installLock.WaitedMs + ' ms for install lock ' + $installLock.Path + ' (pid ' + $PID + ')') } catch { }
 }
 # RE-CHECK under the lock: an arrival that waited finds the work another installer just did.
 if ((Test-Path -LiteralPath $startScript) -and (Test-Path -LiteralPath $marker)) {
-    Write-Log ('PSES ' + $PsesTag + ' marker found under the install lock (pid ' + $PID +
-        '): another installer completed it; nothing to do.')
+    try {
+        Write-Log ('PSES ' + $PsesTag + ' marker found under the install lock (pid ' + $PID +
+            '): another installer completed it; nothing to do.')
+    } catch { }
     Exit-InstallLock -Lock $installLock
     return
 }
@@ -75,8 +79,8 @@ $leftover = Remove-InstallStagingLeftover -DataRoot $dataRoot -Pattern @(
     ('^' + [regex]::Escape('pses-' + $PsesTag + '.zip') + '$'),
     ('^' + [regex]::Escape('pses-extract-' + $PsesTag) + '$'),
     ('^' + [regex]::Escape('PowerShellEditorServices.old-' + $PsesTag) + '$'))
-foreach ($n in $leftover.Removed) { Write-Log ('removed staging a stopped installer left behind: ' + $n) }
-foreach ($n in $leftover.Kept) { Write-Log ('could not remove leftover staging (ignored; staging names are per-process): ' + $n) }
+foreach ($n in $leftover.Removed) { try { Write-Log ('removed staging a stopped installer left behind: ' + $n) } catch { } }
+foreach ($n in $leftover.Kept) { try { Write-Log ('could not remove leftover staging (ignored; staging names are per-process): ' + $n) } catch { } }
 
 # Path handles for the staging area and the swap-aside backup. Defined BEFORE the try so the
 # catch can always clean them up (StrictMode: referencing an unset var would throw).
