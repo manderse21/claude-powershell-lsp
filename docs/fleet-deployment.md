@@ -185,6 +185,15 @@ fleet at a collector means scheduling that script on each machine -- a scheduled
 entry running `pwsh -File scripts/export-otel.ps1 -Send` on whatever cadence your collector
 expects -- in addition to setting the endpoint variable via section 2 above.
 
+Two consequences of scheduling it that way. **The collector adds the writer identity.** No
+machine's payload names its host, instance or user, so sums from different machines carry the same
+attributes; the collector is where a fleet adds the writer identity -- which host or instance sent
+a payload -- for example from the connection or a per-host collector agent. **Each run re-sends
+cumulative sums that start at the oldest record they summed.** Every run recomputes the sums from
+that machine's log and its rolled sibling and stamps each with the timestamp of the oldest record in
+that window, so consecutive runs on one machine join into one series, and when that machine's log
+rotates the start moves forward and the collector sees a reset rather than a drop.
+
 `doctor -Json`'s `otelExport` field (`display`, `configured`, `recognized`) is how the health check
 in section 4 confirms a host is actually pointed at a collector, without ever reading back the
 collector URL's credentials (it is redacted by construction; see

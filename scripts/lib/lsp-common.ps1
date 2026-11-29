@@ -3735,6 +3735,158 @@ function Set-ContainedFileMode {
     return (Set-OwnerOnlyMode -Path $Path -Kind 'File')
 }
 
+# --- one installer at a time (dispatch 000316, ER-F06) ------------------------
+# Two first sessions on one data root used to run ensure-pses.ps1 and ensure-pssa.ps1 at the
+# same time, before either marker existed. ensure-pses named its download, its extraction
+# directory and its swap-aside backup from the version tag alone and deleted all three on
+# entry; ensure-pssa deleted the shared final directory and copied into it. Neither held a
+# lock, so each could destroy the other's staging or leave a half-replaced install.
+#
+# THE LOCK (owner ruling ER4-R2). An installer takes an exclusive OPERATING-SYSTEM file lock on
+# a lock file directly under the data root it installs into, after its marker fast path and
+# before any staging, and holds it until its marker is written. "Exclusive" is the file opened
+# with FileShare.None: on Windows that is the kernel's sharing check, and on Linux and macOS
+# .NET backs FileShare.None with flock(LOCK_EX | LOCK_NB) on the descriptor. Either way the
+# lock belongs to the open handle, so a holder that is killed loses it with its process -- no
+# stale-lock reclamation exists or is needed, and the lock file itself is never deleted
+# (deleting a lock file is how two processes end up holding "the" lock on two different files).
+#
+# One lock file per component, not one for the data root: the two installers write disjoint
+# paths, so a PSScriptAnalyzer vendor need never wait behind a PSES download. The name carries
+# no version, so two plugin versions sharing a data root during an upgrade serialize too.
+#
+# NEVER PROCEEDS UNLOCKED. A wait that reaches the bound, or a lock file that cannot be opened
+# at all, returns Acquired=$false and the caller fails the way it already fails (its existing
+# exit 1), naming the lock. There is no "best effort" branch that installs anyway.
+
+function Get-InstallLockPath {
+    # The lock file one installer takes: <data root>/<component>-install.lock.
+    param(
+        [Parameter(Mandatory = $true)][string]$DataRoot,
+        [Parameter(Mandatory = $true)][ValidateSet('pses', 'pssa')][string]$Component
+    )
+    return (Join-Path $DataRoot ($Component + '-install.lock'))
+}
+
+function Get-InstallLockWaitMs {
+    # THE bound on one installer's wait for the lock: 180 seconds (ruling ER4-R2). A constant,
+    # not a knob. It fits the hook it runs under: the plugin manifest declares no timeout for
+    # SessionStart, so Claude Code's documented default for a command hook applies -- 600
+    # seconds (code.claude.com/docs/en/hooks, "Common fields", timeout) -- and SessionStart runs
+    # the two installers one after the other, so even both waiting their full bound (360 s)
+    # report their own failure before the hook would be cut off.
+    return 180000
+}
+
+function Test-InstallLockContention {
+    # Is this failure to open the lock file "another process holds it", the one failure worth
+    # waiting out? Only a PLAIN IOException can be: a sharing or lock violation on Windows
+    # (Win32 error 32 or 33 in the HResult), and on Linux and macOS the EWOULDBLOCK .NET raises
+    # when flock finds the lock taken. A derived IOException (file or directory not found, path
+    # too long) or any other type (access denied) will not clear by waiting, so the caller fails
+    # at once rather than after the full bound.
+    param([AllowNull()][System.Exception]$Exception)
+    if ($null -eq $Exception) { return $false }
+    if ($Exception.GetType() -ne [System.IO.IOException]) { return $false }
+    if (-not (Test-OnWindows)) { return $true }
+    $code = $Exception.HResult -band 0xFFFF
+    return ($code -eq 32 -or $code -eq 33)
+}
+
+function Enter-InstallLock {
+    # Take the exclusive install lock at $Path, waiting at most $TimeoutMs for another holder to
+    # let go. Returns Acquired (and the open Stream that IS the lock), Waited / WaitedMs (whether
+    # this process had to wait, and for how long), and Error (why it was not acquired).
+    #
+    # Writes NOTHING -- no log, no stream. Every installer log line is written by a process that
+    # holds this lock, so two installers never append to one log at the same moment; the
+    # caller logs the wait after it has the lock.
+    #
+    # The poll sleeps with Thread.Sleep rather than Start-Sleep, so a caller that shadows
+    # Start-Sleep (the pin tests' driver does) cannot turn the wait into a spin.
+    param(
+        [Parameter(Mandatory = $true)][string]$Path,
+        [int]$TimeoutMs = 180000,
+        [int]$PollMs = 200
+    )
+    $sw = [System.Diagnostics.Stopwatch]::StartNew()
+    $waited = $false
+    while ($true) {
+        $fresh = -not (Test-Path -LiteralPath $Path)
+        $failure = $null
+        try {
+            $stream = [System.IO.File]::Open($Path, [System.IO.FileMode]::OpenOrCreate,
+                [System.IO.FileAccess]::ReadWrite, [System.IO.FileShare]::None)
+            if ($fresh) { [void](Set-ContainedFileMode -Path $Path) }
+            return [pscustomobject]@{
+                Acquired = $true; Stream = $stream; Path = $Path
+                Waited = $waited; WaitedMs = [long]$sw.ElapsedMilliseconds; Error = ''
+            }
+        } catch {
+            $failure = $_.Exception
+            while ($failure -is [System.Management.Automation.MethodInvocationException] -and
+                $null -ne $failure.InnerException) { $failure = $failure.InnerException }
+        }
+        if (-not (Test-InstallLockContention -Exception $failure)) {
+            return [pscustomobject]@{
+                Acquired = $false; Stream = $null; Path = $Path; Waited = $waited
+                WaitedMs = [long]$sw.ElapsedMilliseconds
+                Error = ('the lock file could not be opened: ' + $failure.Message)
+            }
+        }
+        $left = [long]$TimeoutMs - $sw.ElapsedMilliseconds
+        if ($left -le 0) {
+            return [pscustomobject]@{
+                Acquired = $false; Stream = $null; Path = $Path; Waited = $true
+                WaitedMs = [long]$sw.ElapsedMilliseconds
+                Error = ('another installer still held it when the wait reached its bound of ' + $TimeoutMs + ' ms')
+            }
+        }
+        $waited = $true
+        [System.Threading.Thread]::Sleep([int][Math]::Min([long]$PollMs, $left))
+    }
+}
+
+function Exit-InstallLock {
+    # Release the lock Enter-InstallLock returned. Idempotent and never throws. A process that
+    # ends without calling this releases the lock anyway: the operating system closes the handle.
+    param([AllowNull()]$Lock)
+    if ($null -eq $Lock -or $null -eq $Lock.Stream) { return }
+    try { $Lock.Stream.Dispose() } catch { }
+    $Lock.Stream = $null
+}
+
+function Remove-InstallStagingLeftover {
+    # Remove what an installer that died left behind, CALLED ONLY WHILE HOLDING THE INSTALL LOCK
+    # (ruling ER4-R3). The lock is what makes this safe: while one process holds it no other
+    # installer of the same component on this data root is running, so every staging name that
+    # matches is a leftover rather than somebody's work in progress.
+    #
+    # $Pattern holds ANCHORED, case-sensitive regular expressions over leaf names directly under
+    # $DataRoot -- the per-process staging names, and the fixed names an earlier version used --
+    # so nothing the installer does not name can match. Returns the names removed and the names
+    # that could not be removed; a leftover that will not go is reported, never fatal, because
+    # this process's own staging names are fresh and cannot collide with it.
+    param(
+        [Parameter(Mandatory = $true)][string]$DataRoot,
+        [Parameter(Mandatory = $true)][string[]]$Pattern
+    )
+    $removed = @()
+    $kept = @()
+    foreach ($item in @(Get-ChildItem -LiteralPath $DataRoot -Force -ErrorAction SilentlyContinue)) {
+        $match = $false
+        foreach ($p in $Pattern) { if ($item.Name -cmatch $p) { $match = $true; break } }
+        if (-not $match) { continue }
+        try {
+            Remove-Item -LiteralPath $item.FullName -Recurse -Force -ErrorAction Stop
+            $removed += $item.Name
+        } catch {
+            $kept += ($item.Name + ' (' + $_.Exception.Message + ')')
+        }
+    }
+    return [pscustomobject]@{ Removed = @($removed); Kept = @($kept) }
+}
+
 function ConvertTo-ProcessArgumentString {
     # THE ONE PLACE the plugin builds a command line STRING (dispatch 000313, ruling ER1-R2). Every
     # value in $Arguments arrives in the child as exactly one argument, whatever characters it holds.
@@ -4011,6 +4163,98 @@ function Reset-PipeServerConnection {
             return @{ Ok = $true; Reason = 'not connected (nothing to disconnect)' }
         }
         return @{ Ok = $false; Reason = ($ex.GetType().Name + ': ' + $ex.Message) }
+    }
+}
+
+# --- the request bound (dispatch 000316, ER-F10) ------------------------------
+# The daemon is single-threaded: one loop accepts a client, reads its request, answers, and also
+# writes the heartbeat, checks the idle expiry and honours shutdown. It used to read the request
+# with an UNBOUNDED synchronous ReadLine, so a client that connected and sent nothing -- or sent
+# an endless line -- held all of that: no other client was answered, the heartbeat stopped, the
+# idle expiry could not fire. The request line must now arrive within a time bound and under a
+# size cap (owner ruling ER4-R5); a client outside either is disconnected and logged, and the
+# loop goes on serving. Both are constants, not knobs.
+
+function Get-DaemonRequestTimeoutMs {
+    # 5,000 ms from accept to the end of the request line (ruling ER4-R5). The shipped clients
+    # write their one line immediately after connecting; the measured pause between connect and
+    # the end of the line is recorded with the dispatch 000316 evidence.
+    return 5000
+}
+
+function Get-DaemonRequestMaxBytes {
+    # 1 MiB (1,048,576 bytes): ruling ER4-R5's floor, which governs because four times the
+    # largest request a shipped client sends is far below it (the measurement is recorded with
+    # the dispatch 000316 evidence: the largest real request carries a path and at most a few
+    # dozen touched ranges).
+    return 1048576
+}
+
+function Read-BoundedRequestLine {
+    # Read ONE request line from a connected client within $TimeoutMs and $MaxBytes. Returns
+    #   Line         the request text (UTF-8, without its terminator), or $null when the client
+    #                closed having sent nothing -- exactly what StreamReader.ReadLine returned;
+    #   Refused      $true when the client stalled past the time bound or the line outgrew the cap;
+    #   Reason       why, for the daemon's log;
+    #   ReadPending  $true when a read was still outstanding at the time bound, which the caller
+    #                must see completed (the disconnect does it) before the stream is reused.
+    #
+    # Same line rules as the ReadLine it replaces: a line ends at LF, CR or CR LF; bytes after
+    # the end are ignored (one request per connection); a client that closes mid-line yields
+    # what it sent; a UTF-8 byte order mark at the start is dropped, as StreamReader drops it;
+    # invalid UTF-8 decodes to U+FFFD. A failed read (the client vanished) throws, as before.
+    param(
+        [Parameter(Mandatory = $true)][System.IO.Stream]$Stream,
+        [int]$TimeoutMs = 5000,
+        [int]$MaxBytes = 1048576
+    )
+    $sw = [System.Diagnostics.Stopwatch]::StartNew()
+    $buf = New-Object byte[] 65536
+    $acc = New-Object System.IO.MemoryStream
+    try {
+        while ($true) {
+            $left = [long]$TimeoutMs - $sw.ElapsedMilliseconds
+            if ($left -le 0) {
+                return [pscustomobject]@{ Line = $null; Refused = $true; ReadPending = $false
+                    Reason = ('no complete request line within ' + $TimeoutMs + ' ms (' + $acc.Length + ' bytes received)') }
+            }
+            $task = $Stream.ReadAsync($buf, 0, $buf.Length)
+            $finished = $false
+            try { $finished = $task.Wait([int]$left) }
+            catch {
+                $ex = $_.Exception
+                while ($null -ne $ex.InnerException) { $ex = $ex.InnerException }
+                throw $ex
+            }
+            if (-not $finished) {
+                return [pscustomobject]@{ Line = $null; Refused = $true; ReadPending = $true; PendingRead = $task
+                    Reason = ('no complete request line within ' + $TimeoutMs + ' ms (' + $acc.Length + ' bytes received)') }
+            }
+            $n = [int]$task.Result
+            if ($n -le 0) { break }
+            $lf = [Array]::IndexOf($buf, [byte]10, 0, $n)
+            $cr = [Array]::IndexOf($buf, [byte]13, 0, $n)
+            $end = $lf
+            if ($cr -ge 0 -and ($end -lt 0 -or $cr -lt $end)) { $end = $cr }
+            $take = $n
+            if ($end -ge 0) { $take = $end }
+            if ($acc.Length + $take -gt $MaxBytes) {
+                return [pscustomobject]@{ Line = $null; Refused = $true; ReadPending = $false
+                    Reason = ('request line longer than ' + $MaxBytes + ' bytes') }
+            }
+            $acc.Write($buf, 0, $take)
+            if ($end -ge 0) { break }
+        }
+        $bytes = $acc.ToArray()
+        if ($bytes.Length -eq 0 -and $n -le 0) {
+            return [pscustomobject]@{ Line = $null; Refused = $false; ReadPending = $false; Reason = '' }
+        }
+        $skip = 0
+        if ($bytes.Length -ge 3 -and $bytes[0] -eq 0xEF -and $bytes[1] -eq 0xBB -and $bytes[2] -eq 0xBF) { $skip = 3 }
+        $text = [System.Text.Encoding]::UTF8.GetString($bytes, $skip, $bytes.Length - $skip)
+        return [pscustomobject]@{ Line = $text; Refused = $false; ReadPending = $false; Reason = '' }
+    } finally {
+        $acc.Dispose()
     }
 }
 

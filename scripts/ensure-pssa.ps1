@@ -102,6 +102,36 @@ if ((Test-Path -LiteralPath $marker) -and (Test-PssaImportable)) {
     return
 }
 
+# ONE INSTALLER AT A TIME (dispatch 000316, owner rulings ER4-R2 and ER4-R3). Taken AFTER the
+# fast path above, which stays lock-free, and held from before any staging until after the
+# marker is written: the delete-and-copy into the shared final directory below runs only while
+# holding it. A wait that reaches the bound fails the way this script already fails -- stderr,
+# then exit 1 -- naming the lock, and vendors nothing.
+$installLock = Enter-InstallLock -Path (Get-InstallLockPath -DataRoot $dataRoot -Component 'pssa') `
+    -TimeoutMs (Get-InstallLockWaitMs)
+if (-not $installLock.Acquired) {
+    $lockMsg = 'install lock ' + $installLock.Path + ' not acquired: ' + $installLock.Error +
+        '; nothing was vendored'
+    [Console]::Error.WriteLine('ensure-pssa: failed to vendor PSScriptAnalyzer ' + $PssaVersion + ' (' + $lockMsg + '); see ' + $log)
+    Write-Log ('FAILED to vendor PSScriptAnalyzer (pid ' + $PID + '): ' + $lockMsg)
+    exit 1
+}
+if ($installLock.Waited) {
+    Write-Log ('waited ' + $installLock.WaitedMs + ' ms for install lock ' + $installLock.Path + ' (pid ' + $PID + ')')
+}
+# RE-CHECK under the lock: an arrival that waited finds the work another installer just did.
+if ((Test-Path -LiteralPath $marker) -and (Test-PssaImportable)) {
+    Write-Log ('PSSA ' + $PssaVersion + ' marker found under the install lock (pid ' + $PID +
+        '): another installer completed it; nothing to do.')
+    Exit-InstallLock -Lock $installLock
+    return
+}
+# Leftovers of an installer that died -- its per-process staging directory, which lives under
+# the data root so that this lock covers it -- are removed here and only here (ER4-R3).
+$leftover = Remove-InstallStagingLeftover -DataRoot $dataRoot -Pattern @('^pssa-stage-[0-9a-f]{8}$')
+foreach ($n in $leftover.Removed) { Write-Log ('removed staging a stopped installer left behind: ' + $n) }
+foreach ($n in $leftover.Kept) { Write-Log ('could not remove leftover staging (ignored; staging names are per-process): ' + $n) }
+
 New-ContainedDirectory -Path $vendorDir
 Write-Log ('vendoring PSScriptAnalyzer ' + $PssaVersion)
 $installed = $false
@@ -139,7 +169,11 @@ $sourceLayer = ''
 # falls back; it fails closed. The retried bytes are the SAME pinned artifact (the pin re-verifies them).
 try {
     [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
-    $tmp = Join-Path ([System.IO.Path]::GetTempPath()) ('pssa-' + [Guid]::NewGuid().ToString('N'))
+    # PER-PROCESS STAGING UNDER THE DATA ROOT (ER4-R3). It was already per-process, but in the
+    # shared temp directory, where a lock on this data root cannot tell its leftovers from
+    # another data root's work; here the lock above covers it. Every path staged under it is
+    # shorter than the same file's path in the final directory.
+    $tmp = Join-Path $dataRoot ('pssa-stage-' + [Guid]::NewGuid().ToString('N').Substring(0, 8))
     New-ContainedDirectory -Path $tmp
     $nupkg = Join-Path $tmp 'pssa.zip'
     $url = 'https://www.powershellgallery.com/api/v2/package/PSScriptAnalyzer/' + $PssaVersion
@@ -306,3 +340,6 @@ if (-not $installed) {
 Set-Content -LiteralPath $marker -Value $sourceLayer -Encoding ascii -Force
 Write-Log ('PSSA ' + $PssaVersion + ' vendored at ' + (Find-PssaManifest $vendorDir).FullName +
     ' (source: ' + $sourceLayer + ')')
+# Released only now, after the marker and its log line (ER4-R2). Every exit 1 above ends the
+# process instead, and the system releases the lock with it.
+Exit-InstallLock -Lock $installLock

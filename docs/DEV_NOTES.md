@@ -97,6 +97,41 @@ to one request, a publication at a chosen moment, a second one later -- stage th
 through the data-root bundle path the daemon already reads; never add a daemon parameter, environment
 variable or branch for a test's sake.
 
+## Lifecycle rules: one installer at a time, a bounded request, an acknowledged shutdown
+
+From dispatch 000316 (ER4); each is guarded through real processes on both Windows hosts.
+
+- **An installer holds `<data root>/<component>-install.lock` from before staging until after its
+  marker.** The lock is the file opened with `FileShare.None` (`Enter-InstallLock`): a sharing check on
+  Windows, `flock(LOCK_EX | LOCK_NB)` as .NET emulates it on Linux and macOS. It belongs to the open
+  handle, so a killed holder loses it with its process. Never delete the lock file -- that is how two
+  processes come to hold "the" lock on two different files. The marker fast path stays lock-free.
+- **Every installer log line after the fast path is written while holding the lock.** Two installers
+  appending to one log at once is itself a failure (`Out-File -Append` opens with `FileShare.Read`, so
+  the second writer throws; at the base this was one of the measured failures). One write is outside
+  the lock by necessity: a waiter that reaches the 180 s bound writes its failure line while another
+  process holds the lock. It writes stderr first and its log line under `try`. The holder's own
+  `ensure-pses` log write has no `try`, so a collision at that one instant would fail the holder's run;
+  the next session start repeats it.
+- **Staging names are per process, and leftovers are removed only under the lock**
+  (`Remove-InstallStagingLeftover`, anchored patterns). PSScriptAnalyzer stages under the data root
+  (`pssa-stage-<token>`), not the shared temp directory, because a lock on one data root cannot tell its
+  leftovers from another root's work there. Keep a PSES staging name no longer than 19 characters: the
+  extraction directory's name bounds the deepest path an install writes (MAX_PATH on 5.1).
+- **The daemon reads one request line within 5,000 ms and 1 MiB** (`Read-BoundedRequestLine`). A client
+  that is refused is disconnected at once; measured on both Windows hosts, `Disconnect()` ends the
+  abandoned overlapped read with zero bytes in about 15 ms and the same pipe instance then serves the
+  next client intact. If that read is ever still pending after the disconnect, the loop rebuilds the
+  pipe rather than reuse it.
+- **SessionEnd counts only an acknowledgement as success.** Claude Code gives SessionEnd hooks a
+  shared 1.5-second budget unless a hook declares a longer timeout (the plugin declares none); the
+  two-second wait for an acknowledgement is longer than that budget, so an unanswered shutdown may be
+  cut off before the hook logs it. Either way the session record stays, which is the point.
+- **Testing a stdin-fed hook from Windows PowerShell 5.1:** give the child no window of its own (no
+  `CreateNoWindow`) and set `[Console]::InputEncoding` to UTF-8 without a BOM around the launch.
+  Otherwise the child's console starts at the OEM code page, the parent's byte order mark is not
+  recognised, and the hook reads no session id.
+
 ## PSES (v4.6.0) quirks
 
 - **`PrepareRenameHandler` NullReferenceException.** PSES v4.6.0 dereferences a null

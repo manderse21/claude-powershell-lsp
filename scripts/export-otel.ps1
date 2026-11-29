@@ -127,6 +127,28 @@ if ($Show) {
     Write-Host ('  capture log: ' + $(if ([string]::IsNullOrWhiteSpace($CapturePath)) { '(none)' } else { $CapturePath }))
     Write-Host ('  capture rows available: ' + @($capRows).Count +
         '   distinct diagnostic shapes: ' + $capDistinct)
+    # WHEN THE SUMS START (dispatch 000316, owner ruling ER4-R7): each sum is stamped with the
+    # oldest record it summed, so successive exports of a growing log form one series and a
+    # rotation shows as a reset. Reported here so an operator can see it before anything is sent,
+    # including the case the start cannot come from the data.
+    foreach ($w in @(
+            @{ Label = 'sums start at'; Rows = @(@(Read-StatsLines -File $Path) + @(Read-StatsLines -File ($Path + '.1'))) },
+            @{ Label = 'shape sums start at'; Rows = $capRows })) {
+        $win = Get-OtelWindowStart -Records $w.Rows
+        if ($null -ne $win.Start) {
+            Write-Host ('  ' + $w.Label + ': ' + $win.Start.ToString('o') +
+                ' (the oldest record summed; successive exports share it until the log rotates)')
+        } elseif ($win.Unusable -gt 0) {
+            Write-Host ('  ' + $w.Label + ': the time of each export -- none of the ' + $win.Unusable +
+                ' records carries a usable timestamp')
+        }
+        if ($null -ne $win.Start -and $win.Unusable -gt 0) {
+            Write-Host ('    records without a usable timestamp, skipped when choosing the start: ' + $win.Unusable)
+        }
+    }
+    # WHOSE THEY ARE (owner ruling ER4-R8). The payload names no host, instance or user, by design.
+    Write-Host '  writer identity: none in the payload (service.name and service.version are its only resource'
+    Write-Host '    attributes) -- a fleet must add the writer identity, which host or instance sent it, at its collector.'
     exit 0
 }
 
