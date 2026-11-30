@@ -27,10 +27,12 @@
 # reported "still gated" for a server that never initialized. So the id=1 response is a RESULT
 # (InitReceived, then the static-nav discriminator) or an ERROR (InitError, with the server's code
 # and message as text in InitErrorCode / InitErrorMessage) -- never both. It is an error when its
-# `error` member is present and not null, whatever that member holds; when both members are
-# present the error wins, as it does in the daemon's response reducer. An error whose id is null
-# -- JSON-RPC's answer to a request the server could not read -- is taken as the answer to
-# initialize too: until initialize is answered, it is the only request this driver has sent.
+# `error` member is present and not null, whatever that member holds; when a result and an error
+# object are both present the error wins, as it does in the daemon's response reducer. Only the
+# id=1 response decides: an error with a null id (JSON-RPC's answer to any message the server
+# could not read) is not taken as the answer to initialize, because the driver also sends frames
+# of its own while it waits -- its answers to the server's requests -- so such an error cannot be
+# tied to initialize, and a later id=1 result must still decide (the review's R8).
 #
 # SCOPE / limitation (honest): this reproduces the CC-shaped initialize with a SCRIPTED client, so
 # it detects the STATIC-serving removability path (PSES advertising nav statically under rich caps
@@ -179,11 +181,7 @@ try {
                     $ans = New-ServeInterceptResponseJson -Id (Get-Prop $msg 'id') -Method $sm -Params (Get-Prop $msg 'params')
                     try { Write-LspFrame -Stream $to -Json $ans } catch { }
                 } elseif ($hasId -and -not $hasMethod) {
-                    $rid = Get-Prop $msg 'id'
-                    if (([string]$rid) -eq '1') { $initResponse = $msg; break }
-                    # An error with a null id answers a request the server could not read (JSON-RPC 2.0);
-                    # initialize is the only request sent so far, so it is the answer to initialize.
-                    if ($null -eq $rid -and (Read-ResponseError $msg).Present) { $initResponse = $msg; break }
+                    if (([string](Get-Prop $msg 'id')) -eq '1') { $initResponse = $msg; break }
                 }
             }
             $frame = Read-LspFrame -Buffer $buf

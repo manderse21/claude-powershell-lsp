@@ -107,10 +107,11 @@ Describe 'Native-serve removability probe e2e: the direct launcher is still #135
 # PSES_BUNDLE_PATH; this process's environment is changed only around the one in-process observation
 # below, and restored.
 #
-# THE ERROR SHAPES (the independent review, R4 and R5). Beside a well-formed error, the stand-in's
+# THE ERROR SHAPES (the independent review, R2, R5 and R8). Beside a well-formed error, the stand-in's
 # 'raw' mode sends what a misbehaving server might: a result AND an error (with static nav in the
 # result, so a wrong precedence would read "removable"), an error that is a bare string, an error that
-# is an empty array, and an error whose id is null (JSON-RPC's answer to a request it could not read).
+# is an empty array -- and, as a control, an error whose id is null followed by an id-1 result: a
+# null-id error answers any message the server could not read, so it must not decide.
 # And a message that is not ASCII is observed IN-PROCESS through the doctor's own
 # Get-DoctorNativeServeObservation, under the host running this file (review R1: Windows PowerShell 5.1
 # read the driver's UTF-8 result file as ANSI) -- in-process, because a child's stdout would put its
@@ -279,9 +280,13 @@ Describe 'Native-serve probe against the scripted stand-in -- an initialize answ
                 '"hoverProvider":true,"definitionProvider":true,"referencesProvider":true}},"error":{"code":-32001,"message":"FU2 both members"}}') }
         $script:FuBare = Invoke-Fu2Case -Initialize @{ mode = 'raw'; raw = '{"jsonrpc":"2.0","id":@@ID@@,"error":"FU2 bare string"}' }
         $script:FuEmpty = Invoke-Fu2Case -Initialize @{ mode = 'raw'; raw = '{"jsonrpc":"2.0","id":@@ID@@,"error":[]}' }
-        $script:FuNullId = Invoke-Fu2Case -Initialize @{ mode = 'raw'; raw = '{"jsonrpc":"2.0","id":null,"error":{"code":-32600,"message":"FU2 invalid request"}}' }
+        # Review R8: an error with a null id answers ANY message the server could not read, so it does not decide; the
+        # id-1 result that follows it does. Two frames, in order: the null-id error, then a result without static nav.
+        $script:FuNullIdThenResult = Invoke-Fu2Case -Initialize @{ mode = 'raw'; raw = @(
+                '{"jsonrpc":"2.0","id":null,"error":{"code":-32700,"message":"FU2 parse error"}}',
+                '{"jsonrpc":"2.0","id":@@ID@@,"result":{"capabilities":{"textDocumentSync":1}}}') }
         foreach ($c in @(@('error', $script:FuError), @('gated', $script:FuGated), @('removable', $script:FuRemovable), @('silent', $script:FuSilent),
-                @('both', $script:FuBoth), @('bare', $script:FuBare), @('empty', $script:FuEmpty), @('nullid', $script:FuNullId))) {
+                @('both', $script:FuBoth), @('bare', $script:FuBare), @('empty', $script:FuEmpty), @('nullid-then-result', $script:FuNullIdThenResult))) {
             $o = $c[1]
             $st = if ($null -ne $o.Row) { [string]$o.Row.status } else { '(none)' }
             Write-Host ('[FU2 r5 ' + $c[0] + '] driver exit=' + $o.DriverExit + ' sends=' + ($o.DriverSends -join ',') + ' | doctor exit=' + $o.DoctorExit +
@@ -388,16 +393,13 @@ Describe 'Native-serve probe against the scripted stand-in -- an initialize answ
             ([string]$o.Row.detail).Contains('server error (no code): (no message)') | Should -BeTrue -Because ([string]$o.Row.detail)
         }
     }
-    It 'FU2 r5-e2e: an error with a null id answers initialize -- named at once, not waited out as no answer' {
-        ($script:FuNullId.DriverSends -join ',') | Should -BeExactly 'raw'
-        [bool]$script:FuNullId.Raw.InitError | Should -BeTrue
-        [bool]$script:FuNullId.Raw.InitReceived | Should -BeFalse
-        [string]$script:FuNullId.Raw.InitErrorCode | Should -BeExactly '-32600'
-        [string]$script:FuNullId.Raw.InitErrorMessage | Should -BeExactly 'FU2 invalid request'
-        [int]$script:FuNullId.Raw.InitElapsedMs | Should -BeLessThan 15000 -Because 'the driver must not wait out its 20 s bound'
-        [string]$script:FuNullId.Row.status | Should -BeExactly 'unknown'
-        ([string]$script:FuNullId.Row.detail).Contains('server error -32600: FU2 invalid request') | Should -BeTrue -Because ([string]$script:FuNullId.Row.detail)
-        [string]$script:FuNullId.Row.detail | Should -Not -Match 'did not return an initialize result within'
+    It 'FU2 r5-e2e control: an error with a null id does not decide -- the id-1 result after it is still received and still PASS "still gated"' {
+        ($script:FuNullIdThenResult.DriverSends -join ',') | Should -BeExactly 'raw,raw' -Because 'the stand-in sent both frames'
+        [bool]$script:FuNullIdThenResult.Raw.InitError | Should -BeFalse -Because 'a null-id error answers any unreadable message, not initialize'
+        [bool]$script:FuNullIdThenResult.Raw.InitReceived | Should -BeTrue
+        [bool]$script:FuNullIdThenResult.Raw.InitHasStaticNav | Should -BeFalse
+        [string]$script:FuNullIdThenResult.Row.status | Should -BeExactly 'pass'
+        [string]$script:FuNullIdThenResult.Row.detail | Should -Match 'still GATED'
     }
     It 'FU2 r5-e2e: a message that is not ASCII reaches the doctor as the server sent it, on the host running this file' {
         ($script:FuWideSends -join ',') | Should -BeExactly 'error'
@@ -408,7 +410,7 @@ Describe 'Native-serve probe against the scripted stand-in -- an initialize answ
             Should -BeGreaterOrEqual 0 -Because (ConvertTo-Fu2Escaped ([string]$script:FuWideRow.Detail))
     }
     It 'FU2 r5-e2e: every stand-in and every probe driver these runs started is gone after its run' {
-        foreach ($o in @($script:FuError, $script:FuGated, $script:FuRemovable, $script:FuSilent, $script:FuBoth, $script:FuBare, $script:FuEmpty, $script:FuNullId)) {
+        foreach ($o in @($script:FuError, $script:FuGated, $script:FuRemovable, $script:FuSilent, $script:FuBoth, $script:FuBare, $script:FuEmpty, $script:FuNullIdThenResult)) {
             foreach ($g in @($o.DriverGone, $o.DoctorGone)) {
                 $g.Pid | Should -BeGreaterThan 0 -Because 'each run starts exactly one stand-in, which records its pid'
                 $g.Gone | Should -BeTrue -Because ('stand-in pid ' + $g.Pid + ' outlived its run')
