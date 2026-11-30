@@ -48,6 +48,26 @@ A pin bump that changes observable diagnostics behavior ships as a MINOR; a pure
 security/patch re-pin with no behavior change ships as a PATCH.
 
 ## [Unreleased]
+PATCH: **A refused initialize is not a received one: the native-serve probe records the server's error, and the doctor
+reports it UNKNOWN** (dispatch 000317, leg FU2 -- review finding R5 of leg ER3, dispatch 000315; owner ruling FU2-R1;
+pre-existing). The opt-in removability probe (`doctor.ps1 -ProbeNativeServe`, check 7) took any response to its
+`initialize` as the initialize result, so a server that answered with a JSON-RPC error read as an initialize received
+with no static navigation, and the doctor reported PASS "native serve is still GATED" about a server that never
+initialized. Measured at the base on Windows PowerShell 5.1 and PowerShell 7, with the shipped driver and doctor run
+against ER3's scripted stand-in staged as the PSES bundle: the driver wrote `InitReceived: true` and check 7 read PASS
+"still GATED". `scripts/probe-native-serve.ps1` now records a response that carries an `error` member as an error --
+`InitError`, with the server's code and message as text in `InitErrorCode` and `InitErrorMessage` -- and not as a
+received initialize; when a response carries both members the error wins, as it does in the daemon's response
+reducer. The three fields are new in the driver's result file, which only the doctor reads. Check 7
+(`Test-DoctorNativeServe` in `scripts/doctor.ps1`) maps the error to UNKNOWN, naming it in the wording the daemon uses
+for a JSON-RPC error ("server error <code>: <message>", with "(no code)" or "(no message)" for a part the server did
+not send), ahead of both PASS rows. Check 7 keeps the pass/fail/unknown vocabulary and still never fails, and what it
+decides for an initialize result ("still gated" or "removable") and for no answer at all (UNKNOWN) is unchanged.
+`tests/PowerShellLsp.NativeServeProbe.Tests.ps1` runs the shipped driver and `doctor.ps1 -ProbeNativeServe -Json`
+against the stand-in for an error, a result without static navigation, a result with it, and no answer;
+`tests/PowerShellLsp.Unit.Tests.ps1` adds the error input to check 7's decision tests, whose existing tests are
+unedited.
+
 PATCH: **One installer at a time: two sessions starting together no longer break each other's install** (dispatch
 000316, leg ER4 -- enterprise-review finding ER-F06, owner rulings ER4-R2 to ER4-R4; pre-existing). Two first sessions
 on one data root both ran `scripts/ensure-pses.ps1` and `scripts/ensure-pssa.ps1` before either marker existed, and
