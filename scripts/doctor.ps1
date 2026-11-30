@@ -566,7 +566,8 @@ function Test-DoctorNativeServe {
     # exists ONLY to route around the upstream #1359-class client init-handshake bug. This decision
     # maps the removability observation (resolved by Get-DoctorNativeServeObservation, which drives
     # the DIRECT launcher via a pwsh subprocess) to a status. REPORT-ONLY and NEVER 'fail' -- it is a
-    # removability diagnostic, not a health gate, so it must not move the doctor's exit code:
+    # removability diagnostic, not a health gate, so it never fails the run; like every UNKNOWN, its
+    # UNKNOWN rows move the exit code only under -RequireProven (exit 2, Get-DoctorExitCode):
     #   not determinable (no data dir / PSES not bootstrapped / no pwsh)  -> UNKNOWN + how to enable it
     #   initialize answered with an ERROR                                -> UNKNOWN naming the server error
     #   init result not received within the bound                        -> UNKNOWN (PSES did not init)
@@ -614,7 +615,7 @@ function Test-DoctorNativeServe {
         $extra = if ([string]::IsNullOrWhiteSpace($ProbeError)) { '' } else { ' (' + $ProbeError + ')' }
         return (New-DoctorResult -Status unknown -Component $component `
                 -Detail ('the direct launcher (pses-stdio.ps1) answered initialize with an error, not an initialize result -- server error ' + $codeText + ': ' + $messageText + $extra + ' -- so removability is indeterminate: PSES did not initialize under a Claude-Code-shaped client.') `
-                -Remediation 'Confirm the PSES bundle is healthy (see the PSES bundle check, and logs/pses-lsp.log for why initialize was refused), then re-run with -ProbeNativeServe.')
+                -Remediation 'The server''s own message, quoted above, is the record of why it refused; confirm the PSES bundle is healthy (see the PSES bundle check), then re-run with -ProbeNativeServe.')
     }
     if (-not $InitReceived) {
         $extra = if ([string]::IsNullOrWhiteSpace($ProbeError)) { '' } else { ' (' + $ProbeError + ')' }
@@ -1785,7 +1786,10 @@ function Get-DoctorNativeServeObservation {
             $err = 'the probe subprocess timed out'
         }
         if (Test-Path -LiteralPath $resultPath) {
-            $flat = (Get-Content -LiteralPath $resultPath -Raw) | ConvertFrom-Json
+            # Read as UTF-8, the encoding the driver writes (dispatch 000317, review R1): Get-Content
+            # without -Encoding decodes a BOM-less file as ANSI on Windows PowerShell 5.1, which garbled
+            # any non-ASCII character in a server's error message (or in the driver's own Error).
+            $flat = ([System.IO.File]::ReadAllText($resultPath, (New-Object System.Text.UTF8Encoding($false)))) | ConvertFrom-Json
         }
     } catch {
         $err = [string]$_.Exception.Message

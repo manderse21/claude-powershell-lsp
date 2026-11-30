@@ -26,8 +26,11 @@
 # the init result read a refused initialize as RECEIVED with no static nav -- and the doctor then
 # reported "still gated" for a server that never initialized. So the id=1 response is a RESULT
 # (InitReceived, then the static-nav discriminator) or an ERROR (InitError, with the server's code
-# and message as text in InitErrorCode / InitErrorMessage) -- never both. When both members are
-# present the error wins, as it does in the daemon's response reducer.
+# and message as text in InitErrorCode / InitErrorMessage) -- never both. It is an error when its
+# `error` member is present and not null, whatever that member holds; when both members are
+# present the error wins, as it does in the daemon's response reducer. An error whose id is null
+# -- JSON-RPC's answer to a request the server could not read -- is taken as the answer to
+# initialize too: until initialize is answered, it is the only request this driver has sent.
 #
 # SCOPE / limitation (honest): this reproduces the CC-shaped initialize with a SCRIPTED client, so
 # it detects the STATIC-serving removability path (PSES advertising nav statically under rich caps
@@ -87,6 +90,24 @@ function New-NativeServeProbeCapabilities {
             rename          = @{ dynamicRegistration = $true; prepareSupport = $true }
         }
     }
+}
+
+function Read-ResponseError {
+    # A response's error (dispatch 000317): @{ Present; Code; Message }. Present when the response
+    # carries an `error` member whose value is not null, whatever its JSON type -- read off the
+    # property itself, because Get-Prop's return unrolls an empty array to nothing. Code and message
+    # are the error object's own, as text ('' when absent, or when the error is not an object).
+    param($Response)
+    $out = @{ Present = $false; Code = ''; Message = '' }
+    if ($null -eq $Response) { return $out }
+    $member = $Response.PSObject.Properties['error']
+    if ($null -eq $member -or $null -eq $member.Value) { return $out }
+    $out.Present = $true
+    $code = Get-Prop $member.Value 'code'
+    if ($null -ne $code) { $out.Code = [string]$code }
+    $message = Get-Prop $member.Value 'message'
+    if ($null -ne $message) { $out.Message = [string]$message }
+    return $out
 }
 
 $flat = @{
@@ -158,7 +179,11 @@ try {
                     $ans = New-ServeInterceptResponseJson -Id (Get-Prop $msg 'id') -Method $sm -Params (Get-Prop $msg 'params')
                     try { Write-LspFrame -Stream $to -Json $ans } catch { }
                 } elseif ($hasId -and -not $hasMethod) {
-                    if (([string](Get-Prop $msg 'id')) -eq '1') { $initResponse = $msg; break }
+                    $rid = Get-Prop $msg 'id'
+                    if (([string]$rid) -eq '1') { $initResponse = $msg; break }
+                    # An error with a null id answers a request the server could not read (JSON-RPC 2.0);
+                    # initialize is the only request sent so far, so it is the answer to initialize.
+                    if ($null -eq $rid -and (Read-ResponseError $msg).Present) { $initResponse = $msg; break }
                 }
             }
             $frame = Read-LspFrame -Buffer $buf
@@ -177,17 +202,15 @@ try {
 
     if ($null -ne $initResponse) {
         $flat.InitElapsedMs = [int]$sw.ElapsedMilliseconds
-        $initError = Get-Prop $initResponse 'error'
-        if ($null -ne $initError) {
+        $initError = Read-ResponseError $initResponse
+        if ($initError.Present) {
             # A refused initialize (dispatch 000317, ruling FU2-R1): recorded as an ERROR with the
             # server's own code and message, and NOT as a received init -- so it can never read as
-            # "still gated" or "removable". Read defensively: a malformed error object still records
-            # that initialize failed, with whichever of code and message it carried ('' when absent).
+            # "still gated" or "removable". Read defensively: a malformed error still records that
+            # initialize failed, with whichever of code and message it carried ('' when absent).
             $flat.InitError = $true
-            $code = Get-Prop $initError 'code'
-            if ($null -ne $code) { $flat.InitErrorCode = [string]$code }
-            $message = Get-Prop $initError 'message'
-            if ($null -ne $message) { $flat.InitErrorMessage = [string]$message }
+            $flat.InitErrorCode = $initError.Code
+            $flat.InitErrorMessage = $initError.Message
         } else {
             $flat.InitReceived = $true
             # Static-serving discriminator: does the init RESULT advertise the nav providers itself?

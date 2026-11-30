@@ -104,7 +104,17 @@ Describe 'Native-serve removability probe e2e: the direct launcher is still #135
 # doctor runs it) and the SHIPPED doctor entry point (doctor.ps1 -ProbeNativeServe -Json, under the
 # host running this file), reading the driver's result file and the doctor's check-7 row. Nothing in
 # scripts/ knows the stand-in exists. The children get CLAUDE_PLUGIN_DATA naming the root and no
-# PSES_BUNDLE_PATH; this process's own environment is not changed.
+# PSES_BUNDLE_PATH; this process's environment is changed only around the one in-process observation
+# below, and restored.
+#
+# THE ERROR SHAPES (the independent review, R4 and R5). Beside a well-formed error, the stand-in's
+# 'raw' mode sends what a misbehaving server might: a result AND an error (with static nav in the
+# result, so a wrong precedence would read "removable"), an error that is a bare string, an error that
+# is an empty array, and an error whose id is null (JSON-RPC's answer to a request it could not read).
+# And a message that is not ASCII is observed IN-PROCESS through the doctor's own
+# Get-DoctorNativeServeObservation, under the host running this file (review R1: Windows PowerShell 5.1
+# read the driver's UTF-8 result file as ANSI) -- in-process, because a child's stdout would put its
+# console code page between the doctor and the assertion.
 #
 # RED AT BASE: the error case fails at the base of dispatch 000317 (f5fd400), where the driver records
 # InitReceived and the doctor row reads PASS "still GATED". CONTROLS (pass at base and head): a result
@@ -112,7 +122,9 @@ Describe 'Native-serve removability probe e2e: the direct launcher is still #135
 # UNKNOWN "did not return an initialize result" -- each exactly as before.
 #
 # Every stand-in these runs start records its pid in its root; each is proven gone after its run. One
-# still alive is stopped by that pid only when its command line names this tree's pses-stdio.ps1.
+# still alive is stopped by that pid only when its command line names this tree's pses-stdio.ps1. The
+# driver the doctor starts for itself is proven gone too, by its command line naming the case's own
+# root and probe-native-serve.ps1 (review R6).
 #
 # Run via tests/run-tests.ps1 (auto-discovered); -FullNameFilter '*FU2?r5-*' selects these tests.
 
@@ -123,9 +135,39 @@ Describe 'Native-serve probe against the scripted stand-in -- an initialize answ
         . (Join-Path $script:FuScripts 'lib/lsp-common.ps1')
         . (Join-Path $PSScriptRoot 'Integration.Common.ps1')
         . (Join-Path $PSScriptRoot 'LspDouble.Common.ps1')
+        . (Join-Path $script:FuScripts 'doctor.ps1')   # dot-source safe: defines the functions, runs no check
         $script:FuLauncher = Join-Path $script:FuScripts 'pses-stdio.ps1'
+        $script:FuDriver = Join-Path $script:FuScripts 'probe-native-serve.ps1'
         $script:FuCtxs = New-Object System.Collections.ArrayList
         $script:FuErrorMessage = 'FU2 stand-in refuses initialize'
+        # Not ASCII, built from code points so this file stays ASCII: u-umlaut, e-acute, the euro sign.
+        $script:FuWideMessage = 'FU2 ung' + [char]0x00FC + 'ltig, Jos' + [char]0x00E9 + ', 5 ' + [char]0x20AC
+
+        function Confirm-Fu2DriverGone {
+            # Any probe driver still running for this case's root -- one the doctor started for itself is named by its
+            # command line, '-File <scripts>/probe-native-serve.ps1 -DataRoot <root>' -- is reported, stopped (it is
+            # ours: the root is this case's own) and proven gone. Returns the count found running.
+            param($Ctx)
+            $found = @()
+            try {
+                if (Test-OnWindows) {
+                    $found = @(Get-CimInstance -ClassName Win32_Process -Filter "Name = 'pwsh.exe' OR Name = 'powershell.exe'" -ErrorAction SilentlyContinue |
+                            ForEach-Object { [pscustomobject]@{ Id = [int]$_.ProcessId; CommandLine = [string]$_.CommandLine } })
+                } else {
+                    $found = @(Get-Process -Name 'pwsh' -ErrorAction SilentlyContinue |
+                            ForEach-Object { [pscustomobject]@{ Id = $_.Id; CommandLine = [string](Get-ProcessCommandLine $_.Id) } })
+                }
+            } catch { $found = @() }
+            $mine = @($found | Where-Object {
+                    $_.Id -ne $PID -and $_.CommandLine.IndexOf([string]$Ctx.Root, [System.StringComparison]::OrdinalIgnoreCase) -ge 0 -and
+                    $_.CommandLine.IndexOf('probe-native-serve.ps1', [System.StringComparison]::OrdinalIgnoreCase) -ge 0 })
+            foreach ($m in $mine) {
+                try { Stop-Process -Id $m.Id -Force -ErrorAction Stop } catch { }
+                $sw = [System.Diagnostics.Stopwatch]::StartNew()
+                while ($sw.ElapsedMilliseconds -lt 5000 -and (Test-LspDoubleProcessAlive -ProcessIdValue $m.Id)) { Start-Sleep -Milliseconds 100 }
+            }
+            return $mine.Count
+        }
 
         function Invoke-Fu2Child {
             # One child process with CLAUDE_PLUGIN_DATA naming -Root and no PSES_BUNDLE_PATH: @{ Exit; Out; Err }.
@@ -198,11 +240,11 @@ Describe 'Native-serve probe against the scripted stand-in -- an initialize answ
             [void]$script:FuCtxs.Add($ctx)
             $resultPath = Join-Path $ctx.Root 'probe-result.json'
             $drv = Invoke-Fu2Child -FileName 'pwsh' -Root $ctx.Root -ArgList @('-NoLogo', '-NoProfile', '-ExecutionPolicy', 'Bypass',
-                '-File', (Join-Path $script:FuScripts 'probe-native-serve.ps1'), '-DataRoot', $ctx.Root, '-ResultPath', $resultPath,
-                '-InitTimeoutMs', [string]$DriverInitTimeoutMs)
+                '-File', $script:FuDriver, '-DataRoot', $ctx.Root, '-ResultPath', $resultPath, '-InitTimeoutMs', [string]$DriverInitTimeoutMs)
             $raw = $null
             if (Test-Path -LiteralPath $resultPath) { $raw = [System.IO.File]::ReadAllText($resultPath) | ConvertFrom-Json }
             $driverGone = Confirm-Fu2StandInGone -Ctx $ctx
+            $driverLeft = Confirm-Fu2DriverGone -Ctx $ctx
             $driverSends = Get-Fu2InitSends -Ctx $ctx
             $doc = Invoke-Fu2Child -FileName (Get-LspDoubleHost) -Root $ctx.Root -ArgList @('-NoLogo', '-NoProfile', '-ExecutionPolicy', 'Bypass',
                 '-File', (Join-Path $script:FuScripts 'doctor.ps1'), '-ProbeNativeServe', '-Json')
@@ -212,29 +254,70 @@ Describe 'Native-serve probe against the scripted stand-in -- an initialize answ
                     Select-Object -First 1
             } catch { $row = $null }
             $doctorGone = Confirm-Fu2StandInGone -Ctx $ctx
+            $doctorDriverLeft = Confirm-Fu2DriverGone -Ctx $ctx
             $doctorSends = Get-Fu2InitSends -Ctx $ctx
             return [pscustomobject]@{
                 Raw = $raw; DriverExit = $drv.Exit; DriverErr = $drv.Err; DriverGone = $driverGone; DriverSends = $driverSends
                 Row = $row; DoctorExit = $doc.Exit; DoctorErr = $doc.Err; DoctorGone = $doctorGone; DoctorSends = $doctorSends
+                DriverLeft = $driverLeft; DoctorDriverLeft = $doctorDriverLeft
             }
+        }
+
+        function ConvertTo-Fu2Escaped {
+            # Every character outside printable ASCII written as a backslash-u escape, so a failure message stays ASCII.
+            param([string] $Text)
+            return ((@($Text.ToCharArray()) | ForEach-Object { if ([int]$_ -lt 32 -or [int]$_ -gt 126) { '\u{0:X4}' -f [int]$_ } else { [string]$_ } }) -join '')
         }
 
         $script:FuError = Invoke-Fu2Case -Initialize @{ mode = 'error'; code = -32002; message = $script:FuErrorMessage }
         $script:FuGated = Invoke-Fu2Case -Initialize @{ mode = 'result'; result = @{ capabilities = @{ textDocumentSync = 1; documentSymbolProvider = $true }; serverInfo = @{ name = 'lsp-double'; version = '0' } } }
         $script:FuRemovable = Invoke-Fu2Case -Initialize @{ mode = 'result' }   # the stand-in's default result advertises hover/definition/references
         $script:FuSilent = Invoke-Fu2Case -Initialize @{ mode = 'silent' } -DriverInitTimeoutMs 3000
-        foreach ($c in @(@('error', $script:FuError), @('gated', $script:FuGated), @('removable', $script:FuRemovable), @('silent', $script:FuSilent))) {
+        # The error shapes a misbehaving server might send (review R4, R5), through the stand-in's 'raw' mode. The
+        # both-members result advertises static nav, so a result that won would read "removable".
+        $script:FuBoth = Invoke-Fu2Case -Initialize @{ mode = 'raw'; raw = ('{"jsonrpc":"2.0","id":@@ID@@,"result":{"capabilities":{"textDocumentSync":1,' +
+                '"hoverProvider":true,"definitionProvider":true,"referencesProvider":true}},"error":{"code":-32001,"message":"FU2 both members"}}') }
+        $script:FuBare = Invoke-Fu2Case -Initialize @{ mode = 'raw'; raw = '{"jsonrpc":"2.0","id":@@ID@@,"error":"FU2 bare string"}' }
+        $script:FuEmpty = Invoke-Fu2Case -Initialize @{ mode = 'raw'; raw = '{"jsonrpc":"2.0","id":@@ID@@,"error":[]}' }
+        $script:FuNullId = Invoke-Fu2Case -Initialize @{ mode = 'raw'; raw = '{"jsonrpc":"2.0","id":null,"error":{"code":-32600,"message":"FU2 invalid request"}}' }
+        foreach ($c in @(@('error', $script:FuError), @('gated', $script:FuGated), @('removable', $script:FuRemovable), @('silent', $script:FuSilent),
+                @('both', $script:FuBoth), @('bare', $script:FuBare), @('empty', $script:FuEmpty), @('nullid', $script:FuNullId))) {
             $o = $c[1]
             $st = if ($null -ne $o.Row) { [string]$o.Row.status } else { '(none)' }
             Write-Host ('[FU2 r5 ' + $c[0] + '] driver exit=' + $o.DriverExit + ' sends=' + ($o.DriverSends -join ',') + ' | doctor exit=' + $o.DoctorExit +
                 ' sends=' + ($o.DoctorSends -join ',') + ' check7=' + $st)
         }
+
+        # A message that is not ASCII, observed IN-PROCESS by the doctor's own observation under this file's host (review
+        # R1). CLAUDE_PLUGIN_DATA names the case's root and PSES_BUNDLE_PATH is absent only for that call; both restored.
+        $wide = New-LspDoubleRoot -Scenario @{ initialize = @{ mode = 'error'; code = -32603; message = $script:FuWideMessage }; lifetimeSec = 180 }
+        [void]$script:FuCtxs.Add($wide)
+        $savedData = $env:CLAUDE_PLUGIN_DATA
+        $savedBundle = $env:PSES_BUNDLE_PATH
+        try {
+            $env:CLAUDE_PLUGIN_DATA = $wide.Root
+            if ($null -ne $savedBundle) { Remove-Item -LiteralPath 'Env:PSES_BUNDLE_PATH' }
+            $script:FuWideObs = Get-DoctorNativeServeObservation -ScriptsDir $script:FuScripts -InitTimeoutMs 20000
+        } finally {
+            if ($null -eq $savedData) { Remove-Item -LiteralPath 'Env:CLAUDE_PLUGIN_DATA' -ErrorAction SilentlyContinue } else { $env:CLAUDE_PLUGIN_DATA = $savedData }
+            if ($null -ne $savedBundle) { $env:PSES_BUNDLE_PATH = $savedBundle }
+        }
+        $script:FuWideRow = Test-DoctorNativeServe -Determinable $script:FuWideObs.Determinable -Reason $script:FuWideObs.Reason `
+            -InitReceived $script:FuWideObs.InitReceived -HasStaticNav $script:FuWideObs.HasStaticNav -ProbeError $script:FuWideObs.Error `
+            -ElapsedMs $script:FuWideObs.ElapsedMs -TimeoutMs 20000 -InitError $script:FuWideObs.InitError `
+            -InitErrorCode $script:FuWideObs.InitErrorCode -InitErrorMessage $script:FuWideObs.InitErrorMessage
+        $script:FuWideGone = Confirm-Fu2StandInGone -Ctx $wide
+        $script:FuWideDriverLeft = Confirm-Fu2DriverGone -Ctx $wide
+        $script:FuWideSends = Get-Fu2InitSends -Ctx $wide
+        Write-Host ('[FU2 r5 wide] in-process observation on ' + $PSVersionTable.PSEdition + ': message=' + (ConvertTo-Fu2Escaped ([string]$script:FuWideObs.InitErrorMessage)) +
+            ' check7=' + [string]$script:FuWideRow.Status)
     }
 
     AfterAll {
         foreach ($ctx in @($script:FuCtxs)) {
             if ($null -eq $ctx) { continue }
             [void](Confirm-Fu2StandInGone -Ctx $ctx)
+            [void](Confirm-Fu2DriverGone -Ctx $ctx)
             Remove-LspDoubleRoot -Ctx $ctx
         }
     }
@@ -283,12 +366,58 @@ Describe 'Native-serve probe against the scripted stand-in -- an initialize answ
         [string]$script:FuSilent.Row.status | Should -BeExactly 'unknown'
         [string]$script:FuSilent.Row.detail | Should -Match 'did not return an initialize result within 20 s'
     }
-    It 'FU2 r5-e2e: every stand-in these runs started is gone after its run' {
-        foreach ($o in @($script:FuError, $script:FuGated, $script:FuRemovable, $script:FuSilent)) {
+    It 'FU2 r5-e2e: a response with a result AND an error is an error -- it wins even over a result advertising static nav' {
+        ($script:FuBoth.DriverSends -join ',') | Should -BeExactly 'raw'
+        [bool]$script:FuBoth.Raw.InitError | Should -BeTrue
+        [bool]$script:FuBoth.Raw.InitReceived | Should -BeFalse
+        [bool]$script:FuBoth.Raw.InitHasStaticNav | Should -BeFalse
+        [string]$script:FuBoth.Raw.InitErrorCode | Should -BeExactly '-32001'
+        [string]$script:FuBoth.Raw.InitErrorMessage | Should -BeExactly 'FU2 both members'
+        [string]$script:FuBoth.Row.status | Should -BeExactly 'unknown'
+        ([string]$script:FuBoth.Row.detail).Contains('server error -32001: FU2 both members') | Should -BeTrue -Because ([string]$script:FuBoth.Row.detail)
+        [string]$script:FuBoth.Row.detail | Should -Not -Match 'can be REMOVED'
+    }
+    It 'FU2 r5-e2e: an error that is not an object -- a bare string, an empty array -- is still an error, named with placeholders' {
+        foreach ($o in @($script:FuBare, $script:FuEmpty)) {
+            ($o.DriverSends -join ',') | Should -BeExactly 'raw'
+            [bool]$o.Raw.InitError | Should -BeTrue
+            [bool]$o.Raw.InitReceived | Should -BeFalse
+            [string]$o.Raw.InitErrorCode | Should -BeExactly ''
+            [string]$o.Raw.InitErrorMessage | Should -BeExactly ''
+            [string]$o.Row.status | Should -BeExactly 'unknown'
+            ([string]$o.Row.detail).Contains('server error (no code): (no message)') | Should -BeTrue -Because ([string]$o.Row.detail)
+        }
+    }
+    It 'FU2 r5-e2e: an error with a null id answers initialize -- named at once, not waited out as no answer' {
+        ($script:FuNullId.DriverSends -join ',') | Should -BeExactly 'raw'
+        [bool]$script:FuNullId.Raw.InitError | Should -BeTrue
+        [bool]$script:FuNullId.Raw.InitReceived | Should -BeFalse
+        [string]$script:FuNullId.Raw.InitErrorCode | Should -BeExactly '-32600'
+        [string]$script:FuNullId.Raw.InitErrorMessage | Should -BeExactly 'FU2 invalid request'
+        [int]$script:FuNullId.Raw.InitElapsedMs | Should -BeLessThan 15000 -Because 'the driver must not wait out its 20 s bound'
+        [string]$script:FuNullId.Row.status | Should -BeExactly 'unknown'
+        ([string]$script:FuNullId.Row.detail).Contains('server error -32600: FU2 invalid request') | Should -BeTrue -Because ([string]$script:FuNullId.Row.detail)
+        [string]$script:FuNullId.Row.detail | Should -Not -Match 'did not return an initialize result within'
+    }
+    It 'FU2 r5-e2e: a message that is not ASCII reaches the doctor as the server sent it, on the host running this file' {
+        ($script:FuWideSends -join ',') | Should -BeExactly 'error'
+        $seen = [string]$script:FuWideObs.InitErrorMessage
+        [string]::Equals($seen, $script:FuWideMessage, [System.StringComparison]::Ordinal) | Should -BeTrue -Because ('observed: ' + (ConvertTo-Fu2Escaped $seen))
+        [string]$script:FuWideRow.Status | Should -BeExactly 'unknown'
+        ([string]$script:FuWideRow.Detail).IndexOf(('server error -32603: ' + $script:FuWideMessage), [System.StringComparison]::Ordinal) |
+            Should -BeGreaterOrEqual 0 -Because (ConvertTo-Fu2Escaped ([string]$script:FuWideRow.Detail))
+    }
+    It 'FU2 r5-e2e: every stand-in and every probe driver these runs started is gone after its run' {
+        foreach ($o in @($script:FuError, $script:FuGated, $script:FuRemovable, $script:FuSilent, $script:FuBoth, $script:FuBare, $script:FuEmpty, $script:FuNullId)) {
             foreach ($g in @($o.DriverGone, $o.DoctorGone)) {
                 $g.Pid | Should -BeGreaterThan 0 -Because 'each run starts exactly one stand-in, which records its pid'
                 $g.Gone | Should -BeTrue -Because ('stand-in pid ' + $g.Pid + ' outlived its run')
             }
+            $o.DriverLeft | Should -Be 0 -Because 'the driver run directly has exited'
+            $o.DoctorDriverLeft | Should -Be 0 -Because 'the driver the doctor started for itself has exited'
         }
+        $script:FuWideGone.Pid | Should -BeGreaterThan 0
+        $script:FuWideGone.Gone | Should -BeTrue -Because ('stand-in pid ' + $script:FuWideGone.Pid + ' outlived its run')
+        $script:FuWideDriverLeft | Should -Be 0 -Because 'the driver the in-process observation started has exited'
     }
 }
