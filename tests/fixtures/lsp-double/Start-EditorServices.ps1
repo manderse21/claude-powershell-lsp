@@ -15,6 +15,10 @@
 #   initialize            -> a result, an error (code and message), or silence
 #   any other request     -> a result, a null result, an error, or silence, chosen by method (optionally a
 #                            'sequence': the Nth request of a method gets the Nth answer, the last repeating)
+#   any request, 'raw'    -> the plan's 'raw' text sent verbatim as the response, every @@ID@@ in it replaced by the
+#                            request's id (dispatch 000317): what the other modes cannot send -- a result AND an
+#                            error, an error that is not an object, an error whose id is null. A list of texts is
+#                            sent as that many frames, in order.
 #   didOpen / didChange   -> publishDiagnostics at chosen delays, once or several times (so a
 #                            later, different publication for the same document is scriptable)
 #   shutdown / exit       -> the usual
@@ -178,7 +182,8 @@ function Get-DoubleRequestPlan {
     if ([string]::IsNullOrWhiteSpace($message)) { $message = 'lsp-double scripted error for ' + $Method }
     $delayMs = Get-DoubleProp $entry 'delayMs'
     if ($null -eq $delayMs) { $delayMs = 0 }
-    return @{ mode = $mode; resultJson = $resultJson; code = [int]$code; message = $message; delayMs = [int]$delayMs }
+    $raw = @(Get-DoubleProp $entry 'raw' | ForEach-Object { [string]$_ })
+    return @{ mode = $mode; resultJson = $resultJson; code = [int]$code; message = $message; delayMs = [int]$delayMs; raw = $raw }
 }
 
 function ConvertTo-DoubleEchoUri {
@@ -279,6 +284,17 @@ function Invoke-DoubleMessage {
         if ($method -eq 'shutdown') { $plan = @{ mode = 'null'; resultJson = 'null'; code = 0; message = ''; delayMs = 0 } }
         if ($plan.mode -eq 'silent') { Write-DoubleEvent @{ dir = 'silent'; method = $method; id = $id }; return }
         $idJson = ConvertTo-DoubleIdJson $id
+        if ($plan.mode -eq 'raw') {
+            # One frame per text, in order: each is due a millisecond after the one before it.
+            $at = Get-Date
+            $n = 0
+            foreach ($text in @($plan.raw)) {
+                [void]$script:Queue.Add(@{ due = $at.AddMilliseconds($plan.delayMs + $n); json = $text.Replace('@@ID@@', $idJson)
+                        note = @{ method = $method; id = $id; mode = 'raw' } })
+                $n++
+            }
+            return
+        }
         if ($plan.mode -eq 'error') {
             $errJson = ([ordered]@{ code = $plan.code; message = $plan.message } | ConvertTo-Json -Compress)
             $json = '{"jsonrpc":"2.0","id":' + $idJson + ',"error":' + $errJson + '}'

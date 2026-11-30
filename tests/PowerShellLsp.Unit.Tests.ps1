@@ -3766,6 +3766,61 @@ Describe 'Preflight doctor -- native-serve removability (check 7, dispatch 00010
             }
         }
     }
+
+    Context 'Test-DoctorNativeServe -- an initialize answered with an error (dispatch 000317, FU2, ER3 review R5)' {
+        # ER3's review R5: the probe read ANY id=1 response as the init result, so a server that
+        # REFUSED initialize read as "received, no static nav" and this check said PASS "still gated"
+        # about a server that never initialized. Ruling FU2-R1: an initialize answered with an error
+        # is UNKNOWN, naming the error -- never PASS, never FAIL. The Context above is unedited; these
+        # add the error input. The end-to-end proof (the real driver and the real doctor against a
+        # stand-in that refuses initialize) is in PowerShellLsp.NativeServeProbe.Tests.ps1.
+        It 'FU2 r5-unit: UNKNOWN naming the server''s code and message -- not PASS "still gated"' {
+            $r = Test-DoctorNativeServe -Determinable $true -InitReceived $false -InitError $true -InitErrorCode '-32002' `
+                -InitErrorMessage 'server not ready' -ElapsedMs 900 -TimeoutMs 20000
+            $r.Status | Should -BeExactly 'unknown'
+            $r.Detail | Should -Match 'answered initialize with an error'
+            $r.Detail.Contains('server error -32002: server not ready') | Should -BeTrue -Because $r.Detail
+            $r.Detail | Should -Not -Match 'still GATED'
+            $r.Detail | Should -Not -Match 'can be REMOVED'
+            $r.Detail | Should -Not -Match 'did not return an initialize result within'
+            $r.Remediation | Should -Match 'ProbeNativeServe'
+        }
+        It 'FU2 r5-unit: the error wins over both PASS rows -- a result claimed beside it still reads UNKNOWN' {
+            # Adversarial: an observation that carries an error AND a received result (a server that
+            # sent both members) must reach neither "still gated" nor "removable".
+            foreach ($nav in @($false, $true)) {
+                $r = Test-DoctorNativeServe -Determinable $true -InitReceived $true -HasStaticNav $nav -InitError $true `
+                    -InitErrorCode '1' -InitErrorMessage 'unknown protocol version' -ElapsedMs 700 -TimeoutMs 20000
+                $r.Status | Should -BeExactly 'unknown' -Because ('HasStaticNav=' + $nav)
+                $r.Detail.Contains('server error 1: unknown protocol version') | Should -BeTrue -Because $r.Detail
+            }
+        }
+        It 'FU2 r5-unit: an error with neither code nor message still says initialize was refused, on one line' {
+            $r = Test-DoctorNativeServe -Determinable $true -InitError $true
+            $r.Status | Should -BeExactly 'unknown'
+            $r.Detail.Contains('server error (no code): (no message)') | Should -BeTrue -Because $r.Detail
+            $m = Test-DoctorNativeServe -Determinable $true -InitError $true -InitErrorCode ' 7 ' -InitErrorMessage ("line one`r`nline two`tend")
+            $m.Detail.Contains('server error 7: line one  line two end') | Should -BeTrue -Because $m.Detail
+            $m.Detail | Should -Not -Match "[`r`n`t]"
+        }
+        It 'FU2 r5-unit: a probe error beside the initialize error is surfaced too' {
+            $r = Test-DoctorNativeServe -Determinable $true -InitError $true -InitErrorCode '-32603' -InitErrorMessage 'boom' -ProbeError 'probe: pipe closed'
+            $r.Status | Should -BeExactly 'unknown'
+            $r.Detail.Contains('server error -32603: boom (probe: pipe closed)') | Should -BeTrue -Because $r.Detail
+        }
+        It 'FU2 r5-unit: with the error input, check 7 stays inside pass/fail/unknown and never returns fail' {
+            foreach ($s in @(
+                    (Test-DoctorNativeServe -Determinable $true -InitError $true),
+                    (Test-DoctorNativeServe -Determinable $true -InitReceived $false -InitError $true -ProbeError 'p'),
+                    (Test-DoctorNativeServe -Determinable $true -InitReceived $true -HasStaticNav $false -InitError $true -InitErrorCode '-32603' -InitErrorMessage 'm'),
+                    (Test-DoctorNativeServe -Determinable $true -InitReceived $true -HasStaticNav $true -InitError $true)
+                )) {
+                $s.Status | Should -BeIn @('pass', 'fail', 'unknown')
+                $s.Status | Should -Not -Be 'fail'
+                $s.Status | Should -Not -Be 'pass'
+            }
+        }
+    }
 }
 
 # ===========================================================================
