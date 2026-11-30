@@ -21,6 +21,14 @@
 # race against the ~30 s gated stall, so it resolves as soon as the init result arrives -- bounded
 # and deterministic on every leg.
 #
+# AN ERROR IS NOT A RESULT (dispatch 000317, ER3 review R5, ruling FU2-R1). JSON-RPC answers a
+# request it could not serve with an `error` member and no `result`. Taking any id=1 response as
+# the init result read a refused initialize as RECEIVED with no static nav -- and the doctor then
+# reported "still gated" for a server that never initialized. So the id=1 response is a RESULT
+# (InitReceived, then the static-nav discriminator) or an ERROR (InitError, with the server's code
+# and message as text in InitErrorCode / InitErrorMessage) -- never both. When both members are
+# present the error wins, as it does in the daemon's response reducer.
+#
 # SCOPE / limitation (honest): this reproduces the CC-shaped initialize with a SCRIPTED client, so
 # it detects the STATIC-serving removability path (PSES advertising nav statically under rich caps
 # -- the shim's own dynamicRegistration=false mechanism becoming native). A purely CLIENT-side
@@ -85,6 +93,9 @@ $flat = @{
     Launched         = $false
     InitReceived     = $false
     InitHasStaticNav = $false
+    InitError        = $false
+    InitErrorCode    = ''
+    InitErrorMessage = ''
     InitElapsedMs    = 0
     InterceptsSeen   = @()
     Exited           = $false
@@ -132,7 +143,8 @@ try {
     # server->client REQUEST (has id AND method) is answered locally with the shim's own answer
     # table so PSES is never blocked returning the init result, and its method is recorded;
     # notifications (method, no id) are ignored. Single outstanding async read (StrictMode-safe).
-    $initResult = $null
+    # The response may be a result or an error; which one is decided after the pump.
+    $initResponse = $null
     $deadline = (Get-Date).AddMilliseconds($InitTimeoutMs)
     while ($true) {
         $frame = Read-LspFrame -Buffer $buf
@@ -146,12 +158,12 @@ try {
                     $ans = New-ServeInterceptResponseJson -Id (Get-Prop $msg 'id') -Method $sm -Params (Get-Prop $msg 'params')
                     try { Write-LspFrame -Stream $to -Json $ans } catch { }
                 } elseif ($hasId -and -not $hasMethod) {
-                    if (([string](Get-Prop $msg 'id')) -eq '1') { $initResult = $msg; break }
+                    if (([string](Get-Prop $msg 'id')) -eq '1') { $initResponse = $msg; break }
                 }
             }
             $frame = Read-LspFrame -Buffer $buf
         }
-        if ($null -ne $initResult) { break }
+        if ($null -ne $initResponse) { break }
         if ((Get-Date) -ge $deadline) { break }
         if ($null -eq $pending) { $pending = $from.ReadAsync($chunk, 0, $chunk.Length) }
         if ($pending.Wait(200)) {
@@ -163,18 +175,31 @@ try {
     }
     $sw.Stop()
 
-    if ($null -ne $initResult) {
-        $flat.InitReceived = $true
+    if ($null -ne $initResponse) {
         $flat.InitElapsedMs = [int]$sw.ElapsedMilliseconds
-        # Static-serving discriminator: does the init RESULT advertise the nav providers itself?
-        # (definitionProvider + hoverProvider + referencesProvider in result.capabilities). Under a
-        # CC-shaped rich-caps client PSES v4.6.0 defers these to client/registerCapability, so today
-        # this is FALSE (gated); it flips TRUE only when native serve completes statically.
-        $rcaps = Get-Prop (Get-Prop $initResult 'result') 'capabilities'
-        $flat.InitHasStaticNav = ($null -ne $rcaps) -and `
-            ($rcaps.PSObject.Properties.Name -contains 'definitionProvider') -and `
-            ($rcaps.PSObject.Properties.Name -contains 'hoverProvider') -and `
-            ($rcaps.PSObject.Properties.Name -contains 'referencesProvider')
+        $initError = Get-Prop $initResponse 'error'
+        if ($null -ne $initError) {
+            # A refused initialize (dispatch 000317, ruling FU2-R1): recorded as an ERROR with the
+            # server's own code and message, and NOT as a received init -- so it can never read as
+            # "still gated" or "removable". Read defensively: a malformed error object still records
+            # that initialize failed, with whichever of code and message it carried ('' when absent).
+            $flat.InitError = $true
+            $code = Get-Prop $initError 'code'
+            if ($null -ne $code) { $flat.InitErrorCode = [string]$code }
+            $message = Get-Prop $initError 'message'
+            if ($null -ne $message) { $flat.InitErrorMessage = [string]$message }
+        } else {
+            $flat.InitReceived = $true
+            # Static-serving discriminator: does the init RESULT advertise the nav providers itself?
+            # (definitionProvider + hoverProvider + referencesProvider in result.capabilities). Under a
+            # CC-shaped rich-caps client PSES v4.6.0 defers these to client/registerCapability, so today
+            # this is FALSE (gated); it flips TRUE only when native serve completes statically.
+            $rcaps = Get-Prop (Get-Prop $initResponse 'result') 'capabilities'
+            $flat.InitHasStaticNav = ($null -ne $rcaps) -and `
+                ($rcaps.PSObject.Properties.Name -contains 'definitionProvider') -and `
+                ($rcaps.PSObject.Properties.Name -contains 'hoverProvider') -and `
+                ($rcaps.PSObject.Properties.Name -contains 'referencesProvider')
+        }
     }
     $flat.InterceptsSeen = @($seen | Select-Object -Unique)
 

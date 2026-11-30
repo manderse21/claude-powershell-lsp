@@ -568,17 +568,24 @@ function Test-DoctorNativeServe {
     # the DIRECT launcher via a pwsh subprocess) to a status. REPORT-ONLY and NEVER 'fail' -- it is a
     # removability diagnostic, not a health gate, so it must not move the doctor's exit code:
     #   not determinable (no data dir / PSES not bootstrapped / no pwsh)  -> UNKNOWN + how to enable it
+    #   initialize answered with an ERROR                                -> UNKNOWN naming the server error
     #   init result not received within the bound                        -> UNKNOWN (PSES did not init)
     #   init received, nav NOT advertised statically (today)             -> PASS  "still gated" (expected)
     #   init received, nav advertised STATICALLY                         -> PASS  "removable"
+    # The error row comes before every PASS row (dispatch 000317, ER3 review R5, ruling FU2-R1): a
+    # server that refused initialize never initialized, so neither "still gated" nor "removable" is
+    # true of it, whatever the other inputs say -- and it is UNKNOWN, never FAIL.
     #
-    #   $Determinable : the probe could run (data root known + PSES bootstrapped + pwsh available).
-    #   $Reason       : when not determinable, the honest why (for the UNKNOWN detail).
-    #   $InitReceived : the direct launcher returned an initialize result within $TimeoutMs.
-    #   $HasStaticNav : that init result advertised hover/definition/references providers STATICALLY.
-    #   $ProbeError   : any error string the probe subprocess reported.
-    #   $ElapsedMs    : how long the init result took (for the served/gated detail).
-    #   $TimeoutMs    : the init-result wait bound (for the not-received message).
+    #   $Determinable     : the probe could run (data root known + PSES bootstrapped + pwsh available).
+    #   $Reason           : when not determinable, the honest why (for the UNKNOWN detail).
+    #   $InitReceived     : the direct launcher returned an initialize result within $TimeoutMs.
+    #   $HasStaticNav     : that init result advertised hover/definition/references providers STATICALLY.
+    #   $ProbeError       : any error string the probe subprocess reported.
+    #   $ElapsedMs        : how long the init result took (for the served/gated detail).
+    #   $TimeoutMs        : the init-result wait bound (for the not-received message).
+    #   $InitError        : the direct launcher answered initialize with a JSON-RPC error, not a result.
+    #   $InitErrorCode    : that error's code as text ('' when the server sent none).
+    #   $InitErrorMessage : that error's message ('' when the server sent none).
     param(
         [bool] $Determinable,
         [string] $Reason = '',
@@ -586,7 +593,10 @@ function Test-DoctorNativeServe {
         [bool] $HasStaticNav = $false,
         [string] $ProbeError = '',
         [int] $ElapsedMs = 0,
-        [int] $TimeoutMs = 0
+        [int] $TimeoutMs = 0,
+        [bool] $InitError = $false,
+        [string] $InitErrorCode = '',
+        [string] $InitErrorMessage = ''
     )
     $component = 'Native-serve removability (opt-in probe)'
     if (-not $Determinable) {
@@ -594,6 +604,17 @@ function Test-DoctorNativeServe {
         return (New-DoctorResult -Status unknown -Component $component `
                 -Detail ('not probed -- ' + $why) `
                 -Remediation 'Run "pwsh -File scripts/doctor.ps1 -ProbeNativeServe" from inside a Claude Code session (where the PSES bundle is bootstrapped) for a definitive removability check.')
+    }
+    if ($InitError) {
+        # The server's own code and message, on one line ('server error <code>: <message>', the
+        # wording the daemon's log uses for a JSON-RPC error), with placeholders when it sent neither.
+        $codeText = if ([string]::IsNullOrWhiteSpace($InitErrorCode)) { '(no code)' } else { $InitErrorCode.Trim() }
+        $messageText = ($InitErrorMessage -replace "[`r`n`t]", ' ').Trim()
+        if ([string]::IsNullOrWhiteSpace($messageText)) { $messageText = '(no message)' }
+        $extra = if ([string]::IsNullOrWhiteSpace($ProbeError)) { '' } else { ' (' + $ProbeError + ')' }
+        return (New-DoctorResult -Status unknown -Component $component `
+                -Detail ('the direct launcher (pses-stdio.ps1) answered initialize with an error, not an initialize result -- server error ' + $codeText + ': ' + $messageText + $extra + ' -- so removability is indeterminate: PSES did not initialize under a Claude-Code-shaped client.') `
+                -Remediation 'Confirm the PSES bundle is healthy (see the PSES bundle check, and logs/pses-lsp.log for why initialize was refused), then re-run with -ProbeNativeServe.')
     }
     if (-not $InitReceived) {
         $extra = if ([string]::IsNullOrWhiteSpace($ProbeError)) { '' } else { ' (' + $ProbeError + ')' }
@@ -1724,7 +1745,8 @@ function Get-DoctorNativeServeObservation {
     # a bootstrapped PSES bundle (the direct launcher needs it), pwsh (to host the driver), and the
     # driver script. REPORT-ONLY: it drives a throwaway PSES that the driver reaps; it mutates nothing.
     param([string] $ScriptsDir, [int] $InitTimeoutMs = 20000)
-    $none = @{ Determinable = $false; Reason = ''; InitReceived = $false; HasStaticNav = $false; Error = ''; ElapsedMs = 0 }
+    $none = @{ Determinable = $false; Reason = ''; InitReceived = $false; HasStaticNav = $false; Error = ''; ElapsedMs = 0
+        InitError = $false; InitErrorCode = ''; InitErrorMessage = '' }
     if (-not (Get-DoctorDataRootKnown)) {
         $none.Reason = 'the plugin data directory is not known (CLAUDE_PLUGIN_DATA is unset), so PSES cannot be launched.'
         return $none
@@ -1772,15 +1794,21 @@ function Get-DoctorNativeServeObservation {
     }
     if ($null -eq $flat) {
         if ([string]::IsNullOrWhiteSpace($err)) { $err = 'the probe produced no result' }
-        return @{ Determinable = $true; Reason = ''; InitReceived = $false; HasStaticNav = $false; Error = $err; ElapsedMs = 0 }
+        return @{ Determinable = $true; Reason = ''; InitReceived = $false; HasStaticNav = $false; Error = $err; ElapsedMs = 0
+            InitError = $false; InitErrorCode = ''; InitErrorMessage = '' }
     }
+    # InitError / InitErrorCode / InitErrorMessage (dispatch 000317): the driver's record of an
+    # initialize answered with a JSON-RPC error. Absent from a result file -> no error recorded.
     return @{
-        Determinable = $true
-        Reason       = ''
-        InitReceived = [bool](Get-Prop $flat 'InitReceived')
-        HasStaticNav = [bool](Get-Prop $flat 'InitHasStaticNav')
-        Error        = [string](Get-Prop $flat 'Error')
-        ElapsedMs    = [int](Get-Prop $flat 'InitElapsedMs')
+        Determinable     = $true
+        Reason           = ''
+        InitReceived     = [bool](Get-Prop $flat 'InitReceived')
+        HasStaticNav     = [bool](Get-Prop $flat 'InitHasStaticNav')
+        Error            = [string](Get-Prop $flat 'Error')
+        ElapsedMs        = [int](Get-Prop $flat 'InitElapsedMs')
+        InitError        = [bool](Get-Prop $flat 'InitError')
+        InitErrorCode    = [string](Get-Prop $flat 'InitErrorCode')
+        InitErrorMessage = [string](Get-Prop $flat 'InitErrorMessage')
     }
 }
 
@@ -2105,7 +2133,8 @@ function Invoke-Doctor {
         $nsObs = Get-DoctorNativeServeObservation -ScriptsDir $scriptsDir -InitTimeoutMs $script:NativeServeInitTimeoutMs
         $results += (Test-DoctorNativeServe -Determinable $nsObs.Determinable -Reason $nsObs.Reason `
                 -InitReceived $nsObs.InitReceived -HasStaticNav $nsObs.HasStaticNav -ProbeError $nsObs.Error `
-                -ElapsedMs $nsObs.ElapsedMs -TimeoutMs $script:NativeServeInitTimeoutMs)
+                -ElapsedMs $nsObs.ElapsedMs -TimeoutMs $script:NativeServeInitTimeoutMs `
+                -InitError $nsObs.InitError -InitErrorCode $nsObs.InitErrorCode -InitErrorMessage $nsObs.InitErrorMessage)
     }
 
     return @($results)
