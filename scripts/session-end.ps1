@@ -147,9 +147,18 @@ try {
         $why = 'the session record could not be read'
         $obj = $null
         try { $obj = (Get-Content -LiteralPath $sessionFile -Raw) | ConvertFrom-Json } catch { }
+        $recPid = 0
+        $psesPid = 0
         if ($null -ne $obj) {
-            $recPid = [int](Get-Prop $obj 'pid')
-            $psesPid = [int](Get-Prop $obj 'psesPid')
+            # A pid that is not a whole number leaves nothing in the record to verify, so nothing is
+            # stopped -- as before, when this cast threw ahead of any kill and the hook ended in its
+            # fail-safe line; now the record is kept with the reason logged (review R4 of 000318).
+            try { $recPid = [int](Get-Prop $obj 'pid'); $psesPid = [int](Get-Prop $obj 'psesPid') } catch {
+                $obj = $null
+                $why = 'the session record''s pid or psesPid is not a whole number'
+            }
+        }
+        if ($null -ne $obj) {
             if (Test-IsOurDaemon $recPid) {
                 Write-ELog ('fallback kill of our daemon pid ' + $recPid)
                 try { Stop-Process -Id $recPid -Force -ErrorAction Stop; $stopped = $true } catch {

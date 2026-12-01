@@ -24,7 +24,7 @@
 # the verified-pid fallback removed the session record even when it stopped nothing. It now keeps
 # the record and logs why; when it stops a verified process the record goes, as before. The
 # unreachable-pipe control below changed for it (the record is now kept), and the second Describe
-# proves both halves. Copied into the base 7549ac3, that Describe's four kept-record cases and
+# proves both halves. Copied into the base 7549ac3, that Describe's eight kept-record cases and
 # the changed control fail there; its two stop controls pass at both.
 #
 # ASCII only (Windows PowerShell 5.1 reads UTF-8 without a BOM as Windows-1252).
@@ -250,10 +250,11 @@ Describe 'ER4 shutdown-ack: SessionEnd reports success only on a valid acknowled
 Describe 'FU5 shutdown-ack fallback: with the pipe unreachable, SessionEnd keeps the session record when its fallback stopped nothing (dispatch 000318)' {
     # Nobody owns the session's pipe in any case here, so SessionEnd's connect fails and the
     # verified-pid fallback runs against a record this file writes. The processes a record names
-    # are sleepers this file starts: a plain one (not a daemon), and -- for the two controls -- one
-    # whose command line names pses-daemon.ps1 or Start-EditorServices.ps1, which is exactly what
-    # the fallback verifies before a kill. Those two are the only processes SessionEnd may stop
-    # here; each test stops what it started and proves it gone.
+    # are ones this file starts: plain PowerShell sleepers (not a daemon), sleepers it has already
+    # stopped (for a pid no process has), a process that is not PowerShell, and sleepers whose
+    # command line names pses-daemon.ps1 or Start-EditorServices.ps1 -- exactly what the fallback
+    # verifies before a kill. Only the two controls let SessionEnd stop one of those; each test
+    # stops what it started and proves it gone.
     BeforeAll {
         function script:Start-SeSleeper {
             # A PowerShell process that only sleeps. -Name, when given, is the file name of the
@@ -272,6 +273,30 @@ Describe 'FU5 shutdown-ack fallback: with the pipe unreachable, SessionEnd keeps
             } else {
                 Add-ProcessArguments $psi @('-NoLogo', '-NoProfile', '-Command', 'Start-Sleep -Seconds 120')
             }
+            $p = [System.Diagnostics.Process]::Start($psi)
+            [void]$script:SeChildren.Add($p)
+            return $p
+        }
+
+        function script:Get-SeExitedProcess {
+            # A PowerShell process this file started and has already stopped, for a pid no process has.
+            # This file keeps holding its handle, so on Windows the pid cannot be given to another
+            # process while the test runs (Linux and macOS hand out pids in sequence).
+            param([string]$Root)
+            $p = Start-SeSleeper -Root $Root
+            $p.Kill()
+            $p.WaitForExit(15000) | Should -BeTrue
+            return $p
+        }
+
+        function script:Start-SeForeignSleeper {
+            # A process that is not PowerShell, which this file starts and stops: ping.exe on Windows,
+            # sleep elsewhere. Its name is neither pwsh nor powershell.
+            $psi = New-Object System.Diagnostics.ProcessStartInfo
+            $psi.UseShellExecute = $false
+            $psi.CreateNoWindow = $true
+            if (Test-OnWindows) { $psi.FileName = 'ping.exe'; $psi.Arguments = '-n 121 127.0.0.1' }
+            else { $psi.FileName = 'sleep'; $psi.Arguments = '120' }
             $p = [System.Diagnostics.Process]::Start($psi)
             [void]$script:SeChildren.Add($p)
             return $p
@@ -342,14 +367,60 @@ Describe 'FU5 shutdown-ack fallback: with the pipe unreachable, SessionEnd keeps
 
     It 'FU5-r1: a recorded pid no process has -- the record stays for the reap, and the log says why' {
         $case = New-SeFallbackCase -Tag 'gone'
-        $gone = Start-SeSleeper -Root $case.Root
-        $gone.Kill()
-        $gone.WaitForExit(15000) | Should -BeTrue
-        # This file still holds the exited process's handle, so on Windows its pid cannot be given
-        # to another process while the test runs (Linux and macOS hand out pids in sequence).
+        $gone = Get-SeExitedProcess -Root $case.Root
         Set-SeRecord -Case $case -Text (New-SeRecordText -Case $case -DaemonPid ([string]$gone.Id))
         $r = Invoke-SeSessionEnd -Case $case
         Assert-SeKeptWithReason -Case $case -Result $r -Why ('no process has the recorded daemon pid ' + $gone.Id)
+    }
+
+    # A real record carries the PSES child's pid once PSES is up, so the cases below give the fallback
+    # one it must refuse at each of Stop-OrphanPses's checks (review R1 of this leg): no such process,
+    # a process that is not PowerShell, and a PowerShell process that is not PSES.
+    It 'FU5-r1: a dead daemon pid and a recorded PSES pid no process has -- the record stays' {
+        $case = New-SeFallbackCase -Tag 'gone2'
+        $gone = Get-SeExitedProcess -Root $case.Root
+        $gonePses = Get-SeExitedProcess -Root $case.Root
+        Set-SeRecord -Case $case -Text (New-SeRecordText -Case $case -DaemonPid ([string]$gone.Id) -PsesPid ([string]$gonePses.Id))
+        $r = Invoke-SeSessionEnd -Case $case
+        Assert-SeKeptWithReason -Case $case -Result $r -Why ('no process has the recorded daemon pid ' + $gone.Id)
+    }
+
+    It 'FU5-r1: a dead daemon pid and a recorded PSES pid held by a process that is not PowerShell -- left alone, the record stays' {
+        $case = New-SeFallbackCase -Tag 'foreign'
+        $gone = Get-SeExitedProcess -Root $case.Root
+        $foreign = Start-SeForeignSleeper
+        try {
+            Set-SeRecord -Case $case -Text (New-SeRecordText -Case $case -DaemonPid ([string]$gone.Id) -PsesPid ([string]$foreign.Id))
+            $r = Invoke-SeSessionEnd -Case $case
+            Assert-SeKeptWithReason -Case $case -Result $r -Why ('no process has the recorded daemon pid ' + $gone.Id)
+            $foreign.HasExited | Should -BeFalse -Because 'a process that is not PowerShell is never killed'
+        } finally { Stop-SeProcess $foreign }
+    }
+
+    It 'FU5-r1: a dead daemon pid and a recorded PSES pid held by a PowerShell process that is not PSES -- left alone, the record stays' {
+        $case = New-SeFallbackCase -Tag 'notpses'
+        $gone = Get-SeExitedProcess -Root $case.Root
+        $other = Start-SeSleeper -Root $case.Root
+        try {
+            Set-SeRecord -Case $case -Text (New-SeRecordText -Case $case -DaemonPid ([string]$gone.Id) -PsesPid ([string]$other.Id))
+            $r = Invoke-SeSessionEnd -Case $case
+            Assert-SeKeptWithReason -Case $case -Result $r -Why ('no process has the recorded daemon pid ' + $gone.Id)
+            $other.HasExited | Should -BeFalse -Because 'a PowerShell process that is not PSES is never killed'
+        } finally { Stop-SeProcess $other }
+    }
+
+    It 'FU5-r1: a record whose PSES pid is not a whole number -- the verified daemon it names is not stopped, as before; the record stays, and the log says why' {
+        # Review R4 of this leg. Before, the cast threw ahead of any kill and the hook ended in its
+        # fail-safe line; the daemon was never stopped, and that is unchanged -- only the log is.
+        $case = New-SeFallbackCase -Tag 'badpid'
+        $daemon = Start-SeSleeper -Root $case.Root -Name 'pses-daemon.ps1'
+        try {
+            Set-SeRecord -Case $case -Text (New-SeRecordText -Case $case -DaemonPid ([string]$daemon.Id) -PsesPid '"x"')
+            $r = Invoke-SeSessionEnd -Case $case
+            Assert-SeKeptWithReason -Case $case -Result $r -Why 'the session record''s pid or psesPid is not a whole number'
+            $r.Log | Should -Not -Match 'FATAL'
+            $daemon.HasExited | Should -BeFalse -Because 'nothing in a record that cannot be read is verified, so nothing is stopped'
+        } finally { Stop-SeProcess $daemon }
     }
 
     It 'FU5-r1: a record that cannot be read -- it stays as it was, and the log says why' {
