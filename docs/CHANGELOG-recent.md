@@ -60,13 +60,19 @@ stopped a verified process -- the recorded daemon, or the recorded PSES child, e
 before. When it stopped nothing, the record stays for the reap at a later SessionStart, and `session-end.log` says why:
 "fallback stopped nothing (<reason>); session record left in place for the reap at a later SessionStart: <path>".
 Which processes it may stop, the 1.5-second connect timeout, the two-second wait for an acknowledgement and the exit 0
-are unchanged; a kill of the PSES child that fails is now logged as failed rather than as done.
-`tests/PowerShellLsp.SessionEndAck.Tests.ps1`: ER4's unreachable-pipe control now expects the record kept (the one
-assertion that encoded the old removal, with its title and comment), and a second Describe runs the hook against four
-records the fallback stops nothing for and two controls in which a verified daemon, or a verified PSES child, is still
-stopped and its record removed. The SessionEnd hook budget was measured, not changed (ruling FU5-R2;
-`.claude-plugin/plugin.json` is unchanged): on Claude Code 2.1.332, 2.1.263 and 2.1.261 on Windows, a `timeout`
-declared on a plugin's SessionEnd hook did not extend that hook's budget (docs/DEV_NOTES.md).
+are unchanged; a kill of the PSES child that fails is now logged as failed rather than as done, and a record whose pid
+or psesPid is not a whole number is kept with its reason, where it used to end the hook in its fail-safe line --
+nothing it names is stopped, as before. `tests/PowerShellLsp.SessionEndAck.Tests.ps1`: ER4's unreachable-pipe control
+now expects the record kept (the one assertion that encoded the old removal, with its title and comment), and a second
+Describe runs the hook against eight records the fallback stops nothing for -- a live process that is not a daemon, a
+pid no process has, a record that cannot be read, one naming no pid, a dead daemon whose recorded PSES pid no process
+has or is held by a process that is not PSES (PowerShell or not), and a psesPid that is not a whole number -- and two
+controls in which a verified daemon, or a verified PSES child, is still stopped and its record removed. The SessionEnd
+hook budget was measured, not changed (ruling FU5-R2; `.claude-plugin/plugin.json` is unchanged): on Claude Code
+2.1.332, 2.1.263 and 2.1.261 on Windows, a `timeout` declared on a plugin's SessionEnd hook did not extend that hook's
+budget, and run as the plugin's hook on 2.1.332, `session-end.ps1` was cut before it reached the fallback in every
+trial, so the fallback's rule takes effect where the hook is given longer -- the scan's teardown, for one
+(docs/DEV_NOTES.md).
 
 PATCH: **A refused initialize is not a received one: the native-serve probe records the server's error, and the doctor
 reports it UNKNOWN** (dispatch 000317, leg FU2 -- review finding R5 of leg ER3, dispatch 000315; owner ruling FU2-R1;
