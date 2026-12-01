@@ -340,15 +340,16 @@ Describe 'FU5 shutdown-ack fallback: with the pipe unreachable, SessionEnd keeps
         }
 
         function script:Assert-SeKeptWithReason {
-            # The fallback ran, stopped nothing, kept the record as it was, and said why.
-            param($Case, $Result, [string]$Why)
+            # The fallback ran, stopped nothing, kept the record as it was, and said why -- and what
+            # becomes of the record (-After: the reap, unless the reap cannot read it either).
+            param($Case, $Result, [string]$Why, [string]$After = 'left in place for the reap at a later SessionStart')
             $Result.ExitCode | Should -Be 0
             $Result.Stdout | Should -BeNullOrEmpty
             $Result.Log | Should -Match 'pipe shutdown failed' -Because 'nobody was on the pipe, so the verified-pid fallback ran'
             $Result.RecordKept | Should -BeTrue -Because 'the fallback stopped nothing, so the record stays (ruling FU5-R1)'
             [System.IO.File]::ReadAllText($Case.Session) | Should -BeExactly $Case.Record -Because 'and it is left as it was'
-            $Result.Log | Should -Match ('fallback stopped nothing \(' + [regex]::Escape($Why) +
-                '\); session record left in place for the reap at a later SessionStart: ' + [regex]::Escape($Case.Session))
+            $Result.Log | Should -Match ('fallback stopped nothing \(' + [regex]::Escape($Why) + '\); session record ' +
+                [regex]::Escape($After) + ': ' + [regex]::Escape($Case.Session))
             $Result.Log | Should -Not -Match 'fallback kill' -Because 'there was nothing it could verify to kill'
             $Result.Log | Should -Not -Match 'killed orphaned PSES'
         }
@@ -409,15 +410,18 @@ Describe 'FU5 shutdown-ack fallback: with the pipe unreachable, SessionEnd keeps
         } finally { Stop-SeProcess $other }
     }
 
-    It 'FU5-r1: a record whose PSES pid is not a whole number -- the verified daemon it names is not stopped, as before; the record stays, and the log says why' {
+    It 'FU5-r1: a record whose PSES pid cannot be read as a process id -- the verified daemon it names is not stopped, as before; the record stays, and the log says the reap cannot read it either' {
         # Review R4 of this leg. Before, the cast threw ahead of any kill and the hook ended in its
-        # fail-safe line; the daemon was never stopped, and that is unchanged -- only the log is.
+        # fail-safe line; the daemon was never stopped, and that is unchanged -- only the log is. The
+        # SessionStart reap stops at such a record (review R6), so the line does not promise it.
         $case = New-SeFallbackCase -Tag 'badpid'
         $daemon = Start-SeSleeper -Root $case.Root -Name 'pses-daemon.ps1'
         try {
             Set-SeRecord -Case $case -Text (New-SeRecordText -Case $case -DaemonPid ([string]$daemon.Id) -PsesPid '"x"')
             $r = Invoke-SeSessionEnd -Case $case
-            Assert-SeKeptWithReason -Case $case -Result $r -Why 'the session record''s pid or psesPid is not a whole number'
+            Assert-SeKeptWithReason -Case $case -Result $r -Why 'the session record''s pid or psesPid could not be read as a process id' `
+                -After 'left in place; the reap at a later SessionStart cannot read it either, so it stays until removed by hand'
+            $r.Log | Should -Not -Match 'for the reap at a later SessionStart' -Because 'that reap cannot read this record'
             $r.Log | Should -Not -Match 'FATAL'
             $daemon.HasExited | Should -BeFalse -Because 'nothing in a record that cannot be read is verified, so nothing is stopped'
         } finally { Stop-SeProcess $daemon }

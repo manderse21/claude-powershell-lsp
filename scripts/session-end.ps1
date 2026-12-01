@@ -141,7 +141,8 @@ try {
     # consistent with ER4-R6, which keeps it when no acknowledgement arrives): it may be all that
     # still names a live daemon -- one whose single pipe instance stayed busy past the connect
     # timeout, say, and whose command line could not be read. The reap at a later SessionStart
-    # removes it once its pid is gone or its heartbeat is stale. What is killed is unchanged.
+    # removes it once its pid is gone or its heartbeat is stale (all but a record whose pid it
+    # cannot read, at which that reap stops -- see below). What is killed is unchanged.
     if (Test-Path -LiteralPath $sessionFile) {
         $stopped = $false
         $why = 'the session record could not be read'
@@ -149,13 +150,17 @@ try {
         try { $obj = (Get-Content -LiteralPath $sessionFile -Raw) | ConvertFrom-Json } catch { }
         $recPid = 0
         $psesPid = 0
+        $after = 'left in place for the reap at a later SessionStart'
         if ($null -ne $obj) {
-            # A pid that is not a whole number leaves nothing in the record to verify, so nothing is
-            # stopped -- as before, when this cast threw ahead of any kill and the hook ended in its
-            # fail-safe line; now the record is kept with the reason logged (review R4 of 000318).
+            # A pid that cannot be read as a process id leaves nothing in the record to verify, so
+            # nothing is stopped -- as before, when this cast threw ahead of any kill and the hook
+            # ended in its fail-safe line (review R4 of 000318). The reap at SessionStart casts the
+            # same way and stops at such a record, so this line does not promise it (review R6; that
+            # reap is another hook's, unchanged here).
             try { $recPid = [int](Get-Prop $obj 'pid'); $psesPid = [int](Get-Prop $obj 'psesPid') } catch {
                 $obj = $null
-                $why = 'the session record''s pid or psesPid is not a whole number'
+                $why = 'the session record''s pid or psesPid could not be read as a process id'
+                $after = 'left in place; the reap at a later SessionStart cannot read it either, so it stays until removed by hand'
             }
         }
         if ($null -ne $obj) {
@@ -177,7 +182,7 @@ try {
         if ($stopped) {
             try { Remove-Item -LiteralPath $sessionFile -Force } catch { }
         } else {
-            Write-ELog ('fallback stopped nothing (' + $why + '); session record left in place for the reap at a later SessionStart: ' + $sessionFile)
+            Write-ELog ('fallback stopped nothing (' + $why + '); session record ' + $after + ': ' + $sessionFile)
         }
     }
     exit 0
