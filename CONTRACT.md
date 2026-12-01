@@ -548,8 +548,8 @@ cold. None is a contract change; each is banked here deliberately.
 - **SessionEnd keeps a record its fallback stopped nothing for (NOT a Tier-1 frozen surface) -- dispatch 000318.**
   When SessionEnd cannot reach the daemon's pipe or cannot write the shutdown request, the verified-pid fallback now
   removes the session record only when it stopped a verified process -- the recorded daemon or the recorded PSES
-  child, each verified as before; when it stopped nothing, the record stays for the reap at a later SessionStart and
-  the hook's log says why (ruling FU5-R1, consistent with ER4-R6). Which processes it may stop, the 1.5-second connect
+  child, each verified as before; when it stopped nothing, the record stays and the hook's log says why (ruling
+  FU5-R1, consistent with ER4-R6). Which processes it may stop, the 1.5-second connect
   timeout, the two-second wait, the exit 0 and the hooks' declarations are unchanged; the SessionEnd hook budget was
   measured, not changed (ruling FU5-R2): run as the plugin's hook under Claude Code 2.1.332's default SessionEnd
   budget, the hook was cut before it reached the fallback in every trial, so the fallback takes effect where the hook

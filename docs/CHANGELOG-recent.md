@@ -61,12 +61,14 @@ before. When it stopped nothing, the record stays for the reap at a later Sessio
 "fallback stopped nothing (<reason>); session record left in place for the reap at a later SessionStart: <path>".
 Which processes it may stop, the 1.5-second connect timeout, the two-second wait for an acknowledgement and the exit 0
 are unchanged; a kill of the PSES child that fails is now logged as failed rather than as done, and a record whose pid
-or psesPid is not a whole number is kept with its reason, where it used to end the hook in its fail-safe line --
-nothing it names is stopped, as before. `tests/PowerShellLsp.SessionEndAck.Tests.ps1`: ER4's unreachable-pipe control
+or psesPid cannot be read as a process id is kept with its reason, where it used to end the hook in its fail-safe line
+-- nothing it names is stopped, as before -- and its line says the SessionStart reap cannot read it either, so it stays
+until removed by hand (that reap stops at such a record, as at the base; it is another hook, not changed here).
+`tests/PowerShellLsp.SessionEndAck.Tests.ps1`: ER4's unreachable-pipe control
 now expects the record kept (the one assertion that encoded the old removal, with its title and comment), and a second
 Describe runs the hook against eight records the fallback stops nothing for -- a live process that is not a daemon, a
 pid no process has, a record that cannot be read, one naming no pid, a dead daemon whose recorded PSES pid no process
-has or is held by a process that is not PSES (PowerShell or not), and a psesPid that is not a whole number -- and two
+has or is held by a process that is not PSES (PowerShell or not), and a psesPid that cannot be read as one -- and two
 controls in which a verified daemon, or a verified PSES child, is still stopped and its record removed. The SessionEnd
 hook budget was measured, not changed (ruling FU5-R2; `.claude-plugin/plugin.json` is unchanged): on Claude Code
 2.1.332, 2.1.263 and 2.1.261 on Windows, a `timeout` declared on a plugin's SessionEnd hook did not extend that hook's
