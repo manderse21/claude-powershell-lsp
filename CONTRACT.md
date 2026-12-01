@@ -545,6 +545,14 @@ cold. None is a contract change; each is banked here deliberately.
   oldest record in the window it summed (ER4-R7); its metric names, types, units, attributes and allowlist are
   unchanged, and no host or instance identifier is added -- the writer identity is the collector's to add (ER4-R8). The hooks' declarations and budgets and the status token set are unchanged.
   **No knob, no status token, no CLI flag and no exit code is added.** Recorded here as a **note, not an amendment**.
+- **SessionEnd keeps a record its fallback stopped nothing for (NOT a Tier-1 frozen surface) -- dispatch 000318.**
+  When SessionEnd cannot reach the daemon's pipe or cannot write the shutdown request, the verified-pid fallback now
+  removes the session record only when it stopped a verified process -- the recorded daemon or the recorded PSES
+  child, each verified as before; when it stopped nothing, the record stays for the reap at a later SessionStart and
+  the hook's log says why (ruling FU5-R1, consistent with ER4-R6). Which processes it may stop, the 1.5-second connect
+  timeout, the two-second wait, the exit 0 and the hooks' declarations are unchanged; the SessionEnd hook budget was
+  measured, not changed (ruling FU5-R2; docs/DEV_NOTES.md). **No knob, no status token, no CLI flag and no exit code
+  is added.** Recorded here as a **note, not an amendment**.
 
 ---
 

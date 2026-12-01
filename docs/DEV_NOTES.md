@@ -126,10 +126,12 @@ From dispatch 000316 (ER4); each is guarded through real processes on both Windo
   abandoned overlapped read with zero bytes in about 15 ms and the same pipe instance then serves the
   next client intact. If that read is ever still pending after the disconnect, the loop rebuilds the
   pipe rather than reuse it.
-- **SessionEnd counts only an acknowledgement as success.** Claude Code gives SessionEnd hooks a
-  shared 1.5-second budget unless a hook declares a longer timeout (the plugin declares none); the
-  two-second wait for an acknowledgement is longer than that budget, so an unanswered shutdown may be
-  cut off before the hook logs it. Either way the session record stays, which is the point.
+- **SessionEnd counts only an acknowledgement as success.** Claude Code documents a 1.5-second budget
+  for SessionEnd hooks (measured below); the two-second wait for an acknowledgement is longer than
+  that budget, so an unanswered shutdown may be cut off before the hook logs it. Either way the
+  session record stays, which is the point -- and with the pipe unreachable, the verified-pid fallback
+  keeps it too unless it stopped a verified process, and logs why (dispatch 000318).
+- **The SessionEnd budget, measured (dispatch 000318; Windows, headless, Claude Code 2.1.332, 2.1.263, 2.1.261):** a plugin's SessionEnd hook is killed 1.9 to 2.4 s after it is spawned whether its manifest declares no `timeout`, 5 or 10, loaded with `--plugin-dir` or installed; a `timeout` declared in settings is honoured for that hook alone (killed at 5.4 to 5.6 s for 5, 10.4 s for 10); and `pwsh` start-up spends 1.0 to 1.3 s of it before a hook's first line runs.
 - **Testing a stdin-fed hook from Windows PowerShell 5.1:** give the child no window of its own (no
   `CreateNoWindow`) and set `[Console]::InputEncoding` to UTF-8 without a BOM around the launch.
   Otherwise the child's console starts at the OEM code page, the parent's byte order mark is not
