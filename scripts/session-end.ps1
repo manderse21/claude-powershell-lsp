@@ -3,8 +3,9 @@
 # session-end.ps1 -- SessionEnd hook. Graceful teardown of this session's warm
 # daemon: send {shutdown} over the pipe so the daemon issues LSP shutdown/exit to
 # its PSES child and exits, removing its own session file. If the pipe is
-# unreachable, fall back to a verified-pid kill (recorded pid only). Silent on
-# stdout; logs to CLAUDE_PLUGIN_DATA/logs.
+# unreachable, fall back to a verified-pid kill (recorded pid only), and remove the
+# session file only when that stopped a verified process (dispatch 000318, ruling
+# FU5-R1). Silent on stdout; logs to CLAUDE_PLUGIN_DATA/logs.
 #
 # Author: Mike Andersen / powershell-lsp plugin.
 
@@ -44,8 +45,8 @@ function Send-Shutdown([string]$pipeName, [int]$timeoutMs) {
     #   'unacknowledged'  the request was delivered, but no valid acknowledgement arrived within
     #                     the same two-second wait (none, an unreadable one, or the connection
     #                     failed after the request went out).
-    #   'failed'          no connection, or the request could not be written -- the existing
-    #                     unreachable-pipe path, unchanged.
+    #   'failed'          no connection, or the request could not be written -- the
+    #                     unreachable-pipe path: the verified-pid fallback below.
     $client = $null
     $sent = $false
     try {
@@ -84,16 +85,25 @@ function Test-IsOurDaemon([int]$daemonPid) {
 }
 
 function Stop-OrphanPses([int]$psesPid) {
-    if (-not $psesPid) { return }
+    # $true only when it STOPPED the recorded PSES child, a process it verified by its command
+    # line; $false for anything else -- no pid recorded, no such process, not PSES, or a kill
+    # that failed (dispatch 000318: the caller removes the session record only when the
+    # fallback stopped a verified process). Which process it kills, and when, is unchanged.
+    if (-not $psesPid) { return $false }
     try {
         $proc = Get-Process -Id $psesPid -ErrorAction SilentlyContinue
-        if ($null -eq $proc) { return }
-        if (@('pwsh', 'powershell') -notcontains $proc.ProcessName.ToLowerInvariant()) { return }
+        if ($null -eq $proc) { return $false }
+        if (@('pwsh', 'powershell') -notcontains $proc.ProcessName.ToLowerInvariant()) { return $false }
         if ((Get-ProcessCommandLine $psesPid) -match 'Start-EditorServices\.ps1') {
-            Stop-Process -Id $psesPid -Force -ErrorAction SilentlyContinue
+            try { Stop-Process -Id $psesPid -Force -ErrorAction Stop } catch {
+                Write-ELog ('fallback: kill of orphaned PSES child pid ' + $psesPid + ' failed: ' + $_.Exception.Message)
+                return $false
+            }
             Write-ELog ('fallback: killed orphaned PSES child pid ' + $psesPid)
+            return $true
         }
     } catch { }
+    return $false
 }
 
 try {
@@ -124,8 +134,17 @@ try {
         exit 0
     }
 
-    # Fallback: verified-pid kill from the recorded session file.
+    # Fallback: verified-pid kill from the recorded session file. The record is removed only
+    # when the fallback STOPPED a verified process -- the daemon, or its orphaned PSES child.
+    # When it stopped nothing (no process it could verify, a kill that failed, a record it could
+    # not read), the record stays and the log says why (dispatch 000318, owner ruling FU5-R1,
+    # consistent with ER4-R6, which keeps it when no acknowledgement arrives): it may be all that
+    # still names a live daemon -- one whose single pipe instance stayed busy past the connect
+    # timeout, say, and whose command line could not be read. The reap at a later SessionStart
+    # removes it once its pid is gone or its heartbeat is stale. What is killed is unchanged.
     if (Test-Path -LiteralPath $sessionFile) {
+        $stopped = $false
+        $why = 'the session record could not be read'
         $obj = $null
         try { $obj = (Get-Content -LiteralPath $sessionFile -Raw) | ConvertFrom-Json } catch { }
         if ($null -ne $obj) {
@@ -133,11 +152,24 @@ try {
             $psesPid = [int](Get-Prop $obj 'psesPid')
             if (Test-IsOurDaemon $recPid) {
                 Write-ELog ('fallback kill of our daemon pid ' + $recPid)
-                try { Stop-Process -Id $recPid -Force -ErrorAction Stop } catch { Write-ELog ('fallback kill failed: ' + $_.Exception.Message) }
+                try { Stop-Process -Id $recPid -Force -ErrorAction Stop; $stopped = $true } catch {
+                    Write-ELog ('fallback kill failed: ' + $_.Exception.Message)
+                    $why = 'the kill of daemon pid ' + $recPid + ' failed'
+                }
+            } elseif ($recPid -le 0) {
+                $why = 'the session record names no daemon pid'
+            } elseif ($null -eq (Get-Process -Id $recPid -ErrorAction SilentlyContinue)) {
+                $why = 'no process has the recorded daemon pid ' + $recPid
+            } else {
+                $why = 'pid ' + $recPid + ' is running but could not be verified as this plugin''s daemon'
             }
-            Stop-OrphanPses $psesPid
+            if (Stop-OrphanPses $psesPid) { $stopped = $true }
         }
-        try { Remove-Item -LiteralPath $sessionFile -Force } catch { }
+        if ($stopped) {
+            try { Remove-Item -LiteralPath $sessionFile -Force } catch { }
+        } else {
+            Write-ELog ('fallback stopped nothing (' + $why + '); session record left in place for the reap at a later SessionStart: ' + $sessionFile)
+        }
     }
     exit 0
 }

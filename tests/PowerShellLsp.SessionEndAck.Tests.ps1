@@ -20,6 +20,13 @@
 # recorded in the dispatch 000316 record. The acknowledged case and the unreachable-pipe case pass
 # there too: they are the controls.
 #
+# DISPATCH 000318 (leg FU5, review R1 of 000316, owner ruling FU5-R1). With the pipe unreachable,
+# the verified-pid fallback removed the session record even when it stopped nothing. It now keeps
+# the record and logs why; when it stops a verified process the record goes, as before. The
+# unreachable-pipe control below changed for it (the record is now kept), and the second Describe
+# proves both halves. Copied into the base 7549ac3, that Describe's four kept-record cases and
+# the changed control fail there; its two stop controls pass at both.
+#
 # ASCII only (Windows PowerShell 5.1 reads UTF-8 without a BOM as Windows-1252).
 
 BeforeAll {
@@ -222,9 +229,11 @@ Describe 'ER4 shutdown-ack: SessionEnd reports success only on a valid acknowled
         } finally { Stop-SeDouble -Case $case }
     }
 
-    It 'control: with no one on the pipe, the existing unreachable-pipe fallback runs unchanged and kills nothing it cannot verify' {
+    It 'control: with no one on the pipe, the unreachable-pipe fallback kills nothing it cannot verify -- and, having stopped nothing, keeps the record' {
         # The record names a PowerShell process that is not a daemon: the verified-pid fallback
-        # must leave it alone, then drop the stale record -- exactly what it did before this leg.
+        # must leave it alone. Having stopped nothing, it now KEEPS the record (dispatch 000318,
+        # ruling FU5-R1); before 000318 this control asserted the record was dropped, which is
+        # review R1 of dispatch 000316. That one assertion changed; the rest is as ER4 left it.
         $case = New-SeCase -Tag 'none' -Mode 'none'
         try {
             $r = Invoke-SeSessionEnd -Case $case
@@ -232,8 +241,163 @@ Describe 'ER4 shutdown-ack: SessionEnd reports success only on a valid acknowled
             $r.Log | Should -Match 'pipe shutdown failed'
             $r.Log | Should -Not -Match 'did not acknowledge'
             $r.Log | Should -Not -Match 'fallback kill'
-            $r.RecordKept | Should -BeFalse
+            $r.RecordKept | Should -BeTrue -Because 'the fallback stopped nothing, so the record stays (ruling FU5-R1)'
             $case.Double.HasExited | Should -BeFalse -Because 'a process that is not a verified daemon is never killed'
         } finally { Stop-SeDouble -Case $case }
+    }
+}
+
+Describe 'FU5 shutdown-ack fallback: with the pipe unreachable, SessionEnd keeps the session record when its fallback stopped nothing (dispatch 000318)' {
+    # Nobody owns the session's pipe in any case here, so SessionEnd's connect fails and the
+    # verified-pid fallback runs against a record this file writes. The processes a record names
+    # are sleepers this file starts: a plain one (not a daemon), and -- for the two controls -- one
+    # whose command line names pses-daemon.ps1 or Start-EditorServices.ps1, which is exactly what
+    # the fallback verifies before a kill. Those two are the only processes SessionEnd may stop
+    # here; each test stops what it started and proves it gone.
+    BeforeAll {
+        function script:Start-SeSleeper {
+            # A PowerShell process that only sleeps. -Name, when given, is the file name of the
+            # script it runs, so its command line names that file.
+            param([string]$Root, [string]$Name = '')
+            $psi = New-Object System.Diagnostics.ProcessStartInfo
+            $psi.FileName = $script:SeHost
+            $psi.UseShellExecute = $false
+            $psi.CreateNoWindow = $true
+            if ($Name) {
+                $dir = Join-Path $Root 'double'
+                New-Item -ItemType Directory -Force -Path $dir | Out-Null
+                $src = Join-Path $dir $Name
+                Set-Content -LiteralPath $src -Value 'Start-Sleep -Seconds 120' -Encoding ascii
+                Add-ProcessArguments $psi @('-NoLogo', '-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', $src)
+            } else {
+                Add-ProcessArguments $psi @('-NoLogo', '-NoProfile', '-Command', 'Start-Sleep -Seconds 120')
+            }
+            $p = [System.Diagnostics.Process]::Start($psi)
+            [void]$script:SeChildren.Add($p)
+            return $p
+        }
+
+        function script:New-SeFallbackCase {
+            # A data root for a fresh session id with nobody on its pipe; the record is written by
+            # Set-SeRecord, exactly as given.
+            param([string]$Tag)
+            $root = Join-Path ([IO.Path]::GetTempPath()) ('psls-fu5-se-' + $Tag + '-' + [guid]::NewGuid().ToString('N').Substring(0, 8))
+            New-Item -ItemType Directory -Force -Path (Join-Path $root 'session') | Out-Null
+            Set-PslsOwnerMarker -DataRoot $root -MintingFile 'tests/PowerShellLsp.SessionEndAck.Tests.ps1'
+            [void]$script:SeRoots.Add($root)
+            $sid = 'fu5se' + [guid]::NewGuid().ToString('N').Substring(0, 10)
+            return [pscustomobject]@{ Root = $root; Sid = $sid; Pipe = (Get-DaemonPipeName -SessionId $sid); Record = ''; Double = $null
+                Session = (Join-Path (Join-Path $root 'session') ($sid + '.json')); Received = (Join-Path $root 'received.txt') }
+        }
+
+        function script:New-SeRecordText {
+            # A record shaped like the daemon's. -DaemonPid '' leaves the pid out altogether.
+            param($Case, [string]$DaemonPid, [string]$PsesPid = 'null')
+            $pidPart = ''
+            if ($DaemonPid) { $pidPart = '"pid":' + $DaemonPid + ',' }
+            return '{"sessionId":"' + $Case.Sid + '",' + $pidPart + '"pipe":"' + $Case.Pipe + '","state":"ready","heartbeat":"' +
+                (Get-Date -Format 'o') + '","psesPid":' + $PsesPid + '}'
+        }
+
+        function script:Set-SeRecord {
+            param($Case, [string]$Text)
+            [System.IO.File]::WriteAllText($Case.Session, $Text, (New-Object System.Text.UTF8Encoding($false)))
+            $Case.Record = $Text
+        }
+
+        function script:Stop-SeProcess {
+            # Stop exactly a process this file started, and prove it is gone.
+            param($Process)
+            if ($null -eq $Process) { return }
+            if (-not $Process.HasExited) { try { $Process.Kill() } catch { } }
+            [void]$Process.WaitForExit(15000)
+            Get-Process -Id $Process.Id -ErrorAction SilentlyContinue | Should -BeNullOrEmpty
+        }
+
+        function script:Assert-SeKeptWithReason {
+            # The fallback ran, stopped nothing, kept the record as it was, and said why.
+            param($Case, $Result, [string]$Why)
+            $Result.ExitCode | Should -Be 0
+            $Result.Stdout | Should -BeNullOrEmpty
+            $Result.Log | Should -Match 'pipe shutdown failed' -Because 'nobody was on the pipe, so the verified-pid fallback ran'
+            $Result.RecordKept | Should -BeTrue -Because 'the fallback stopped nothing, so the record stays (ruling FU5-R1)'
+            [System.IO.File]::ReadAllText($Case.Session) | Should -BeExactly $Case.Record -Because 'and it is left as it was'
+            $Result.Log | Should -Match ('fallback stopped nothing \(' + [regex]::Escape($Why) +
+                '\); session record left in place for the reap at a later SessionStart: ' + [regex]::Escape($Case.Session))
+            $Result.Log | Should -Not -Match 'fallback kill' -Because 'there was nothing it could verify to kill'
+            $Result.Log | Should -Not -Match 'killed orphaned PSES'
+        }
+    }
+
+    It 'FU5-r1: a recorded pid that is a live process but not a verified daemon -- the record stays, and the log says why' {
+        $case = New-SeFallbackCase -Tag 'live'
+        $other = Start-SeSleeper -Root $case.Root
+        try {
+            Set-SeRecord -Case $case -Text (New-SeRecordText -Case $case -DaemonPid ([string]$other.Id))
+            $r = Invoke-SeSessionEnd -Case $case
+            Assert-SeKeptWithReason -Case $case -Result $r -Why ('pid ' + $other.Id + ' is running but could not be verified as this plugin''s daemon')
+            $other.HasExited | Should -BeFalse -Because 'a process that is not a verified daemon is never killed'
+        } finally { Stop-SeProcess $other }
+    }
+
+    It 'FU5-r1: a recorded pid no process has -- the record stays for the reap, and the log says why' {
+        $case = New-SeFallbackCase -Tag 'gone'
+        $gone = Start-SeSleeper -Root $case.Root
+        $gone.Kill()
+        $gone.WaitForExit(15000) | Should -BeTrue
+        # This file still holds the exited process's handle, so on Windows its pid cannot be given
+        # to another process while the test runs (Linux and macOS hand out pids in sequence).
+        Set-SeRecord -Case $case -Text (New-SeRecordText -Case $case -DaemonPid ([string]$gone.Id))
+        $r = Invoke-SeSessionEnd -Case $case
+        Assert-SeKeptWithReason -Case $case -Result $r -Why ('no process has the recorded daemon pid ' + $gone.Id)
+    }
+
+    It 'FU5-r1: a record that cannot be read -- it stays as it was, and the log says why' {
+        $case = New-SeFallbackCase -Tag 'unread'
+        Set-SeRecord -Case $case -Text ('{"sessionId":"' + $case.Sid + '","pid": this is not json')
+        $r = Invoke-SeSessionEnd -Case $case
+        Assert-SeKeptWithReason -Case $case -Result $r -Why 'the session record could not be read'
+    }
+
+    It 'FU5-r1: a record that names no daemon pid -- it stays, and the log says why' {
+        $case = New-SeFallbackCase -Tag 'nopid'
+        Set-SeRecord -Case $case -Text (New-SeRecordText -Case $case -DaemonPid '')
+        $r = Invoke-SeSessionEnd -Case $case
+        Assert-SeKeptWithReason -Case $case -Result $r -Why 'the session record names no daemon pid'
+    }
+
+    It 'FU5-r1 control: a recorded daemon the fallback can verify is stopped, and its record removed, as before' {
+        $case = New-SeFallbackCase -Tag 'verified'
+        $daemon = Start-SeSleeper -Root $case.Root -Name 'pses-daemon.ps1'
+        try {
+            Set-SeRecord -Case $case -Text (New-SeRecordText -Case $case -DaemonPid ([string]$daemon.Id))
+            $r = Invoke-SeSessionEnd -Case $case
+            $r.ExitCode | Should -Be 0
+            $r.Stdout | Should -BeNullOrEmpty
+            $r.Log | Should -Match 'pipe shutdown failed'
+            $r.Log | Should -Match ('fallback kill of our daemon pid ' + $daemon.Id + '\b')
+            $r.Log | Should -Not -Match 'fallback stopped nothing'
+            $daemon.WaitForExit(15000) | Should -BeTrue -Because 'the fallback stopped the process it verified as the daemon'
+            $r.RecordKept | Should -BeFalse -Because 'it stopped a verified process, so the record goes, as before'
+        } finally { Stop-SeProcess $daemon }
+    }
+
+    It 'FU5-r1 control: a recorded PSES child the fallback can verify is stopped, and the record removed, as before -- the unverified pid is left alone' {
+        $case = New-SeFallbackCase -Tag 'pses'
+        $other = Start-SeSleeper -Root $case.Root
+        $pses = Start-SeSleeper -Root $case.Root -Name 'Start-EditorServices.ps1'
+        try {
+            Set-SeRecord -Case $case -Text (New-SeRecordText -Case $case -DaemonPid ([string]$other.Id) -PsesPid ([string]$pses.Id))
+            $r = Invoke-SeSessionEnd -Case $case
+            $r.ExitCode | Should -Be 0
+            $r.Stdout | Should -BeNullOrEmpty
+            $r.Log | Should -Match 'pipe shutdown failed'
+            $r.Log | Should -Match ('fallback: killed orphaned PSES child pid ' + $pses.Id + '\b')
+            $r.Log | Should -Not -Match 'fallback kill of our daemon'
+            $r.Log | Should -Not -Match 'fallback stopped nothing'
+            $pses.WaitForExit(15000) | Should -BeTrue -Because 'the fallback stopped the process it verified as PSES'
+            $other.HasExited | Should -BeFalse -Because 'a process that is not a verified daemon is never killed'
+            $r.RecordKept | Should -BeFalse -Because 'it stopped a verified process, so the record goes, as before'
+        } finally { Stop-SeProcess $pses; Stop-SeProcess $other }
     }
 }
