@@ -21,6 +21,10 @@
 #                            sent as that many frames, in order.
 #   didOpen / didChange   -> publishDiagnostics at chosen delays, once or several times (so a
 #                            later, different publication for the same document is scriptable)
+#   didChangeConfiguration -> when the scenario's 'configurationChange' asks for it (dispatch 000319), an EMPTY
+#                            publishDiagnostics for every document open at that moment, at a chosen delay --
+#                            what PSES v4.6.0 does on a configuration change (AnalysisService.ClearOpenFileMarkers).
+#                            didOpen and didClose keep the set of open documents.
 #   shutdown / exit       -> the usual
 # Diagnostics are DERIVED FROM THE DOCUMENT TEXT, so two documents with different content get
 # different answers: every line holding 'DOUBLE-DIAG:<word>' yields one Warning on that line
@@ -102,6 +106,9 @@ $script:Pending = $null
 $script:Queue = New-Object System.Collections.ArrayList
 # How many requests of each method have been answered from a 'sequence' (Get-DoubleRequestPlan).
 $script:CallCounts = @{}
+# The documents the daemon has open, each URI as the daemon sent it, in the order opened (didOpen adds, didClose
+# removes) -- what a configuration change publishes for (Add-DoubleConfigurationPublications, dispatch 000319).
+$script:OpenUris = New-Object System.Collections.ArrayList
 
 function Send-DoubleFrame {
     param([string] $Json, [hashtable] $Note)
@@ -264,6 +271,32 @@ function Add-DoublePublications {
     }
 }
 
+function Add-DoubleConfigurationPublications {
+    # Schedule what the scenario's 'configurationChange' steps say for one configuration change (dispatch 000319): an
+    # EMPTY publishDiagnostics for every document open at this moment, as PSES v4.6.0 publishes on a configuration
+    # change -- with no document version, as PSES publishes. Each step says its delay ('delayMs') and may be limited to
+    # documents whose URI contains a given string ('uriContains'), so the empty list can reach each document at its own
+    # time. Without the key, a configuration change publishes nothing, as before. The change itself is recorded
+    # ('configuration': how many documents were open, and the settings path it carried, if any).
+    param([object] $Params)
+    $sa = Get-DoubleProp (Get-DoubleProp (Get-DoubleProp $Params 'settings') 'powershell') 'scriptAnalysis'
+    Write-DoubleEvent @{ dir = 'configuration'; open = $script:OpenUris.Count; settingsPath = [string](Get-DoubleProp $sa 'settingsPath') }
+    $steps = @(Get-DoubleProp $script:Scenario 'configurationChange' | Where-Object { $null -ne $_ })
+    foreach ($s in $steps) {
+        $only = [string](Get-DoubleProp $s 'uriContains')
+        $delay = Get-DoubleProp $s 'delayMs'
+        if ($null -eq $delay) { $delay = 50 }
+        foreach ($u in @($script:OpenUris)) {
+            if (-not [string]::IsNullOrWhiteSpace($only) -and -not ([string]$u).Contains($only)) { continue }
+            $echo = ConvertTo-DoubleEchoUri -Uri ([string]$u)
+            $json = ([ordered]@{ jsonrpc = '2.0'; method = 'textDocument/publishDiagnostics'
+                    params = [ordered]@{ uri = $echo; diagnostics = @() } } | ConvertTo-Json -Compress -Depth 12)
+            [void]$script:Queue.Add(@{ due = (Get-Date).AddMilliseconds([int]$delay); json = $json
+                    note = @{ method = 'textDocument/publishDiagnostics'; uri = $echo; count = 0; cause = 'configuration' } })
+        }
+    }
+}
+
 function Invoke-DoubleMessage {
     param([string] $Body)
     $msg = $null
@@ -311,6 +344,7 @@ function Invoke-DoubleMessage {
     switch ($method) {
         'exit' { Write-DoubleEvent @{ dir = 'exit'; reason = 'exit notification' }; exit 0 }
         'textDocument/didOpen' {
+            if (-not $script:OpenUris.Contains($uri)) { [void]$script:OpenUris.Add($uri) }
             Add-DoublePublications -Uri $uri -Text ([string](Get-DoubleProp $doc 'text')) -Version ([int]$version) -EventKind 'open'
         }
         'textDocument/didChange' {
@@ -319,6 +353,8 @@ function Invoke-DoubleMessage {
             if ($changes.Count -gt 0) { $text = [string](Get-DoubleProp $changes[$changes.Count - 1] 'text') }
             Add-DoublePublications -Uri $uri -Text $text -Version ([int]$version) -EventKind 'change'
         }
+        'textDocument/didClose' { [void]$script:OpenUris.Remove($uri) }
+        'workspace/didChangeConfiguration' { Add-DoubleConfigurationPublications -Params $params }
         default { }
     }
 }

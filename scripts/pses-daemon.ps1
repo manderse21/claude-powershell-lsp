@@ -157,6 +157,7 @@ $script:analysisCache = New-UriKeyMap
 # a publication cannot say which text it answers, and an analysis still running for EARLIER text can land inside a
 # later pass's settle window and be taken for that pass's own answer (pre-existing). A pass that begins while this
 # count is above zero is therefore served as before but never stored as the completed analysis of its text.
+# A settings push is such an event too, for every document open when it is sent (dispatch 000319, Add-SettingsPushEvent).
 $script:unanswered = New-UriKeyMap
 # Closed-loop agentic correction (dispatch 000061, PL-4 slice 1): per-URI memory of what was
 # SURFACED last turn, so the NEXT edit turn can diff this pass against it and confirm a prior
@@ -384,6 +385,20 @@ function Invoke-LspMessage([string]$body) {
     }
 }
 
+function Add-SettingsPushEvent {
+    # A SETTINGS PUSH IS AN EVENT FOR EVERY OPEN DOCUMENT (dispatch 000319, leg FU1; owner ruling FU1-R1, option (b);
+    # review finding R9 of dispatch 000315). PSES v4.6.0 answers each workspace/didChangeConfiguration by publishing an
+    # EMPTY list for every document it has open, and a publication names no document version. Uncounted, that empty
+    # list answered no event the daemon had counted: landing inside a document's next pass, after its change, the pass
+    # settled on it and was STORED -- every identical request was then served zero records from the cache, a false
+    # clean. So each push counts as one unanswered event for every document open at the moment it is sent, answered by
+    # that document's next publication through the same count ($script:unanswered) the store rule already keeps: a pass
+    # that begins with it unanswered is served as before and not stored. Call it right after a push is sent.
+    foreach ($k in @($script:openDocs.Keys)) {
+        $script:unanswered[$k] = $(if ($script:unanswered.ContainsKey($k)) { [int]$script:unanswered[$k] } else { 0 }) + 1
+    }
+}
+
 function Format-LspResponseError {
     # One wording for a JSON-RPC error object: 'server error <code>: <message>'. Read defensively --
     # a server that sends a malformed error object still produces a line that says it failed.
@@ -507,6 +522,7 @@ function Complete-PsesReady {
     # "PSES is up => warmed and ready" invariant holds on either path.
     Send-Lsp @{ jsonrpc = '2.0'; method = 'initialized'; params = @{} }
     Send-Lsp @{ jsonrpc = '2.0'; method = 'workspace/didChangeConfiguration'; params = @{ settings = @{ powershell = @{ scriptAnalysis = @{ enable = $true } } } } }
+    Add-SettingsPushEvent
     $script:initDone = $true
     $script:psesState = 'ready'
     Write-DLog 'PSES initialized'
@@ -1247,6 +1263,7 @@ function Initialize-PssaSettings {
         Send-Lsp @{ jsonrpc = '2.0'; method = 'workspace/didChangeConfiguration'
             params = @{ settings = @{ powershell = @{ scriptAnalysis = (New-ScriptAnalysisSettings $toSend) } } } }
         $delivered = $true
+        Add-SettingsPushEvent
         Write-DLog ('PSSA settings: honoring ' + $toSend)
     } finally {
         # Recorded on every exit, including a push that threw (then delivered stays $false and an

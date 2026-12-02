@@ -27,6 +27,10 @@
 #
 # Run via tests/run-tests.ps1 (auto-discovered); -FullNameFilter '*000315,*' selects this file.
 #
+# Dispatch 000319 (leg FU1, review R9 of 000315) adds one Describe beside the [cache] ones: a settings push is an
+# event for every open document. Its RED cases fail against the daemon at that dispatch's base (19d4320) and pass
+# at its head; -FullNameFilter '*000319,*' selects it. ER3's Describes are unchanged.
+#
 # ASCII-only (Windows PowerShell 5.1 reads a UTF-8-without-BOM file through Windows-1252).
 
 BeforeAll {
@@ -540,6 +544,122 @@ Describe 'ER3 cache -- a pass that began with an earlier event unanswered is nev
         $script:SxStop.DaemonGone | Should -BeTrue
         $script:SxStop.DoublePid | Should -BeGreaterThan 0 -Because 'a stand-in pid of 0 would read gone (review N2)'
         $script:SxStop.DoubleGone | Should -BeTrue
+    }
+}
+
+Describe 'FU1 cache -- a settings push is an event for every open document (dispatch 000319, FU1 settings-push)' {
+    # Dispatch 000319 (leg FU1): review finding R9 of dispatch 000315, its one known PSES path; owner ruling FU1-R1,
+    # option (b). PSES v4.6.0 answers a configuration change with an EMPTY publication for every document it has open,
+    # and a publication carries no document version. The daemon's first settings push goes out on its first
+    # diagnostics request when a settings file resolves (Initialize-PssaSettings), so a document a semantic query
+    # opened before that push gets the empty list, and it can land inside the document's next pass, after its change:
+    # the pass settles on it and serves zero records (review R1's residual, served as before and not changed here).
+    # RED at the base 19d4320: that pass was also STORED, so every identical request was served zero records from the
+    # cache -- a false clean. Now the push counts as one unanswered event for every document open at that moment, a
+    # pass that begins with it unanswered is not stored, and caching resumes once the document's next publication has
+    # answered it. CONTROL: a document opened after the push is stored as before.
+    # The stand-in answers each open 50 ms after it and each change 3000 ms after it, and sends the push's empty list to
+    # pushed.ps1 1200 ms after the push (inside that request's own pass) and to other.ps1 3200 ms after it (inside the
+    # next request's pass, which is for other.ps1: the push counts for every open document, not only the requested one).
+    BeforeAll {
+        $script:SpCtx = New-LspDoubleRoot -Scenario @{
+            publish             = @(
+                @{ delayMs = 50; tag = ''; on = 'open' },
+                @{ delayMs = 3000; tag = ''; on = 'change' })
+            configurationChange = @(
+                @{ delayMs = 1200; uriContains = 'pushed.ps1' },
+                @{ delayMs = 3200; uriContains = 'other.ps1' })
+        }
+        $script:SpCtx = Start-LspDoubleDaemon -Ctx $script:SpCtx -PluginRoot $script:PluginRoot
+        $script:SpState = Wait-LspDoubleSessionState -Ctx $script:SpCtx -States @('ready', 'unavailable')
+        # A repository settings file, so the first diagnostics request sends the settings push.
+        $script:SpSettings = New-LspDoubleDocument -Ctx $script:SpCtx -Name 'PSScriptAnalyzerSettings.psd1' -Text ("@{ ExcludeRules = @('PSAvoidUsingWriteHost') }`n")
+        $script:SpPushed = New-LspDoubleDocument -Ctx $script:SpCtx -Name 'pushed.ps1' -Text ("Write-Output 1 # DOUBLE-DIAG:alpha`n")
+        $script:SpOther = New-LspDoubleDocument -Ctx $script:SpCtx -Name 'other.ps1' -Text ("Write-Output 2 # DOUBLE-DIAG:delta`n")
+        $script:SpLater = New-LspDoubleDocument -Ctx $script:SpCtx -Name 'later.ps1' -Text ("Write-Output 3 # DOUBLE-DIAG:gamma`n")
+        $script:SpPushedUri = ConvertTo-FileUri $script:SpPushed
+        $script:SpOtherUri = ConvertTo-FileUri $script:SpOther
+        $script:SpLaterUri = ConvertTo-FileUri $script:SpLater
+        # Semantic queries open pushed.ps1 and other.ps1 BEFORE any settings push; then wait until each open is answered.
+        $script:SpQ1 = Invoke-DaemonRequest -PipeName $script:SpCtx.Pipe -Request @{ action = 'query'; op = 'documentSymbol'; file = $script:SpPushed }
+        $script:SpQ2 = Invoke-DaemonRequest -PipeName $script:SpCtx.Pipe -Request @{ action = 'query'; op = 'documentSymbol'; file = $script:SpOther }
+        $script:SpOpenAnswers = @(
+            (Wait-LspDoubleDaemonLog -Ctx $script:SpCtx -Pattern ([regex]::Escape('publishDiagnostics ' + $script:SpPushedUri + ' count=1'))),
+            (Wait-LspDoubleDaemonLog -Ctx $script:SpCtx -Pattern ([regex]::Escape('publishDiagnostics ' + $script:SpOtherUri + ' count=1'))))
+        # The first diagnostics request sends the push. Its own pass takes pushed.ps1's empty list, the next one other.ps1's.
+        $script:Sp1 = Invoke-LspDoubleDiagnostics -Ctx $script:SpCtx -File $script:SpPushed
+        $script:Sp2 = Invoke-LspDoubleDiagnostics -Ctx $script:SpCtx -File $script:SpOther
+        # The identical requests, nothing changed on disk.
+        $script:Sp3 = Invoke-LspDoubleDiagnostics -Ctx $script:SpCtx -File $script:SpPushed
+        $script:Sp4 = Invoke-LspDoubleDiagnostics -Ctx $script:SpCtx -File $script:SpOther
+        # CONTROL: a document opened after the push, and its identical request.
+        $script:Sp5 = Invoke-LspDoubleDiagnostics -Ctx $script:SpCtx -File $script:SpLater
+        $script:Sp6 = Invoke-LspDoubleDiagnostics -Ctx $script:SpCtx -File $script:SpLater
+        # pushed.ps1 is quiet by now (every answer it was owed has arrived): a settled pass is stored and hit again.
+        $script:Sp7 = Invoke-LspDoubleDiagnostics -Ctx $script:SpCtx -File $script:SpPushed
+        $script:Sp8 = Invoke-LspDoubleDiagnostics -Ctx $script:SpCtx -File $script:SpPushed
+        $script:SpEvents = @(Read-LspDoubleEvents -Ctx $script:SpCtx)
+        $script:SpStop = Stop-LspDoubleDaemon -Ctx $script:SpCtx
+        $script:SpLog = Read-LspDoubleDaemonLog -Ctx $script:SpCtx
+    }
+    AfterAll { Remove-LspDoubleRoot -Ctx $script:SpCtx }
+
+    It 'the scenario landed: both documents were opened and answered before the push, which carried the settings file, and the stand-in sent its empty list to exactly those two' {
+        $script:SpState | Should -BeExactly 'ready'
+        [bool](Get-Prop $script:SpQ1 'ok') | Should -BeTrue
+        [bool](Get-Prop $script:SpQ2 'ok') | Should -BeTrue
+        $script:SpOpenAnswers[0] | Should -BeGreaterOrEqual 1
+        $script:SpOpenAnswers[1] | Should -BeGreaterOrEqual 1
+        # The handshake's push finds nothing open; the settings push finds the two documents the queries opened.
+        $cfg = @($script:SpEvents | Where-Object { [string](Get-Prop $_ 'dir') -eq 'configuration' })
+        $cfg.Count | Should -Be 2
+        [int](Get-Prop $cfg[0] 'open') | Should -Be 0
+        [string](Get-Prop $cfg[0] 'settingsPath') | Should -BeExactly ''
+        [int](Get-Prop $cfg[1] 'open') | Should -Be 2
+        [System.IO.Path]::GetFileName([string](Get-Prop $cfg[1] 'settingsPath')) | Should -BeExactly 'PSScriptAnalyzerSettings.psd1'
+        $empty = @($script:SpEvents | Where-Object { [string](Get-Prop $_ 'dir') -eq 'send' -and [string](Get-Prop $_ 'cause') -eq 'configuration' })
+        (@($empty | ForEach-Object { [string](Get-Prop $_ 'uri') } | Sort-Object) -join ',') | Should -BeExactly (@($script:SpOtherUri, $script:SpPushedUri | Sort-Object) -join ',')
+        @($empty | Where-Object { [int](Get-Prop $_ 'count') -ne 0 }).Count | Should -Be 0
+    }
+
+    It 'the empty list landed inside each document''s next pass, which settled on it and served zero records (review R1''s residual, served as before)' {
+        foreach ($r in @($script:Sp1, $script:Sp2)) {
+            [bool](Get-Prop $r 'ok') | Should -BeTrue
+            [bool](Get-Prop $r 'cached') | Should -BeFalse
+            @($r.PSObject.Properties.Name) | Should -Not -Contain 'status'
+            (Get-LspDoubleMessages $r) | Should -BeExactly ''
+        }
+    }
+
+    It 'RED: neither pass is stored -- each identical request is analyzed again and gets the document''s records, not zero records from the cache' {
+        [bool](Get-Prop $script:Sp3 'cached') | Should -BeFalse
+        (Get-LspDoubleMessages $script:Sp3) | Should -BeExactly 'alpha'
+        [bool](Get-Prop $script:Sp4 'cached') | Should -BeFalse
+        (Get-LspDoubleMessages $script:Sp4) | Should -BeExactly 'delta'
+        $script:SpLog | Should -Match ([regex]::Escape('not cached: 1 earlier event(s) for this document were unanswered when the pass began: ' + $script:SpPushedUri))
+        $script:SpLog | Should -Match ([regex]::Escape('not cached: 1 earlier event(s) for this document were unanswered when the pass began: ' + $script:SpOtherUri))
+    }
+
+    It 'RED: once the push is answered, caching resumes -- a settled pass is stored and its identical request is a hit with the document''s records' {
+        (Get-LspDoubleMessages $script:Sp7) | Should -BeExactly 'alpha'
+        [bool](Get-Prop $script:Sp8 'cached') | Should -BeTrue
+        @($script:Sp8.PSObject.Properties.Name) | Should -Not -Contain 'status'
+        (Get-LspDoubleMessages $script:Sp8) | Should -BeExactly 'alpha'
+    }
+
+    It 'CONTROL: a document opened after the push is stored as before -- its identical request is a hit with its records' {
+        [bool](Get-Prop $script:Sp5 'cached') | Should -BeFalse
+        (Get-LspDoubleMessages $script:Sp5) | Should -BeExactly 'gamma'
+        [bool](Get-Prop $script:Sp6 'cached') | Should -BeTrue
+        @($script:Sp6.PSObject.Properties.Name) | Should -Not -Contain 'status'
+        (Get-LspDoubleMessages $script:Sp6) | Should -BeExactly 'gamma'
+        $script:SpLog | Should -Not -Match ([regex]::Escape('were unanswered when the pass began: ' + $script:SpLaterUri))
+    }
+
+    It 'stopped exactly the two processes it started, and both are gone' {
+        $script:SpStop.DaemonGone | Should -BeTrue
+        $script:SpStop.DoublePid | Should -BeGreaterThan 0 -Because 'a stand-in pid of 0 would read gone (review N2)'
+        $script:SpStop.DoubleGone | Should -BeTrue
     }
 }
 
