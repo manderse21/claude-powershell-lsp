@@ -178,6 +178,18 @@ try {
     $nupkg = Join-Path $tmp 'pssa.zip'
     $url = 'https://www.powershellgallery.com/api/v2/package/PSScriptAnalyzer/' + $PssaVersion
 
+    # ACQUISITION STALL BOUND (dispatch 000320, owner ruling FU4-R1). Each web request below -- the
+    # mirror fetch inside Resolve-PinnedArtifactSource and every attempt of the download -- fails once
+    # it has waited 60 s for a byte, and then takes the path this script already has for its failure:
+    # a mirror miss falls through to the next layer, a failed attempt to the next attempt and then to
+    # the gallery fallback, which is bounded where it runs. The request lines are unchanged: the bound
+    # reaches them as default parameter values, and on Windows PowerShell 5.1 as a per-read timeout
+    # set where each request is created (see scripts/lib/lsp-common.ps1). A line is logged only when
+    # the 5.1 half cannot be put in place.
+    $PSDefaultParameterValues = Get-AcquisitionStallDefaults -Defaults $PSDefaultParameterValues
+    $stallNote = Enable-AcquisitionReadBound
+    if (-not [string]::IsNullOrEmpty($stallNote)) { Write-Log ('acquisition stall bound: ' + $stallNote) }
+
     # SOURCE LAYERING (dispatch 000244): mirror -> bundle -> [the existing 000049 cache ->
     # download]. This EXTENDS the 000049 pattern rather than replacing it: the cache and its
     # bounded retry keep their exact behavior and simply become the innermost layer, reached
@@ -246,8 +258,17 @@ try {
                 '); trying the gallery fallback, whose bytes pass the SAME pin gate.')
             $galleryStaging = Join-Path $tmp 'gallery'
             New-ContainedDirectory -Path $galleryStaging
+            # The fallback's stall bound (dispatch 000320, owner ruling FU4-R1). Save-Package has no
+            # timeout setting and shows no progress, so it runs inside Invoke-WithinAcquisitionStallBound,
+            # which stops it once this process has received no byte for 60 s and throws; the catch at
+            # the end of this method takes that like any failed fallback. The two lines inside the block
+            # keep their bytes and indentation.
+            $stallNote = Initialize-AcquisitionNetTypes
+            if (-not [string]::IsNullOrEmpty($stallNote)) { Write-Log ('gallery fallback runs without its stall bound: ' + $stallNote) }
+            Invoke-WithinAcquisitionStallBound -Action {
             Save-Package -Name PSScriptAnalyzer -RequiredVersion $PssaVersion -Source $PssaGallerySource `
                 -ProviderName NuGet -Path $galleryStaging -Force -ErrorAction Stop | Out-Null
+            }
             $galleryNupkg = @(Get-ChildItem -LiteralPath $galleryStaging -Filter '*.nupkg' -File -ErrorAction SilentlyContinue |
                     Sort-Object { $_.FullName.Length }) | Select-Object -First 1
             if ($null -eq $galleryNupkg) {
