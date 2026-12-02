@@ -30,6 +30,39 @@ A pin bump that changes observable diagnostics behavior ships as a MINOR; a pure
 security/patch re-pin with no behavior change ships as a PATCH.
 
 ## [Unreleased]
+PATCH: **A hung download no longer holds the install lock: each acquisition request fails once it has gone 60 seconds
+without receiving a byte** (dispatch 000320, leg FU4 -- review finding R2 of leg ER4, dispatch 000316; owner rulings
+FU4-R1 to FU4-R3). The installers hold their install lock across acquisition, and no request had a time bound, so an
+installer whose request waited forever for a byte held the lock: every other installer of that data root waited its
+180 s, failed with exit 1 naming the lock, and SessionStart showed the bootstrap-failure banner, until the first
+process was stopped. Measured at the base on Windows PowerShell 5.1 and PowerShell 7 with a loopback endpoint that
+accepts the connection and sends nothing -- as the mirror, and as the proxy of the direct download and of the gallery
+fallback: the first installer never returned and the second failed at 180 s. Each request now fails once it has gone
+60 s without a byte (FU4-R1), and the installer takes the path it already had for that failure: a mirror miss falls
+through to the next source, a failed download attempt to the next attempt and then to the gallery fallback, and the
+last failure to the existing loud exit 1. The web requests -- the mirror fetch and both installers' downloads -- take
+the bound as default parameter values, so no request line changes: `TimeoutSec` bounds the wait for the response
+(connection, TLS and headers) on every host, and `OperationTimeoutSeconds` each read of the body on PowerShell 7.4 and
+later. Windows PowerShell 5.1's web cmdlet has no per-read setting -- it leaves .NET Framework's 300 s read timeout in
+place, and a stop does not interrupt its read -- so the installer's process registers a WebRequest creator that sets
+each request's read timeout to the bound. Save-Package has no timeout setting and shows no progress (a throttled
+download that kept receiving left its file unchanged for 95 to 121 s), so it runs in a nested pipeline of the
+installer's own runspace, which a watcher stops once the process has received no byte for 60 s -- read from
+System.Net.Sockets' bytes-received counter on PowerShell 7 and from the kernel's I/O transfer counters on Windows
+PowerShell 5.1. Both are compiled with Add-Type; where that is refused (Constrained Language mode, an application
+control policy) the installer logs why and acquires as before. At the head, on both hosts, the first installer
+abandons a silent mirror after the bound and installs from the next source, a stalled download fails at the bound,
+and a stalled download followed by a stalled fallback fails after about two bounds; each time the waiting installer
+then proceeds. A download that keeps receiving -- 80 s in all, never 40 s without a byte -- is not cut off, and the
+offline bundle path is unchanged. Pins, hashes, URLs, source layers, retries and fallbacks are unchanged line for line
+(FU4-R2), as are the lock and its 180 s wait. One limit remains: when every request of the PSScriptAnalyzer installer
+stalls in turn -- three download attempts and then the fallback -- the first installer holds the lock for 249 s
+(measured on both hosts), longer than a waiter's 180 s, so the waiter still fails there; the hold now ends by itself.
+`tests/PowerShellLsp.InstallLock.Tests.ps1` gains one Describe beside ER4's (`-FullNameFilter '*FU4 stall-bound*'`,
+10 cases): the four lock cases above, a stalled body read and a progressing one under each of the two mechanisms, and
+the offline bundle path; RED at the base on both hosts in the six cases that need the bound, while the controls pass
+there too. No knob, status token, CLI flag or exit code is added.
+
 PATCH: **A settings push counts as an event for every open document, so the cache no longer keeps the false clean it
 can cause** (dispatch 000319, leg FU1 -- review finding R9 of leg ER3, dispatch 000315; owner ruling FU1-R1, option
 (b); pre-existing). PSES answers each settings push (`workspace/didChangeConfiguration`) with an empty diagnostics list
