@@ -48,6 +48,31 @@ A pin bump that changes observable diagnostics behavior ships as a MINOR; a pure
 security/patch re-pin with no behavior change ships as a PATCH.
 
 ## [Unreleased]
+PATCH: **A settings push counts as an event for every open document, so the cache no longer keeps the false clean it
+can cause** (dispatch 000319, leg FU1 -- review finding R9 of leg ER3, dispatch 000315; owner ruling FU1-R1, option
+(b); pre-existing). PSES answers each settings push (`workspace/didChangeConfiguration`) with an empty diagnostics list
+for every document it has open -- measured here with the pinned PSES v4.6.0 on Windows PowerShell 5.1 and PowerShell 7:
+22 to 32 ms after the push, with no document version, again on an unchanged repeat push, and nothing when no document
+is open. The daemon sends its first settings push on its first diagnostics request when a settings file resolves, so
+a document a semantic query opened before then receives that empty list. When it landed inside the document's next
+pass, after that pass's change, the pass settled on it and served zero records, and the cache stored it: every
+identical request was then served zero records from the cache, a false clean. Measured at the base on both hosts with
+the scripted server publishing the empty list late; with the real PSES on this machine the empty list reached the
+daemon 65 to 163 ms after the push, inside its 150 ms debounce, and the base answered correctly in all four runs. Each
+settings push the daemon sends now counts as one unanswered event for every document open at that moment, answered by
+that document's next publication through the count the cache's store rule already keeps (dispatch 000315, review R1):
+a pass that begins with it unanswered is served as before and not stored, and the identical request analyzes again.
+What a pass serves, the settle decision, every timing value and the push itself are unchanged. The cost is review
+R10's, ruled acceptable (FU1-R2) -- re-analysis, never a wrong answer: a document whose event PSES never answers stays
+uncached until a respawn, and the push's empty list no longer answers such an event by accident. Measured with the
+real PSES on both hosts: when a second semantic query's open made PSES drop the analysis of the first document's open,
+the base cached that document after the push and the head re-analyzes it on every request, with the same findings.
+`tests/PowerShellLsp.DaemonAnswers.Tests.ps1` gains one Describe beside ER3's [cache] ones, through the scripted
+server, which now publishes an empty list for every open document on a configuration change when its scenario asks:
+two documents opened by semantic queries before the push are not stored and their identical requests get their
+findings (RED at the base on both hosts), caching resumes once the push is answered, and a document opened after the
+push is stored as before (control).
+
 PATCH: **SessionEnd keeps the session record when its fallback stopped nothing, and says why** (dispatch 000318, leg
 FU5 -- review finding R1 of leg ER4, dispatch 000316; owner ruling FU5-R1; pre-existing). When SessionEnd could not
 reach the daemon's pipe, or could not write the shutdown request, the verified-pid fallback in `scripts/session-end.ps1`

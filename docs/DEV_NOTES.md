@@ -73,10 +73,11 @@ daemon in `tests/PowerShellLsp.DaemonAnswers.Tests.ps1` -- and one rule that did
   Anything that sends `didOpen`/`didChange` for a document a pass may read must count it there (the
   warm-up open, whose document no pass reads, is the one exception). The count assumes one publication per
   event, and PSES (upstream v4.6.0, `AnalysisService.cs`) breaks that both ways: a configuration change
-  publishes an empty list for every open document, which a pass starting at zero can settle on and
+  publishes an empty list for every open document, which a pass starting at zero could settle on and
   store (review R9 of dispatch 000315); and one cancellation token serves every file, so a request
   that supersedes another within the 750 ms analysis delay leaves it forever unanswered and that
-  document uncached until a respawn (R10). Both are open for the owner.
+  document uncached until a respawn (R10, accepted as a cost by owner ruling FU1-R2: re-analysis, never a wrong answer).
+  So a settings push counts too (dispatch 000319, `Add-SettingsPushEvent`): whatever sends `workspace/didChangeConfiguration` must count one event for every document open at that moment -- measured, PSES answers every push, changed or not, with that empty list for each open document.
 - **Settled still means "a publication exists".** Dispatch 000315 proposed the pump's own verdict (the
   last publication must have had `SettleMs` of quiet before `MaxWaitMs`) and did not land it: a change
   here can add NOT-checked answers that SLO target T3 counts, and of two counts taken at the base (15
