@@ -674,10 +674,11 @@ Describe 'FU1 cache -- a settings push is an event for every open document (disp
 }
 
 Describe 'FU1 cache -- CONTROL: with PSES''s own timing a settings push leaves caching as it was (dispatch 000319, FU1 settings-push-timing)' {
-    # Dispatch 000319, review finding F2 of that leg. Measured with the real PSES v4.6.0, the push's empty list reached
-    # the daemon 59 to 173 ms after the push in every run, while the request that sent it was still in its debounce,
-    # before its pass reads the document's count and sends its change. Counted by the push and answered by that empty
-    # list, the event is gone by then, so the pass is stored exactly as before: these cases pass at base and at head.
+    # Dispatch 000319, review finding F2 of that leg. Measured with the real PSES v4.6.0 through the daemon, the push's
+    # empty list reached it 65 to 173 ms after the push in the leg's eight runs (four at the base, four with the head's
+    # daemon) and 59 to 112 ms in its review's -- while the request that sent the push was still in its debounce, before
+    # its pass reads the document's count and sends its change. Counted by the push and answered by that empty list,
+    # the event is gone by then, so the pass is stored exactly as before: these cases pass at base and at head.
     # They pin the order the change relies on -- the count is read after the debounce, which takes the empty list in --
     # and that the push counts only documents open when it is sent. Two sessions, each with a repository settings file,
     # so its first diagnostics request sends the push: in A a semantic query opened that request's document first, and
@@ -721,7 +722,7 @@ Describe 'FU1 cache -- CONTROL: with PSES''s own timing a settings push leaves c
         Remove-LspDoubleRoot -Ctx $script:TbCtx
     }
 
-    It 'A, the scenario landed: the push carried the settings file and found the queried document open, and its empty list was sent before the daemon sent that document''s change' {
+    It 'A, the scenario landed: the push carried the settings file and found the queried document open, and the stand-in sent its empty list before it received that document''s change' {
         $script:TaState | Should -BeExactly 'ready'
         [bool](Get-Prop $script:TaQ 'ok') | Should -BeTrue
         $script:TaOpenAnswer | Should -BeGreaterOrEqual 1
@@ -734,7 +735,7 @@ Describe 'FU1 cache -- CONTROL: with PSES''s own timing a settings push leaves c
         [string](Get-Prop $empty[0] 'uri') | Should -BeExactly $script:TaUri
         $change = @($script:TaEvents | Where-Object { [string](Get-Prop $_ 'dir') -eq 'recv' -and [string](Get-Prop $_ 'method') -eq 'textDocument/didChange' -and [string](Get-Prop $_ 'uri') -eq $script:TaUri })
         $change.Count | Should -BeGreaterOrEqual 1
-        [int](Get-Prop $empty[0] 'ms') | Should -BeLessThan ([int](Get-Prop $change[0] 'ms')) -Because 'the empty list must reach the daemon inside the debounce, as the real PSES does'
+        [int](Get-Prop $empty[0] 'ms') | Should -BeLessThan ([int](Get-Prop $change[0] 'ms')) -Because 'a scenario guard on the stand-in''s clock: it sends the list at once, as the real PSES does; the next It shows the daemon took it in before reading the count'
     }
 
     It 'A: the pass that sent the push is stored -- its identical request is a hit with its records' {
