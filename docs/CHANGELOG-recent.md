@@ -52,9 +52,9 @@ PATCH: **A settings push counts as an event for every open document, so the cach
 can cause** (dispatch 000319, leg FU1 -- review finding R9 of leg ER3, dispatch 000315; owner ruling FU1-R1, option
 (b); pre-existing). PSES answers each settings push (`workspace/didChangeConfiguration`) with an empty diagnostics list
 for every document it has open -- measured here with the pinned PSES v4.6.0 on Windows PowerShell 5.1 and PowerShell 7:
-22 to 32 ms after the push, with no document version, again on an unchanged repeat push, and nothing when no document
-is open. The daemon sends its first settings push on its first diagnostics request when a settings file resolves, so
-a document a semantic query opened before then receives that empty list. When it landed inside the document's next
+21 to 32 ms after the push, with no document version, again on an unchanged repeat push, and nothing when no document
+is open. The push that carries the settings file goes out on the daemon's first diagnostics request when one resolves,
+so a document a semantic query opened before then receives that empty list. When it landed inside the document's next
 pass, after that pass's change, the pass settled on it and served zero records, and the cache stored it: every
 identical request was then served zero records from the cache, a false clean. Measured at the base on both hosts with
 the scripted server publishing the empty list late; with the real PSES on this machine the empty list reached the
@@ -71,7 +71,12 @@ the base cached that document after the push and the head re-analyzes it on ever
 server, which now publishes an empty list for every open document on a configuration change when its scenario asks:
 two documents opened by semantic queries before the push are not stored and their identical requests get their
 findings (RED at the base on both hosts), caching resumes once the push is answered, and a document opened after the
-push is stored as before (control).
+push is stored as before (control); a second Describe, a control, pins PSES's own timing -- the empty list taken in
+during the debounce, before the pass reads its count -- and a push that finds nothing open, each stored as before.
+R9 itself stays open: the leg's independent review measured a second path with no push, identical at the base on both
+hosts -- when the settings file a push named is deleted mid-session, PSES's next open or change clears every open
+document's diagnostics inside that pass, and the pass is stored as a false clean. That path is settings-file
+revalidation within a PSES session, which the owner's routing leaves to leg B2; it is not changed here.
 
 PATCH: **SessionEnd keeps the session record when its fallback stopped nothing, and says why** (dispatch 000318, leg
 FU5 -- review finding R1 of leg ER4, dispatch 000316; owner ruling FU5-R1; pre-existing). When SessionEnd could not
