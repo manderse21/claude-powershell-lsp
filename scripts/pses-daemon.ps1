@@ -1263,7 +1263,6 @@ function Initialize-PssaSettings {
         Send-Lsp @{ jsonrpc = '2.0'; method = 'workspace/didChangeConfiguration'
             params = @{ settings = @{ powershell = @{ scriptAnalysis = (New-ScriptAnalysisSettings $toSend) } } } }
         $delivered = $true
-        Add-SettingsPushEvent
         Write-DLog ('PSSA settings: honoring ' + $toSend)
     } finally {
         # Recorded on every exit, including a push that threw (then delivered stays $false and an
@@ -1736,7 +1735,13 @@ function Get-Diagnostics([string]$filePath, [string]$cwd = '') {
 
     # 000018: resolve + push the settings path once, before the first didOpen, bounded
     # at the client-forwarded project root (cwd). Gated -- a no-op after the first file.
+    $settingsPushDue = -not $script:settingsResolved
     Initialize-PssaSettings -FilePath $full -ProjectRoot $cwd
+    # The push that carries the settings file is an event for every open document (dispatch 000319,
+    # Add-SettingsPushEvent), counted here by the one caller of Initialize-PssaSettings, which tests lift from this
+    # file by AST and run on its own. It went out exactly when this call made the one-time resolve and a file was
+    # named: settingsPathInUse is set only just before that push, and a push that throws ends the request here.
+    if ($settingsPushDue -and -not [string]::IsNullOrWhiteSpace($script:settingsPathInUse)) { Add-SettingsPushEvent }
 
     # Read the bytes ONCE and decode the analyzed text from those same bytes (dispatch 000304, A2), so
     # the SHA-256 a scan receipt binds is the identity of exactly what PSES receives. The decoder is
