@@ -180,12 +180,15 @@ try {
 
     # ACQUISITION STALL BOUND (dispatch 000320, owner ruling FU4-R1). Each web request below -- the
     # mirror fetch inside Resolve-PinnedArtifactSource and every attempt of the download -- fails once
-    # it has waited 60 s for a byte, and then takes the path this script already has for its failure:
-    # a mirror miss falls through to the next layer, a failed attempt to the next attempt and then to
-    # the gallery fallback, which is bounded where it runs. The request lines are unchanged: the bound
-    # reaches them as default parameter values, and on Windows PowerShell 5.1 as a per-read timeout
-    # set where each request is created (see scripts/lib/lsp-common.ps1). A line is logged only when
-    # the 5.1 half cannot be put in place.
+    # it has waited 60 s for its response, or 60 s for the next byte of its body, and then takes the
+    # path this script already has for its failure: a mirror miss falls through to the next layer, a
+    # failed attempt to the next attempt and then to the gallery fallback, which is bounded where it
+    # runs. Three stalled attempts and their retry sleeps take 186 s, longer than another installer's
+    # 180 s lock wait (review F2 of dispatch 000320; the retries are unchanged). The request lines are
+    # unchanged: the bound reaches them as default parameter values, and on Windows PowerShell 5.1 as
+    # a per-read timeout set where each request is created (see scripts/lib/lsp-common.ps1). A line is
+    # logged only when the body reads cannot be bounded (5.1 without the creator, or PowerShell 7.0 to
+    # 7.3).
     $PSDefaultParameterValues = Get-AcquisitionStallDefaults -Defaults $PSDefaultParameterValues
     $stallNote = Enable-AcquisitionReadBound
     if (-not [string]::IsNullOrEmpty($stallNote)) { Write-Log ('acquisition stall bound: ' + $stallNote) }

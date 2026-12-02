@@ -3902,23 +3902,34 @@ function Remove-InstallStagingLeftover {
 # HOW, PER REQUEST (each measured on Windows PowerShell 5.1 and PowerShell 7.6, dispatch 000320):
 #   * The web cmdlet -- the mirror fetch in Resolve-PinnedArtifactSource, each installer's own
 #     download -- takes the bound as default parameter values (Get-AcquisitionStallDefaults), so no
-#     request line changes. TimeoutSec bounds the wait for the response: the connection, TLS and the
-#     response headers (PowerShell 7.4 renamed it ConnectionTimeoutSeconds and kept the alias).
-#     OperationTimeoutSeconds (PowerShell 7.4 and later) bounds each read of the body. A default for
-#     a parameter the command does not have is ignored -- on an older host, or for a function that
-#     stands in for the cmdlet.
+#     request line changes. TimeoutSec bounds the wait for the response -- the connection, TLS and the
+#     response headers -- at 60 s IN TOTAL (PowerShell 7.4 renamed it ConnectionTimeoutSeconds and
+#     kept the alias): a response whose headers trickle in over more than 60 s is cut, though it never
+#     went 60 s without a byte (review F4 of dispatch 000320, measured; put to the owner).
+#     OperationTimeoutSeconds bounds each read of the body, on PowerShell 7.4 and later only. A
+#     default for a parameter the command does not have is ignored -- for a function that stands in
+#     for the cmdlet, and on PowerShell 7.0 to 7.3, where a body read keeps no bound and
+#     Enable-AcquisitionReadBound returns a note the installer logs (review F3; no such host measured).
 #   * Windows PowerShell 5.1 has no per-read setting: its cmdlet never sets
 #     HttpWebRequest.ReadWriteTimeout, so a read waits .NET Framework's 300 s, and a pipeline stop
 #     does not interrupt a read in progress. Enable-AcquisitionReadBound registers a WebRequest creator
-#     for http:// and https:// in the installer's process that sets ReadWriteTimeout to the bound on
-#     each request it creates; everything else about the request is the default creator's.
+#     for the http and https schemes in the installer's process that sets ReadWriteTimeout to the bound
+#     on each request it creates; everything else about the request is the default creator's.
 #   * Save-Package has no timeout or stall setting, and no progress to read: its .nupkg is written
 #     whole or in a few large pieces, so a download whose pauses never reach 40 s left its file
 #     unchanged for 95 to 121 s. Invoke-WithinAcquisitionStallBound runs it in a nested pipeline of
 #     the installer's own runspace -- commands and variables resolve as they would inline -- and a
 #     watcher stops that pipeline once the PROCESS has received no byte for the bound: the
-#     System.Net.Sockets "bytes-received" counter on PowerShell 7, the kernel's I/O transfer counters
-#     on Windows PowerShell 5.1.
+#     System.Net.Sockets "bytes-received" counter on PowerShell 7, the kernel's read and other I/O
+#     transfer counters on Windows PowerShell 5.1 -- which count the process's file reads too, so a
+#     file read during a stall would restart the clock (none was seen in a stalled Save-Package).
+#
+# What the bound does NOT do (review F2 of dispatch 000320, measured): a waiter's lock wait (180 s) is
+# shorter than three stalled PSScriptAnalyzer download attempts (3 x 60 s plus the 2 s and 4 s retry
+# sleeps, 186 s), so when that download stalls persistently the installer waiting on the lock still
+# fails, as before the bound; the hold now ends by itself (about 190 s, 249 s with a stalled
+# fallback, five bounds with a stalled mirror too). The retries and the lock wait are frozen by the
+# charter; changing either is the owner's ruling.
 
 function Get-AcquisitionStallMs {
     # THE stall bound on one acquisition request: 60 seconds without a byte received (owner ruling
@@ -3966,8 +3977,8 @@ namespace PowerShellLsp.Acquisition {
         public static bool Register(int readMs) {
             lock (Gate) {
                 if (!registered) {
-                    bool plain = WebRequest.RegisterPrefix("http://", new ReadBoundWebRequestCreate(readMs));
-                    bool secure = WebRequest.RegisterPrefix("https://", new ReadBoundWebRequestCreate(readMs));
+                    bool plain = WebRequest.RegisterPrefix(Uri.UriSchemeHttp + Uri.SchemeDelimiter, new ReadBoundWebRequestCreate(readMs));
+                    bool secure = WebRequest.RegisterPrefix(Uri.UriSchemeHttps + Uri.SchemeDelimiter, new ReadBoundWebRequestCreate(readMs));
                     registered = plain && secure;
                 }
                 return registered;
@@ -4027,8 +4038,9 @@ namespace PowerShellLsp.Acquisition {
 
 function Initialize-AcquisitionNetTypes {
     # Compile the stall bound's types for this edition, once per process. Returns '' when they exist,
-    # else why they could not be built -- Add-Type refused (Constrained Language mode, an application
-    # control policy) or the compile failed. The caller logs that and goes on as before, unbounded.
+    # else why they could not be built -- Add-Type refused (an application control policy, say) or the
+    # compile failed. The caller logs that and goes on as before, unbounded. (Constrained Language mode
+    # never reaches here: the installers stop earlier under it, before and after this leg -- review F5.)
     if ($null -ne ('PowerShellLsp.Acquisition.ByteCounter' -as [type])) { return '' }
     $edition = 'Core'
     if ($PSVersionTable.PSEdition -ne 'Core') { $edition = 'Desktop' }
@@ -4041,16 +4053,25 @@ function Initialize-AcquisitionNetTypes {
 }
 
 function Enable-AcquisitionReadBound {
-    # Windows PowerShell 5.1 only: bound each read of a web request at the stall bound by registering the
-    # read-bound creator for http:// and https:// in THIS process (registration cannot be undone, which
-    # suits an installer process). Returns '' when it is in place or is not needed (PowerShell 7 reads
-    # are bounded by OperationTimeoutSeconds), else why not; reads then keep .NET Framework's 300 s.
-    if ($PSVersionTable.PSEdition -eq 'Core') { return '' }
+    # Bound each read of a web request's body at the stall bound where the default parameter values
+    # cannot. Windows PowerShell 5.1: register the read-bound creator for the http and https schemes in
+    # THIS process (registration cannot be undone, which suits an installer process). PowerShell 7.4 and
+    # later: nothing to do, OperationTimeoutSeconds bounds the reads. PowerShell 7.0 to 7.3: nothing CAN
+    # be done (no per-read setting, and per the 7.4 release notes a stop did not interrupt a hung read
+    # before 7.4), so say so for the log. No 7.0 to 7.3 host was measured.
+    # Returns '' when the reads are bounded, else why not.
+    if ($PSVersionTable.PSEdition -eq 'Core') {
+        $web = Get-Command -Name 'Invoke-WebRequest' -CommandType Cmdlet -ErrorAction SilentlyContinue
+        if ($null -ne $web -and -not $web.Parameters.ContainsKey('OperationTimeoutSeconds')) {
+            return ('PowerShell ' + $PSVersionTable.PSVersion + ' has no per-read setting (OperationTimeoutSeconds came in 7.4); a body read keeps no bound')
+        }
+        return ''
+    }
     $why = Initialize-AcquisitionNetTypes
     if (-not [string]::IsNullOrEmpty($why)) { return $why }
     try {
         if ([PowerShellLsp.Acquisition.ReadBoundWebRequestCreate]::Register((Get-AcquisitionStallMs))) { return '' }
-        return 'another WebRequest creator already holds http:// or https:// in this process; reads keep the 300 s default'
+        return 'another WebRequest creator already holds the http or https scheme in this process; reads keep the 300 s default'
     } catch {
         return ('the read bound could not be registered: ' + $_.Exception.Message)
     }
@@ -4067,8 +4088,10 @@ function Invoke-WithinAcquisitionStallBound {
     # (Initialize-AcquisitionNetTypes says why), the block runs inline and unbounded, as before.
     #
     # The wrapped call must honour a pipeline stop. Save-Package does on both hosts, before and after
-    # its response headers (measured); Windows PowerShell 5.1's web cmdlet does not once it is reading a
-    # body, which is why that cmdlet takes the read bound (Enable-AcquisitionReadBound) instead.
+    # its response headers (measured, dispatch 000320: before them by the lock test file's fallback
+    # case; after them through a throttled relay to the gallery, by probe -- that needs the network, so
+    # no suite test does it); Windows PowerShell 5.1's web cmdlet does not once it is reading a body,
+    # which is why that cmdlet takes the read bound (Enable-AcquisitionReadBound) instead.
     #
     # The locals below are prefixed 'stall': the block reads its caller's variables through this
     # function's scope, and a local of the same name would shadow one of them.

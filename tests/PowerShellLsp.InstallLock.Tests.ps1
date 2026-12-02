@@ -556,6 +556,12 @@ Describe 'ER4 lock-control: with the marker present the lock is never created or
 # first one's request has reached its endpoint -- so it starts while the first holds the lock. Every
 # case and control runs at once, so the file pays the 60 s bound about twice, not once per case.
 #
+# WHAT THE FALLBACK CASE DOES NOT SHOW. It stalls only the download's FIRST attempt (the next two are
+# answered 502 at once), so the first installer releases the lock after about two bounds. When all three
+# attempts stall, they and the retry sleeps take 186 s, longer than the waiter's 180 s, and the waiter
+# still fails -- review F2 of dispatch 000320, measured there and left to the owner (the retries and the
+# lock wait are unchanged by this leg).
+#
 # RED AT THE BASE: this file, copied into the base tree and run there, fails the four lock cases (the
 # first installer never returns; the second fails at its 180 s) and the two stalled-read cases (no
 # bound); the two progressing-read controls and the offline control pass there too.
