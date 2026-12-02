@@ -27,9 +27,10 @@
 #
 # Run via tests/run-tests.ps1 (auto-discovered); -FullNameFilter '*000315,*' selects this file.
 #
-# Dispatch 000319 (leg FU1, review R9 of 000315) adds one Describe beside the [cache] ones: a settings push is an
-# event for every open document. Its RED cases fail against the daemon at that dispatch's base (19d4320) and pass
-# at its head; -FullNameFilter '*000319,*' selects it. ER3's Describes are unchanged.
+# Dispatch 000319 (leg FU1, review R9 of 000315) adds two Describes beside the [cache] ones: a settings push is an
+# event for every open document, and a CONTROL that with PSES's own timing the push leaves caching as it was. The
+# RED cases fail against the daemon at that dispatch's base (19d4320) and pass at its head; -FullNameFilter
+# '*000319,*' selects the two. ER3's Describes are unchanged, and the filter '*000315,*' above now selects them only.
 #
 # ASCII-only (Windows PowerShell 5.1 reads a UTF-8-without-BOM file through Windows-1252).
 
@@ -548,10 +549,12 @@ Describe 'ER3 cache -- a pass that began with an earlier event unanswered is nev
 }
 
 Describe 'FU1 cache -- a settings push is an event for every open document (dispatch 000319, FU1 settings-push)' {
-    # Dispatch 000319 (leg FU1): review finding R9 of dispatch 000315, its one known PSES path; owner ruling FU1-R1,
-    # option (b). PSES v4.6.0 answers a configuration change with an EMPTY publication for every document it has open,
-    # and a publication carries no document version. The daemon's first settings push goes out on its first
-    # diagnostics request when a settings file resolves (Initialize-PssaSettings), so a document a semantic query
+    # Dispatch 000319 (leg FU1): review finding R9 of dispatch 000315, its path through a settings push; owner ruling
+    # FU1-R1, option (b). (R9 has a second PSES path, with no push -- a pushed settings file deleted mid-session --
+    # which this leg's review measured and which is left to leg B2.) PSES v4.6.0 answers a configuration change with
+    # an EMPTY publication for every document it has open, and a publication carries no document version. The push
+    # that carries the settings file goes out on the daemon's first diagnostics request when one resolves
+    # (Initialize-PssaSettings; the handshake's push before it finds nothing open), so a document a semantic query
     # opened before that push gets the empty list, and it can land inside the document's next pass, after its change:
     # the pass settles on it and serves zero records (review R1's residual, served as before and not changed here).
     # RED at the base 19d4320: that pass was also STORED, so every identical request was served zero records from the
@@ -595,9 +598,13 @@ Describe 'FU1 cache -- a settings push is an event for every open document (disp
         # CONTROL: a document opened after the push, and its identical request.
         $script:Sp5 = Invoke-LspDoubleDiagnostics -Ctx $script:SpCtx -File $script:SpLater
         $script:Sp6 = Invoke-LspDoubleDiagnostics -Ctx $script:SpCtx -File $script:SpLater
-        # pushed.ps1 is quiet by now (every answer it was owed has arrived): a settled pass is stored and hit again.
+        # Caching resumes. pushed.ps1 is quiet by now (every answer it was owed has arrived), so a settled pass of it has
+        # been stored: Sp3's, which began after the push was answered -- or Sp7's, if load delayed Sp1's answer past
+        # Sp3's start (the margin is under a second) -- and Sp8 is a hit either way. other.ps1's change answer arrived
+        # during Sp3, seconds before Sp4 began, so Sp4 was stored and its identical request Sp9 is a hit.
         $script:Sp7 = Invoke-LspDoubleDiagnostics -Ctx $script:SpCtx -File $script:SpPushed
         $script:Sp8 = Invoke-LspDoubleDiagnostics -Ctx $script:SpCtx -File $script:SpPushed
+        $script:Sp9 = Invoke-LspDoubleDiagnostics -Ctx $script:SpCtx -File $script:SpOther
         $script:SpEvents = @(Read-LspDoubleEvents -Ctx $script:SpCtx)
         $script:SpStop = Stop-LspDoubleDaemon -Ctx $script:SpCtx
         $script:SpLog = Read-LspDoubleDaemonLog -Ctx $script:SpCtx
@@ -641,6 +648,9 @@ Describe 'FU1 cache -- a settings push is an event for every open document (disp
     }
 
     It 'RED: once the push is answered, caching resumes -- a settled pass is stored and its identical request is a hit with the document''s records' {
+        [bool](Get-Prop $script:Sp9 'cached') | Should -BeTrue -Because 'Sp4 began after every answer other.ps1 was owed had arrived'
+        @($script:Sp9.PSObject.Properties.Name) | Should -Not -Contain 'status'
+        (Get-LspDoubleMessages $script:Sp9) | Should -BeExactly 'delta'
         (Get-LspDoubleMessages $script:Sp7) | Should -BeExactly 'alpha'
         [bool](Get-Prop $script:Sp8 'cached') | Should -BeTrue
         @($script:Sp8.PSObject.Properties.Name) | Should -Not -Contain 'status'
@@ -660,6 +670,102 @@ Describe 'FU1 cache -- a settings push is an event for every open document (disp
         $script:SpStop.DaemonGone | Should -BeTrue
         $script:SpStop.DoublePid | Should -BeGreaterThan 0 -Because 'a stand-in pid of 0 would read gone (review N2)'
         $script:SpStop.DoubleGone | Should -BeTrue
+    }
+}
+
+Describe 'FU1 cache -- CONTROL: with PSES''s own timing a settings push leaves caching as it was (dispatch 000319, FU1 settings-push-timing)' {
+    # Dispatch 000319, review finding F2 of that leg. Measured with the real PSES v4.6.0, the push's empty list reached
+    # the daemon 59 to 173 ms after the push in every run, while the request that sent it was still in its debounce,
+    # before its pass reads the document's count and sends its change. Counted by the push and answered by that empty
+    # list, the event is gone by then, so the pass is stored exactly as before: these cases pass at base and at head.
+    # They pin the order the change relies on -- the count is read after the debounce, which takes the empty list in --
+    # and that the push counts only documents open when it is sent. Two sessions, each with a repository settings file,
+    # so its first diagnostics request sends the push: in A a semantic query opened that request's document first, and
+    # the stand-in sends the empty list at once; in B the document was not open at the push, so nothing is sent. The
+    # stand-in answers each open 50 ms after it and each change 300 ms after it.
+    BeforeAll {
+        $timing = @{
+            publish             = @(
+                @{ delayMs = 50; tag = ''; on = 'open' },
+                @{ delayMs = 300; tag = ''; on = 'change' })
+            configurationChange = @(@{ delayMs = 0 })
+        }
+        # Session A: the push-triggering document was opened by a query, and its open answered, before the push.
+        $script:TaCtx = New-LspDoubleRoot -Scenario $timing
+        $script:TaCtx = Start-LspDoubleDaemon -Ctx $script:TaCtx -PluginRoot $script:PluginRoot
+        $script:TaState = Wait-LspDoubleSessionState -Ctx $script:TaCtx -States @('ready', 'unavailable')
+        $null = New-LspDoubleDocument -Ctx $script:TaCtx -Name 'PSScriptAnalyzerSettings.psd1' -Text ("@{ ExcludeRules = @('PSAvoidUsingWriteHost') }`n")
+        $script:TaDoc = New-LspDoubleDocument -Ctx $script:TaCtx -Name 'quick.ps1' -Text ("Write-Output 1 # DOUBLE-DIAG:kappa`n")
+        $script:TaUri = ConvertTo-FileUri $script:TaDoc
+        $script:TaQ = Invoke-DaemonRequest -PipeName $script:TaCtx.Pipe -Request @{ action = 'query'; op = 'documentSymbol'; file = $script:TaDoc }
+        $script:TaOpenAnswer = Wait-LspDoubleDaemonLog -Ctx $script:TaCtx -Pattern ([regex]::Escape('publishDiagnostics ' + $script:TaUri + ' count=1'))
+        $script:Ta1 = Invoke-LspDoubleDiagnostics -Ctx $script:TaCtx -File $script:TaDoc
+        $script:Ta2 = Invoke-LspDoubleDiagnostics -Ctx $script:TaCtx -File $script:TaDoc
+        $script:TaEvents = @(Read-LspDoubleEvents -Ctx $script:TaCtx)
+        $script:TaStop = Stop-LspDoubleDaemon -Ctx $script:TaCtx
+        $script:TaLog = Read-LspDoubleDaemonLog -Ctx $script:TaCtx
+        # Session B: the push-triggering document was not open at the push (the common case: no query came first).
+        $script:TbCtx = New-LspDoubleRoot -Scenario $timing
+        $script:TbCtx = Start-LspDoubleDaemon -Ctx $script:TbCtx -PluginRoot $script:PluginRoot
+        $script:TbState = Wait-LspDoubleSessionState -Ctx $script:TbCtx -States @('ready', 'unavailable')
+        $null = New-LspDoubleDocument -Ctx $script:TbCtx -Name 'PSScriptAnalyzerSettings.psd1' -Text ("@{ ExcludeRules = @('PSAvoidUsingWriteHost') }`n")
+        $script:TbDoc = New-LspDoubleDocument -Ctx $script:TbCtx -Name 'fresh.ps1' -Text ("Write-Output 2 # DOUBLE-DIAG:lambda`n")
+        $script:Tb1 = Invoke-LspDoubleDiagnostics -Ctx $script:TbCtx -File $script:TbDoc
+        $script:Tb2 = Invoke-LspDoubleDiagnostics -Ctx $script:TbCtx -File $script:TbDoc
+        $script:TbEvents = @(Read-LspDoubleEvents -Ctx $script:TbCtx)
+        $script:TbStop = Stop-LspDoubleDaemon -Ctx $script:TbCtx
+        $script:TbLog = Read-LspDoubleDaemonLog -Ctx $script:TbCtx
+    }
+    AfterAll {
+        Remove-LspDoubleRoot -Ctx $script:TaCtx
+        Remove-LspDoubleRoot -Ctx $script:TbCtx
+    }
+
+    It 'A, the scenario landed: the push carried the settings file and found the queried document open, and its empty list was sent before the daemon sent that document''s change' {
+        $script:TaState | Should -BeExactly 'ready'
+        [bool](Get-Prop $script:TaQ 'ok') | Should -BeTrue
+        $script:TaOpenAnswer | Should -BeGreaterOrEqual 1
+        $cfg = @($script:TaEvents | Where-Object { [string](Get-Prop $_ 'dir') -eq 'configuration' })
+        $cfg.Count | Should -Be 2
+        [int](Get-Prop $cfg[1] 'open') | Should -Be 1
+        [System.IO.Path]::GetFileName([string](Get-Prop $cfg[1] 'settingsPath')) | Should -BeExactly 'PSScriptAnalyzerSettings.psd1'
+        $empty = @($script:TaEvents | Where-Object { [string](Get-Prop $_ 'dir') -eq 'send' -and [string](Get-Prop $_ 'cause') -eq 'configuration' })
+        $empty.Count | Should -Be 1
+        [string](Get-Prop $empty[0] 'uri') | Should -BeExactly $script:TaUri
+        $change = @($script:TaEvents | Where-Object { [string](Get-Prop $_ 'dir') -eq 'recv' -and [string](Get-Prop $_ 'method') -eq 'textDocument/didChange' -and [string](Get-Prop $_ 'uri') -eq $script:TaUri })
+        $change.Count | Should -BeGreaterOrEqual 1
+        [int](Get-Prop $empty[0] 'ms') | Should -BeLessThan ([int](Get-Prop $change[0] 'ms')) -Because 'the empty list must reach the daemon inside the debounce, as the real PSES does'
+    }
+
+    It 'A: the pass that sent the push is stored -- its identical request is a hit with its records' {
+        [bool](Get-Prop $script:Ta1 'cached') | Should -BeFalse
+        @($script:Ta1.PSObject.Properties.Name) | Should -Not -Contain 'status'
+        (Get-LspDoubleMessages $script:Ta1) | Should -BeExactly 'kappa'
+        [bool](Get-Prop $script:Ta2 'cached') | Should -BeTrue
+        (Get-LspDoubleMessages $script:Ta2) | Should -BeExactly 'kappa'
+        $script:TaLog | Should -Not -Match ([regex]::Escape('were unanswered when the pass began: ' + $script:TaUri))
+    }
+
+    It 'B: with no document open at the push nothing is counted -- the pass that sent it is stored and its identical request is a hit' {
+        $script:TbState | Should -BeExactly 'ready'
+        $cfg = @($script:TbEvents | Where-Object { [string](Get-Prop $_ 'dir') -eq 'configuration' })
+        $cfg.Count | Should -Be 2
+        [int](Get-Prop $cfg[1] 'open') | Should -Be 0
+        [System.IO.Path]::GetFileName([string](Get-Prop $cfg[1] 'settingsPath')) | Should -BeExactly 'PSScriptAnalyzerSettings.psd1'
+        @($script:TbEvents | Where-Object { [string](Get-Prop $_ 'dir') -eq 'send' -and [string](Get-Prop $_ 'cause') -eq 'configuration' }).Count | Should -Be 0
+        [bool](Get-Prop $script:Tb1 'cached') | Should -BeFalse
+        (Get-LspDoubleMessages $script:Tb1) | Should -BeExactly 'lambda'
+        [bool](Get-Prop $script:Tb2 'cached') | Should -BeTrue
+        (Get-LspDoubleMessages $script:Tb2) | Should -BeExactly 'lambda'
+        $script:TbLog | Should -Not -Match 'were unanswered when the pass began'
+    }
+
+    It 'stopped exactly the processes it started, in both sessions, and all are gone' {
+        foreach ($s in @($script:TaStop, $script:TbStop)) {
+            $s.DaemonGone | Should -BeTrue
+            $s.DoublePid | Should -BeGreaterThan 0 -Because 'a stand-in pid of 0 would read gone (review N2)'
+            $s.DoubleGone | Should -BeTrue
+        }
     }
 }
 
