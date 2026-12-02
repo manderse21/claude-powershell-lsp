@@ -3920,9 +3920,13 @@ function Remove-InstallStagingLeftover {
 #     unchanged for 95 to 121 s. Invoke-WithinAcquisitionStallBound runs it in a nested pipeline of
 #     the installer's own runspace -- commands and variables resolve as they would inline -- and a
 #     watcher stops that pipeline once the PROCESS has received no byte for the bound: the
-#     System.Net.Sockets "bytes-received" counter on PowerShell 7, the kernel's read and other I/O
-#     transfer counters on Windows PowerShell 5.1 -- which count the process's file reads too, so a
-#     file read during a stall would restart the clock (none was seen in a stalled Save-Package).
+#     System.Net.Sockets "bytes-received" counter on PowerShell 7.1 and later (PowerShell 7.0's .NET has
+#     none: the fallback then runs unwatched, as before, and the installer logs why), the kernel's read
+#     and other I/O transfer counters on Windows PowerShell 5.1 -- which count the process's file I/O
+#     too, appends included (one Out-File -Append moved them by 50 bytes, review F9), so anything that
+#     writes or reads a file in the installer process during a stall -- a log line inside the wrapped
+#     block, say -- restarts the clock and keeps the bound from firing on 5.1. Nothing does today: in a
+#     stalled Save-Package the counters stayed flat for the whole bound (measured).
 #
 # What the bound does NOT do (review F2 of dispatch 000320, measured): a waiter's lock wait (180 s) is
 # shorter than three stalled PSScriptAnalyzer download attempts (3 x 60 s plus the 2 s and 4 s retry
@@ -4038,12 +4042,19 @@ namespace PowerShellLsp.Acquisition {
 
 function Initialize-AcquisitionNetTypes {
     # Compile the stall bound's types for this edition, once per process. Returns '' when they exist,
-    # else why they could not be built -- Add-Type refused (an application control policy, say) or the
-    # compile failed. The caller logs that and goes on as before, unbounded. (Constrained Language mode
-    # never reaches here: the installers stop earlier under it, before and after this leg -- review F5.)
+    # else why they could not be built -- Add-Type refused (by a policy that allows the plugin's scripts
+    # but not a compiled assembly, say; unmeasured), the runtime too old for the counter, or the compile
+    # failed. The caller logs that and goes on as before, unbounded. (Constrained Language mode never
+    # reaches here: the installers stop earlier under it, before and after this leg -- review F5.)
     if ($null -ne ('PowerShellLsp.Acquisition.ByteCounter' -as [type])) { return '' }
     $edition = 'Core'
     if ($PSVersionTable.PSEdition -ne 'Core') { $edition = 'Desktop' }
+    # PowerShell 7.0 runs on .NET Core 3.1, which has no System.Net.Sockets "bytes-received" counter (it
+    # came in .NET 5): the counter would read -1 forever, and the watcher would stop a download that is
+    # still receiving (review F11 of dispatch 000320; no such host measured). Say so instead.
+    if ($edition -eq 'Core' -and [System.Environment]::Version.Major -lt 5) {
+        return ('this runtime (.NET ' + [System.Environment]::Version + ') has no System.Net.Sockets byte counter (it came in .NET 5)')
+    }
     try {
         Add-Type -TypeDefinition (Get-AcquisitionNetSource -Edition $edition) -ErrorAction Stop
         return ''
@@ -4056,9 +4067,11 @@ function Enable-AcquisitionReadBound {
     # Bound each read of a web request's body at the stall bound where the default parameter values
     # cannot. Windows PowerShell 5.1: register the read-bound creator for the http and https schemes in
     # THIS process (registration cannot be undone, which suits an installer process). PowerShell 7.4 and
-    # later: nothing to do, OperationTimeoutSeconds bounds the reads. PowerShell 7.0 to 7.3: nothing CAN
-    # be done (no per-read setting, and per the 7.4 release notes a stop did not interrupt a hung read
-    # before 7.4), so say so for the log. No 7.0 to 7.3 host was measured.
+    # later: nothing to do, OperationTimeoutSeconds bounds the reads. PowerShell 7.0 to 7.3: the read is
+    # left unbounded, and this says so for the log. That is a choice (review F13 of dispatch 000320):
+    # there is no per-read setting, per the 7.4 release notes a stop did not interrupt a hung read before
+    # 7.4, and the charter's child-process fork was not taken for hosts below what PSScriptAnalyzer
+    # 1.25.0 itself needs (7.4.6). No 7.0 to 7.3 host was measured.
     # Returns '' when the reads are bounded, else why not.
     if ($PSVersionTable.PSEdition -eq 'Core') {
         $web = Get-Command -Name 'Invoke-WebRequest' -CommandType Cmdlet -ErrorAction SilentlyContinue
