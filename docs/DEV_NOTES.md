@@ -128,18 +128,21 @@ From dispatch 000316 (ER4); each is guarded through real processes on both Windo
   (`pssa-stage-<token>`), not the shared temp directory, because a lock on one data root cannot tell its
   leftovers from another root's work there. Keep a PSES staging name no longer than 19 characters: the
   extraction directory's name bounds the deepest path an install writes (MAX_PATH on 5.1).
-- **Every acquisition request fails once it has gone 60 s without a byte** (dispatch 000320, owner
-  ruling FU4-R1), so a hung request cannot hold the install lock; the installer then takes that
-  request's existing failure path. The web cmdlet takes the bound as default parameter values
-  (`Get-AcquisitionStallDefaults`): `TimeoutSec` for the wait for the response, and
-  `OperationTimeoutSeconds` for each read of the body on PowerShell 7.4 and later. Windows PowerShell
-  5.1's cmdlet has no per-read setting and a pipeline stop does not interrupt its read, so its reads
-  take the bound from a WebRequest creator registered in the installer's process
-  (`Enable-AcquisitionReadBound`). Save-Package has no setting and no progress to read, so it runs
-  inside `Invoke-WithinAcquisitionStallBound`, stopped once the process has received no byte for the
-  bound. A new acquisition call must take one of these. The lock's 180 s wait is still shorter than
-  the PSScriptAnalyzer installer's worst case, when every request stalls in turn (three download
-  attempts and the fallback, measured at 249 s): a waiter fails there, now after a bounded time.
+- **Every acquisition request is bounded at 60 s** (dispatch 000320, owner ruling FU4-R1), so a hung
+  request cannot hold the install lock indefinitely; the installer then takes that request's existing
+  failure path. The web cmdlet takes the bound as default parameter values
+  (`Get-AcquisitionStallDefaults`): `TimeoutSec` for the wait for the response -- 60 s in total, so
+  headers that trickle in over longer are cut (review F4) -- and `OperationTimeoutSeconds` for each read
+  of the body, 60 s without a byte, on PowerShell 7.4 and later. Windows PowerShell 5.1's cmdlet has no
+  per-read setting and a pipeline stop does not interrupt its read, so its reads take the bound from a
+  WebRequest creator registered in the installer's process (`Enable-AcquisitionReadBound`); on
+  PowerShell 7.0 to 7.3 a body read keeps no bound, and the installer logs that. Save-Package has no
+  setting and no progress to read, so it runs inside `Invoke-WithinAcquisitionStallBound`, stopped once
+  the process has received no byte for the bound (on 5.1 the counter counts file reads too). A new
+  acquisition call must take one of these. The lock's 180 s wait is shorter than three stalled
+  PSScriptAnalyzer download attempts and their retry sleeps (186 s): when that download stalls
+  persistently the waiter still fails, as before the bound (review F2; the hold now ends by itself, at
+  about 190 s, 249 s with a stalled fallback -- measured -- and later with a stalled mirror).
 - **The daemon reads one request line within 5,000 ms and 1 MiB** (`Read-BoundedRequestLine`). A client
   that is refused is disconnected at once; measured on both Windows hosts, `Disconnect()` ends the
   abandoned overlapped read with zero bytes in about 15 ms and the same pipe instance then serves the
