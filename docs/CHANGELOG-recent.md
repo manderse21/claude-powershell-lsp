@@ -74,8 +74,8 @@ and a stalled download followed by a stalled fallback fails after about two boun
 then proceeds. A download that keeps receiving -- 80 s in all, never 40 s without a byte -- is not cut off, and the
 offline bundle path is unchanged. Pins, hashes, URLs, source layers, retries and fallbacks are unchanged line for line
 (FU4-R2), as are the lock and its 180 s wait. One limit remains: when every request of the PSScriptAnalyzer installer
-stalls in turn -- three download attempts and then the fallback -- the first installer holds the lock for
-249 s, longer than a waiter's 180 s, so the waiter still fails there; the hold now ends by itself.
+stalls in turn -- three download attempts and then the fallback -- the first installer holds the lock for 249 s
+(measured on both hosts), longer than a waiter's 180 s, so the waiter still fails there; the hold now ends by itself.
 `tests/PowerShellLsp.InstallLock.Tests.ps1` gains one Describe beside ER4's (`-FullNameFilter '*FU4 stall-bound*'`,
 10 cases): the four lock cases above, a stalled body read and a progressing one under each of the two mechanisms, and
 the offline bundle path; RED at the base on both hosts in the six cases that need the bound, while the controls pass
