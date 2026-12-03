@@ -694,10 +694,12 @@ Describe 'FU4 stall-bound: a request that receives nothing for 60 s fails its ow
             foreach ($k in @($Environment.Keys)) { $psi.EnvironmentVariables[$k] = [string]$Environment[$k] }
             New-Item -ItemType Directory -Force -Path $TempDir | Out-Null
             foreach ($n in @('TEMP', 'TMP', 'TMPDIR')) { $psi.EnvironmentVariables[$n] = $TempDir }
+            # The start time is kept here for Complete-Fu4Child: Linux and macOS cannot report an exited child's StartTime.
             $clock = [System.Diagnostics.Stopwatch]::StartNew()
+            $started = [datetime]::Now
             $p = [System.Diagnostics.Process]::Start($psi)
             [void]$script:Er4Children.Add($p)
-            return [pscustomobject]@{ Process = $p; Clock = $clock; Out = $p.StandardOutput.ReadToEndAsync(); Err = $p.StandardError.ReadToEndAsync()
+            return [pscustomobject]@{ Process = $p; Clock = $clock; Started = $started; Out = $p.StandardOutput.ReadToEndAsync(); Err = $p.StandardError.ReadToEndAsync()
                 Done = $false; ExitCode = -999; ElapsedMs = -1L; Killed = $false; Gone = $true; StdOut = ''; StdErr = '' }
         }
 
@@ -730,7 +732,7 @@ Describe 'FU4 stall-bound: a request that receives nothing for 60 s fails its ow
                 $Run.ElapsedMs = [long]$Run.Clock.ElapsedMilliseconds
             } else {
                 $Run.ExitCode = $Run.Process.ExitCode
-                $Run.ElapsedMs = [long]($Run.Process.ExitTime - $Run.Process.StartTime).TotalMilliseconds
+                $Run.ElapsedMs = [long]($Run.Process.ExitTime - $Run.Started).TotalMilliseconds
             }
             [void]$Run.Out.Wait(5000)
             [void]$Run.Err.Wait(5000)
