@@ -219,6 +219,22 @@ the published 0% rate).
   data-driven `-ForEach` block; re-enumerate inside the `It` if you need the data at run
   time (the corpus test does this).
 
+## Timing-sensitive tests: arrange the order, do not bet on it
+
+A test whose verdict depends on one process acting before another must arrange that order: hold the
+first until the second has acted, release the late message on the early one, or record a fact before
+anyone can react to it. A delay is a bet on the host's load, and it loses a few runs in a hundred. A
+longer timeout is the same bet at better odds, and it also hides a slower product, so it is not a fix
+here (owner rulings FU6-R1 and FU6-R2). Dispatch 000321 took the known flaky tests one by one -- each
+line names the test, what it raced and what was done:
+
+- **ER3 respawn, "the scenario landed" (`tests/PowerShellLsp.DaemonAnswers.Tests.ps1`):** the stand-in server recorded its answer to `initialize` after writing it, and the daemon stops a server that refused `initialize` as soon as it has read that answer, so a stop between the two lost the record ("Expected 1, but got 0.", now and then in container-pwsh). The stand-in now records a message, then writes it, and the test's refusing server stands still for 5 s after its answer (`pauseAfterSendMs`), so on every host the stop lands where the gap was.
+- **Cache-stale (`tests/PowerShellLsp.DaemonAnswers.Tests.ps1`):** the stand-in's late answers came on a clock that left the third request 0.1 to 0.5 s to spare on an unloaded host, and a later one began with nothing unanswered and was cached. Each late answer is now released by the document's next change (`holdUntilChange`), and the test waits for the quiet point in the daemon's own log instead of sleeping 4 s.
+- **`INJECTION 2` (`tests/PowerShellLsp.HookInstrumentation.Tests.ps1`):** a 1,500 ms cap also had to cover a cold `pwsh` start, so a start slower than that read as `killed-at-cap`. The same capped wait now begins once the child has exited (`-AfterExit`).
+- **The orchestrated installer pair, `pses` and `pssa` (`tests/PowerShellLsp.InstallLock.Tests.ps1`):** the second installer's start-up raced what was left of the first one's work (a PSES install takes about two seconds), and one that arrived late found the install finished and never waited for the lock. A driver around the unchanged installers now holds the first one's extraction until the second is waiting.
+- **Benchmark warm path (`tests/PowerShellLsp.Benchmark.Tests.ps1`), left as it was:** it waits 8 s for its warm daemon to be ready, less than the 20 s the same file allows a cold start, so a daemon that is ready in between leaves nothing to measure and three tests fail. Every fix raises or removes that wait, which is the owner's to rule on.
+- **The honor tests of dispatch 000018 (`tests/PowerShellLsp.Integration.Tests.ps1`), left as they were:** their daemon gives PSES 30 s to answer `initialize` and then serves `unavailable` for the session, so a host that enters Modern Standby across that start fails them (ruling FU4-RC4). Keep the host awake.
+
 ## Temporary RED exclusions are bounded, not blanket
 
 Some tests are committed **failing on purpose**: they measure a defect that a later leg fixes

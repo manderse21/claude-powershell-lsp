@@ -30,6 +30,31 @@ A pin bump that changes observable diagnostics behavior ships as a MINOR; a pure
 security/patch re-pin with no behavior change ships as a PATCH.
 
 ## [Unreleased]
+PATCH: **Four timing-sensitive tests no longer depend on how fast the host is; two more are left as they were, with
+their causes recorded** (dispatch 000321, leg FU6; owner rulings FU6-R1 to FU6-R3; the follow-up that ruling FU4-RC6
+of dispatch 000320 asked for). Tests and their fixtures only: nothing under `scripts/` changes, and no assertion,
+expected value, timeout or bound is loosened. First, leg ER3's respawn test (dispatch 000315), which failed now and
+then in the container-pwsh CI job with "Expected 1, but got 0.": the scripted stand-in server recorded its answer to
+`initialize` after writing it, and the daemon stops a server that refused `initialize` as soon as it has read that
+answer, so a stop between the two lost the record of an answer the daemon had received. The stand-in now records a
+message before it writes it. The test's refusing server also stands still for 5 s after its answer, so the daemon's
+stop lands in that gap every time, on every host: with the old order the test then fails on Windows PowerShell 5.1 and
+PowerShell 7 with the CI job's message, and with the new order it passes. Three more were treated the same way, each
+failing at the base on both hosts with its gap held open on purpose and passing now with the same delay in place.
+ER3's cache-stale test: its stand-in answered late on a clock that left the third request 0.1 to 0.5 s to spare on an
+unloaded host; each late answer is now released by the document's next change. The hook instrumentation's
+`INJECTION 2`: its 1,500 ms cap also had to cover a cold `pwsh` start; the capped wait now begins once the child has
+exited. And leg ER4's orchestrated installer pairs (dispatch 000316): the second installer's start-up raced what was
+left of the first one's work, about two seconds in all for PSES; a driver around the unchanged installers now holds
+the first one's extraction until the second is waiting for the lock. Each of the four still fails when the defect it
+was written for is put back; the PSES pair, run against the installers from before the install lock, failed on all ten
+runs (five per host), one installer tripping over the other's download or extraction each time. Left as they were: the
+Benchmark's warm-path tests, which wait 8 s for their daemon to be ready, less than the 20 s the same file allows a
+cold start -- every fix would raise or remove that wait, so it is put to the owner (ruling FU6-R2) -- and the honor
+tests of dispatch 000018, which fail when the host enters Modern Standby while their daemon starts PSES (ruling
+FU4-RC4). `docs/DEV_NOTES.md` gives the cause and the treatment of each, one line per test. No knob, status token, CLI
+flag or exit code is added.
+
 PATCH: **A hung download no longer holds the install lock indefinitely: each acquisition request fails once it has
 waited 60 seconds for its response, or 60 seconds for the next byte of its body (on Windows PowerShell 5.1 and
 PowerShell 7.4 and later)** (dispatch 000320, leg FU4 -- review finding R2 of leg ER4, dispatch 000316; owner rulings
