@@ -538,3 +538,468 @@ Describe 'ER4 lock-control: with the marker present the lock is never created or
         @(Get-Er4InstallProblem -Component $Component -DataRoot $root) | Should -BeNullOrEmpty
     }
 }
+
+# ------------------------------------------------------------------------------------------------------
+# FU4 -- a hung acquisition cannot hold the install lock (dispatch 000320; ER4 review R2; owner rulings
+# FU4-R1 to FU4-R3). Above, the lock is held across the installers' acquisition. At the base no request
+# had a time bound, so an installer whose request waited forever for a byte held the lock, and every
+# other installer of that data root waited its 180 s and failed with exit 1 naming the lock, until the
+# first process was stopped. Each request now fails once it has gone 60 s without a byte (FU4-R1), and
+# the installer takes that request's existing failure path.
+#
+# HOW. Loopback endpoints in THIS process accept connections and never send a byte: an HTTPS mirror base
+# (the TLS handshake never completes), and a proxy (the CONNECT is never answered) -- PowerShell 7 reads
+# HTTPS_PROXY; Windows PowerShell 5.1 reads no proxy variable, so its installer runs, unchanged, after
+# the process-wide default proxy is set. The scripted proxy of the gallery-fallback case tells the
+# download from Save-Package by the User-Agent each puts on its CONNECT (measured on both hosts). The
+# shipped installers run as real child processes; each case's second installer starts the moment the
+# first one's request has reached its endpoint -- so it starts while the first holds the lock. Every
+# case and control runs at once, so the file pays the 60 s bound about twice, not once per case.
+#
+# WHAT THE FALLBACK CASE DOES NOT SHOW. It stalls only the download's FIRST attempt (the next two are
+# answered 502 at once), so the first installer releases the lock after about two bounds. When all three
+# attempts stall, they and the retry sleeps take 186 s, longer than the waiter's 180 s, and the waiter
+# still fails -- review F2 of dispatch 000320, measured there and left to the owner (the retries and the
+# lock wait are unchanged by this leg).
+#
+# RED AT THE BASE: this file, copied into the base tree and run there, fails the four lock cases (the
+# first installer never returns; the second fails at its 180 s) and the two stalled-read cases (no
+# bound); the two progressing-read controls and the offline control pass there too.
+# ------------------------------------------------------------------------------------------------------
+
+Describe 'FU4 stall-bound: a request that receives nothing for 60 s fails its own way, and the installer waiting on the lock proceeds (dispatch 000320)' {
+    BeforeAll {
+        # The bound, spelled here rather than read from Get-AcquisitionStallMs so this file runs -- and
+        # fails for the right reason -- in the base tree, which has no such function.
+        $script:Fu4BoundSec = 60
+        $script:Fu4MarginSec = 20
+        $script:Fu4Endpoints = New-Object System.Collections.ArrayList
+        $script:Fu4Held = New-Object System.Collections.ArrayList
+        $script:Fu4Trickles = New-Object System.Collections.ArrayList
+        $script:Fu4Clock = [System.Diagnostics.Stopwatch]::StartNew()
+
+        function script:New-Fu4Endpoint {
+            # A loopback endpoint. hold: accept and hold every connection, read nothing, send nothing.
+            # script: the gallery-fallback proxy (see Update-Fu4Endpoint). trickle / headstall: an HTTP
+            # server for the read controls.
+            param([ValidateSet('hold', 'script', 'trickle', 'headstall')][string]$Kind, [int]$GapMs = 0, [int]$Pieces = 0)
+            $l = [System.Net.Sockets.TcpListener]::new([System.Net.IPAddress]::Loopback, 0)
+            $l.Start(64)
+            $ep = [pscustomobject]@{
+                Kind = $Kind; Listener = $l; Port = ([System.Net.IPEndPoint]$l.LocalEndpoint).Port
+                Accepted = 0; PluginConnects = 0; NuGetConnects = 0; GapMs = $GapMs; Pieces = $Pieces
+            }
+            [void]$script:Fu4Endpoints.Add($ep)
+            return $ep
+        }
+
+        function script:Read-Fu4Head {
+            # The request head a client sends first (an HTTP request or a CONNECT), or '' after 3 s.
+            param($Client)
+            $Client.ReceiveTimeout = 3000
+            $head = ''
+            try {
+                $s = $Client.GetStream()
+                $buf = New-Object byte[] 4096
+                while ($head.IndexOf("`r`n`r`n") -lt 0) {
+                    $n = $s.Read($buf, 0, $buf.Length)
+                    if ($n -le 0) { break }
+                    $head += [System.Text.Encoding]::ASCII.GetString($buf, 0, $n)
+                }
+            } catch { $head = $head + '' }
+            return $head
+        }
+
+        function script:Send-Fu4Bytes {
+            param($Client, [byte[]]$Bytes)
+            $s = $Client.GetStream()
+            $s.Write($Bytes, 0, $Bytes.Length)
+            $s.Flush()
+        }
+
+        function script:Update-Fu4Endpoint {
+            # Accept what is pending. The scripted proxy reads each CONNECT's head: it holds the first one
+            # carrying ensure-pssa's own User-Agent (the download's first attempt) and every one carrying
+            # Save-Package's (Mozilla/5.0 NuGet), and answers the download's later attempts 502 at once, so
+            # the fallback is reached after one stalled attempt instead of three.
+            param($Ep)
+            while ($Ep.Listener.Pending()) {
+                $c = $Ep.Listener.AcceptTcpClient()
+                $Ep.Accepted++
+                if ($Ep.Kind -eq 'hold') { [void]$script:Fu4Held.Add($c); continue }
+                $head = Read-Fu4Head -Client $c
+                if ($Ep.Kind -eq 'script') {
+                    if ($head -match 'User-Agent: powershell-lsp-plugin') {
+                        $Ep.PluginConnects++
+                        if ($Ep.PluginConnects -gt 1) {
+                            try { Send-Fu4Bytes -Client $c -Bytes ([System.Text.Encoding]::ASCII.GetBytes("HTTP/1.1 502 Bad Gateway`r`nContent-Length: 0`r`nConnection: close`r`n`r`n")) } catch { $head = '' }
+                            $c.Close()
+                            continue
+                        }
+                    } elseif ($head -match 'User-Agent: [^\r\n]*NuGet') {
+                        $Ep.NuGetConnects++
+                    }
+                    [void]$script:Fu4Held.Add($c)
+                    continue
+                }
+                $len = 20000
+                if ($Ep.Kind -eq 'headstall') { $len = 1000000 }
+                if ($Ep.Kind -eq 'trickle') { $len = 1000 * $Ep.Pieces }
+                Send-Fu4Bytes -Client $c -Bytes ([System.Text.Encoding]::ASCII.GetBytes("HTTP/1.1 200 OK`r`nContent-Type: application/octet-stream`r`nContent-Length: $len`r`nConnection: close`r`n`r`n"))
+                if ($Ep.Kind -eq 'headstall') {
+                    Send-Fu4Bytes -Client $c -Bytes (New-Object byte[] 20000)
+                    [void]$script:Fu4Held.Add($c)
+                } else {
+                    [void]$script:Fu4Trickles.Add([pscustomobject]@{ Client = $c; Ep = $Ep; Left = $Ep.Pieces; Next = 0L })
+                }
+            }
+        }
+
+        function script:Update-Fu4Trickles {
+            # Send each trickle's next 1000-byte piece when it is due: the first at once, then one every
+            # GapMs; close the connection after the last.
+            foreach ($t in @($script:Fu4Trickles)) {
+                if ($t.Left -le 0 -or $script:Fu4Clock.ElapsedMilliseconds -lt $t.Next) { continue }
+                try { Send-Fu4Bytes -Client $t.Client -Bytes (New-Object byte[] 1000) } catch { $t.Left = 1 }
+                $t.Left--
+                $t.Next = $script:Fu4Clock.ElapsedMilliseconds + $t.Ep.GapMs
+                if ($t.Left -le 0) { try { $t.Client.Close() } catch { $t.Left = 0 } }
+            }
+        }
+
+        function script:Start-Fu4Child {
+            # One child of this host. -Script runs a file; -ProxyFor51 first sets Windows PowerShell 5.1's
+            # process-wide default proxy and then runs the file unchanged. -Environment adds variables;
+            # every artifact-source and proxy variable of this process is removed first.
+            param([string]$Script, [string[]]$ScriptArgs = @(), [hashtable]$Environment = @{}, [string]$ProxyFor51 = '', [string]$TempDir)
+            $psi = New-Object System.Diagnostics.ProcessStartInfo
+            $psi.FileName = $script:HostExe
+            $psi.UseShellExecute = $false
+            $psi.RedirectStandardOutput = $true
+            $psi.RedirectStandardError = $true
+            $psi.CreateNoWindow = $true
+            if (-not [string]::IsNullOrEmpty($ProxyFor51)) {
+                $cmd = "[System.Net.WebRequest]::DefaultWebProxy = New-Object System.Net.WebProxy('" + $ProxyFor51 +
+                    "'); & '" + $Script.Replace("'", "''") + "'; exit `$LASTEXITCODE"
+                Add-ProcessArguments $psi @('-NoLogo', '-NoProfile', '-ExecutionPolicy', 'Bypass', '-EncodedCommand',
+                    [Convert]::ToBase64String([System.Text.Encoding]::Unicode.GetBytes($cmd)))
+            } else {
+                Add-ProcessArguments $psi (@('-NoLogo', '-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', $Script) + $ScriptArgs)
+            }
+            foreach ($n in @('POWERSHELL_LSP_ARTIFACT_MIRROR_BASE', 'POWERSHELL_LSP_ARTIFACT_BUNDLE_DIR', 'POWERSHELL_LSP_PSSA_CACHE',
+                    'HTTPS_PROXY', 'HTTP_PROXY', 'ALL_PROXY', 'NO_PROXY', 'https_proxy', 'http_proxy', 'all_proxy', 'no_proxy')) {
+                if ($psi.EnvironmentVariables.ContainsKey($n)) { $psi.EnvironmentVariables.Remove($n) }
+            }
+            $psi.EnvironmentVariables['POWERSHELL_TELEMETRY_OPTOUT'] = '1'
+            foreach ($k in @($Environment.Keys)) { $psi.EnvironmentVariables[$k] = [string]$Environment[$k] }
+            New-Item -ItemType Directory -Force -Path $TempDir | Out-Null
+            foreach ($n in @('TEMP', 'TMP', 'TMPDIR')) { $psi.EnvironmentVariables[$n] = $TempDir }
+            # The start time is kept here for Complete-Fu4Child: Linux and macOS cannot report an exited child's StartTime.
+            $clock = [System.Diagnostics.Stopwatch]::StartNew()
+            $started = [datetime]::Now
+            $p = [System.Diagnostics.Process]::Start($psi)
+            [void]$script:Er4Children.Add($p)
+            return [pscustomobject]@{ Process = $p; Clock = $clock; Started = $started; Out = $p.StandardOutput.ReadToEndAsync(); Err = $p.StandardError.ReadToEndAsync()
+                Done = $false; ExitCode = -999; ElapsedMs = -1L; Killed = $false; Gone = $true; StdOut = ''; StdErr = '' }
+        }
+
+        function script:Start-Fu4Installer {
+            # A shipped installer against $DataRoot: -Mirror sets the mirror base, -Bundle the offline bundle,
+            # -Proxy routes its web requests through a loopback proxy (HTTPS_PROXY on PowerShell 7; the
+            # process-wide default proxy on Windows PowerShell 5.1).
+            param([string]$Component, [string]$DataRoot, [string]$Mirror = '', [switch]$Bundle, [string]$Proxy = '')
+            $envs = @{ CLAUDE_PLUGIN_DATA = $DataRoot }
+            if ($Mirror) { $envs['POWERSHELL_LSP_ARTIFACT_MIRROR_BASE'] = $Mirror }
+            if ($Bundle) { $envs['POWERSHELL_LSP_ARTIFACT_BUNDLE_DIR'] = $script:Er4Bundle }
+            $p51 = ''
+            if ($Proxy) {
+                if ($PSVersionTable.PSEdition -eq 'Core') { foreach ($n in @('HTTPS_PROXY', 'HTTP_PROXY', 'ALL_PROXY')) { $envs[$n] = $Proxy } }
+                else { $p51 = $Proxy }
+            }
+            return (Start-Fu4Child -Script (Join-Path $script:ScriptsDir ('ensure-' + $Component + '.ps1')) -Environment $envs `
+                    -ProxyFor51 $p51 -TempDir (Join-Path $DataRoot ('tmp-' + [guid]::NewGuid().ToString('N').Substring(0, 6))))
+        }
+
+        function script:Complete-Fu4Child {
+            # Record a child that exited; stop one still running and prove it gone.
+            param($Run)
+            if ($null -eq $Run -or $Run.Done) { return }
+            if (-not $Run.Process.HasExited) {
+                try { $Run.Process.Kill() } catch { $Run.Killed = $true }
+                [void]$Run.Process.WaitForExit(15000)
+                $Run.Killed = $true
+                $Run.Gone = ($null -eq (Get-Process -Id $Run.Process.Id -ErrorAction SilentlyContinue))
+                $Run.ElapsedMs = [long]$Run.Clock.ElapsedMilliseconds
+            } else {
+                $Run.ExitCode = $Run.Process.ExitCode
+                $Run.ElapsedMs = [long]($Run.Process.ExitTime - $Run.Started).TotalMilliseconds
+            }
+            [void]$Run.Out.Wait(5000)
+            [void]$Run.Err.Wait(5000)
+            $Run.StdOut = [string]$Run.Out.Result
+            $Run.StdErr = [string]$Run.Err.Result
+            $Run.Done = $true
+        }
+
+        function script:Get-Fu4LogLine {
+            # The installer log as (Time, Text) records.
+            param([string]$Component, [string]$DataRoot)
+            $out = @()
+            foreach ($line in ((Get-Er4Log -Component $Component -DataRoot $DataRoot) -split "`r?`n")) {
+                $m = [regex]::Match($line, '^\[([^\]]+)\] (.*)$')
+                if ($m.Success) {
+                    $out += [pscustomobject]@{ Time = [DateTimeOffset]::Parse($m.Groups[1].Value, [System.Globalization.CultureInfo]::InvariantCulture); Text = $m.Groups[2].Value }
+                }
+            }
+            return , $out
+        }
+
+        function script:Get-Fu4GapSec {
+            # Seconds from the first line matching $From to the first line after it matching $To; -1 if either is absent.
+            param($Lines, [string]$From, [string]$To)
+            $start = $null
+            foreach ($l in @($Lines)) {
+                if ($null -eq $start) { if ($l.Text -match $From) { $start = $l.Time } }
+                elseif ($l.Text -match $To) { return [Math]::Round(($l.Time - $start).TotalSeconds, 1) }
+            }
+            return -1
+        }
+
+        # THE CASES. A is the installer whose request stalls; B waits on the lock behind it.
+        $mirrorEp = New-Fu4Endpoint -Kind 'hold'
+        $mirrorEp2 = New-Fu4Endpoint -Kind 'hold'
+        $proxyEp = New-Fu4Endpoint -Kind 'hold'
+        $scriptEp = New-Fu4Endpoint -Kind 'script'
+        $script:Fu4Cases = @(
+            [pscustomobject]@{ Name = 'pses-mirror'; Component = 'pses'; Ep = $mirrorEp; Root = (New-Er4Root -Tag 'f4ms')
+                AArgs = @{ Mirror = ('https://127.0.0.1:' + $mirrorEp.Port); Bundle = $true }; BArgs = @{ Mirror = ('https://127.0.0.1:' + $mirrorEp.Port); Bundle = $true }; A = $null; B = $null },
+            [pscustomobject]@{ Name = 'pssa-mirror'; Component = 'pssa'; Ep = $mirrorEp2; Root = (New-Er4Root -Tag 'f4mp')
+                AArgs = @{ Mirror = ('https://127.0.0.1:' + $mirrorEp2.Port); Bundle = $true }; BArgs = @{ Mirror = ('https://127.0.0.1:' + $mirrorEp2.Port); Bundle = $true }; A = $null; B = $null },
+            [pscustomobject]@{ Name = 'pses-download'; Component = 'pses'; Ep = $proxyEp; Root = (New-Er4Root -Tag 'f4ds')
+                AArgs = @{ Proxy = ('http://127.0.0.1:' + $proxyEp.Port) }; BArgs = @{ Bundle = $true }; A = $null; B = $null },
+            [pscustomobject]@{ Name = 'pssa-fallback'; Component = 'pssa'; Ep = $scriptEp; Root = (New-Er4Root -Tag 'f4dp')
+                AArgs = @{ Proxy = ('http://127.0.0.1:' + $scriptEp.Port) }; BArgs = @{ Bundle = $true }; A = $null; B = $null }
+        )
+
+        # THE READ CONTROLS, each in a child of this host, against a loopback HTTP server. 'defaults': the
+        # real web cmdlet with the bound the installers give it (default parameter values, and on 5.1 the
+        # read bound). 'watch': the watcher the gallery fallback runs in, around a plain socket reader that
+        # honours a pipeline stop between reads, as Save-Package does (5.1's web cmdlet does not, mid-body,
+        # which is why it takes the read bound instead). In the base tree, which has neither, no bound.
+        $ctlRoot = New-Er4Root -Tag 'f4ct'
+        $ctlScript = Join-Path $ctlRoot 'read-control.ps1'
+        Set-Content -LiteralPath $ctlScript -Encoding ascii -Value @(
+            'param([string]$Lib, [string]$Url, [string]$OutFile, [string]$Mode)',
+            '$ErrorActionPreference = ''Stop''',
+            '$ProgressPreference = ''SilentlyContinue''',
+            '. $Lib',
+            '$bound = ($null -ne (Get-Command Get-AcquisitionStallDefaults -ErrorAction SilentlyContinue))',
+            'function Receive-Fu4Http {',
+            '    param([string]$Url, [string]$OutFile)',
+            '    $u = [Uri]$Url',
+            '    $client = New-Object System.Net.Sockets.TcpClient',
+            '    $client.Connect($u.Host, $u.Port)',
+            '    $s = $client.GetStream()',
+            '    $req = [System.Text.Encoding]::ASCII.GetBytes(''GET '' + $u.PathAndQuery + " HTTP/1.1`r`nHost: " + $u.Authority + "`r`nConnection: close`r`n`r`n")',
+            '    $s.Write($req, 0, $req.Length)',
+            '    $fs = [System.IO.File]::Create($OutFile)',
+            '    $head = New-Object System.IO.MemoryStream',
+            '    $inBody = $false',
+            '    $buf = New-Object byte[] 65536',
+            '    try {',
+            '        while ($true) {',
+            '            $t = $s.ReadAsync($buf, 0, $buf.Length)',
+            '            while (-not $t.Wait(200)) { }',
+            '            $n = $t.Result',
+            '            if ($n -le 0) { break }',
+            '            if ($inBody) { $fs.Write($buf, 0, $n); continue }',
+            '            $head.Write($buf, 0, $n)',
+            '            $all = $head.ToArray()',
+            '            $text = [System.Text.Encoding]::ASCII.GetString($all)',
+            '            $end = $text.IndexOf("`r`n`r`n")',
+            '            if ($end -ge 0) { $inBody = $true; $fs.Write($all, $end + 4, $all.Length - $end - 4) }',
+            '        }',
+            '    } finally { $fs.Dispose(); $client.Close() }',
+            '}',
+            '$sw = [System.Diagnostics.Stopwatch]::StartNew()',
+            'try {',
+            '    if ($bound -and $Mode -eq ''defaults'') {',
+            '        $PSDefaultParameterValues = Get-AcquisitionStallDefaults -Defaults $PSDefaultParameterValues',
+            '        $note = Enable-AcquisitionReadBound',
+            '        if ($note) { throw (''read bound not in place: '' + $note) }',
+            '    }',
+            '    if ($Mode -eq ''watch'') {',
+            '        if ($bound) { Invoke-WithinAcquisitionStallBound -Action { Receive-Fu4Http -Url $Url -OutFile $OutFile } }',
+            '        else { Receive-Fu4Http -Url $Url -OutFile $OutFile }',
+            '    } else { Invoke-WebRequest -Uri $Url -OutFile $OutFile -UseBasicParsing }',
+            '    $o = ''ok''',
+            '} catch { $o = ''error: '' + $_.Exception.Message }',
+            '$len = -1',
+            'if (Test-Path -LiteralPath $OutFile) { $len = (Get-Item -LiteralPath $OutFile).Length }',
+            '''RESULT|'' + $o + ''|'' + $sw.ElapsedMilliseconds + ''|'' + $len + ''|'' + $bound'
+        )
+        $lib = Join-Path $script:ScriptsDir 'lib/lsp-common.ps1'
+        $script:Fu4Controls = @()
+        foreach ($c in @(
+                @{ Name = 'progress-defaults'; Kind = 'trickle'; Mode = 'defaults' },
+                @{ Name = 'progress-watch'; Kind = 'trickle'; Mode = 'watch' },
+                @{ Name = 'stall-defaults'; Kind = 'headstall'; Mode = 'defaults' },
+                @{ Name = 'stall-watch'; Kind = 'headstall'; Mode = 'watch' })) {
+            # A trickle: three 1000-byte pieces 40 s apart -- 80 s in all, no wait for a byte longer than 40 s.
+            $ep = New-Fu4Endpoint -Kind $c.Kind -GapMs 40000 -Pieces 3
+            $out = Join-Path $ctlRoot ($c.Name + '.bin')
+            $script:Fu4Controls += [pscustomobject]@{ Name = $c.Name; Kind = $c.Kind; Ep = $ep
+                Run = (Start-Fu4Child -Script $ctlScript -ScriptArgs @('-Lib', $lib, '-Url', ('http://127.0.0.1:' + $ep.Port + '/x'), '-OutFile', $out, '-Mode', $c.Mode) `
+                        -TempDir (Join-Path $ctlRoot ('tmp-' + $c.Name))) }
+        }
+
+        foreach ($k in $script:Fu4Cases) {
+            $a = $k.AArgs
+            $k.A = Start-Fu4Installer -Component $k.Component -DataRoot $k.Root -Mirror ([string]$a['Mirror']) -Bundle:([bool]$a['Bundle']) -Proxy ([string]$a['Proxy'])
+        }
+        # Serve every endpoint; start each case's B once its A's request has reached the endpoint (A then
+        # holds the lock: every request is made under it). Done when every case's B has finished -- or its A
+        # finished without ever reaching the endpoint -- and every control has, or 150 s have passed.
+        while ($script:Fu4Clock.ElapsedMilliseconds -lt 360000) {
+            foreach ($ep in @($script:Fu4Endpoints)) { Update-Fu4Endpoint -Ep $ep }
+            Update-Fu4Trickles
+            $casesDone = $true
+            foreach ($k in $script:Fu4Cases) {
+                $reached = ($k.Ep.Accepted -ge 1)
+                if ($k.Ep.Kind -eq 'script') { $reached = ($k.Ep.PluginConnects -ge 1) }
+                if ($null -eq $k.B -and $reached) {
+                    $b = $k.BArgs
+                    $k.B = Start-Fu4Installer -Component $k.Component -DataRoot $k.Root -Mirror ([string]$b['Mirror']) -Bundle:([bool]$b['Bundle']) -Proxy ([string]$b['Proxy'])
+                }
+                if ($null -ne $k.B) { if (-not $k.B.Process.HasExited) { $casesDone = $false } }
+                elseif (-not $k.A.Process.HasExited) { $casesDone = $false }
+            }
+            $controlsDone = (@($script:Fu4Controls | Where-Object { -not $_.Run.Process.HasExited }).Count -eq 0)
+            if ($casesDone -and ($controlsDone -or $script:Fu4Clock.ElapsedMilliseconds -ge 150000)) { break }
+            Start-Sleep -Milliseconds 100
+        }
+        foreach ($k in $script:Fu4Cases) { Complete-Fu4Child -Run $k.A; Complete-Fu4Child -Run $k.B }
+        foreach ($c in $script:Fu4Controls) { Complete-Fu4Child -Run $c.Run }
+        foreach ($k in $script:Fu4Cases) {
+            $k | Add-Member -NotePropertyName Log -NotePropertyValue (Get-Fu4LogLine -Component $k.Component -DataRoot $k.Root)
+            $bl = 'B not started'
+            if ($null -ne $k.B) { $bl = ('B exit ' + $k.B.ExitCode + ' after ' + $k.B.ElapsedMs + ' ms' + $(if ($k.B.Killed) { ' (stopped)' } else { '' })) }
+            Write-Host ('FU4 ' + $k.Name + ': A exit ' + $k.A.ExitCode + ' after ' + $k.A.ElapsedMs + ' ms' + $(if ($k.A.Killed) { ' (stopped)' } else { '' }) +
+                '; ' + $bl + '; endpoint accepted ' + $k.Ep.Accepted + ' (download CONNECTs ' + $k.Ep.PluginConnects + ', Save-Package CONNECTs ' + $k.Ep.NuGetConnects + ')')
+        }
+        foreach ($c in $script:Fu4Controls) {
+            Write-Host ('FU4 ' + $c.Name + ': ' + ($c.Run.StdOut.Trim()) + $(if ($c.Run.Killed) { ' (stopped after ' + $c.Run.ElapsedMs + ' ms)' } else { '' }))
+        }
+    }
+    AfterAll {
+        foreach ($c in @($script:Fu4Held)) { try { $c.Close() } catch { $c = $null } }
+        foreach ($ep in @($script:Fu4Endpoints)) { try { $ep.Listener.Stop() } catch { $ep = $null } }
+    }
+
+    It 'the stalled <Name> installer abandons its silent mirror after the bound, installs from the next layer and releases the lock; the waiter proceeds' -ForEach @(
+        @{ Name = 'pses-mirror'; Start = '^Bootstrapping PSES '; Done = 'PSES bootstrap complete \(source: bundle\)' },
+        @{ Name = 'pssa-mirror'; Start = '^vendoring PSScriptAnalyzer '; Done = 'vendored at .*\(source: bundle\)' }
+    ) {
+        $k = @($script:Fu4Cases | Where-Object { $_.Name -eq $Name })[0]
+        $k.Ep.Accepted | Should -BeGreaterOrEqual 1 -Because 'the first installer''s mirror fetch must have reached the silent endpoint'
+        $k.A.Killed | Should -BeFalse -Because 'the first installer must end by itself (at the base it never does)'
+        $k.A.ExitCode | Should -Be 0 -Because ('it falls through to the bundle; stderr: ' + $k.A.StdErr)
+        $stall = Get-Fu4GapSec -Lines $k.Log -From $Start -To '^artifact-source: mirror miss \('
+        $stall | Should -BeGreaterOrEqual ($script:Fu4BoundSec - 1) -Because 'the mirror is abandoned at the bound, not before'
+        $stall | Should -BeLessOrEqual ($script:Fu4BoundSec + $script:Fu4MarginSec) -Because 'and within the bound plus the margin'
+        ((@($k.Log) | ForEach-Object { $_.Text }) -join "`n") | Should -Match 'resolved from bundle'
+        ($null -ne $k.B) | Should -BeTrue -Because 'the waiter must have started while the first installer held the lock'
+        $k.B.Killed | Should -BeFalse
+        $k.B.ExitCode | Should -Be 0 -Because ('the waiter must not reach its 180 s lock bound; stderr: ' + $k.B.StdErr)
+        $log = (@($k.Log) | ForEach-Object { $_.Text }) -join "`n"
+        Get-Er4Count -Text $log -Pattern 'waited \d+ ms for install lock' | Should -Be 1 -Because 'the second installer waited on the lock'
+        Get-Er4Count -Text $log -Pattern 'marker found under the install lock' | Should -Be 1 -Because 'and found the first one''s install'
+        Get-Er4Count -Text $log -Pattern $Done | Should -Be 1
+        @(Get-Er4InstallProblem -Component $k.Component -DataRoot $k.Root) | Should -BeNullOrEmpty
+    }
+
+    It 'the stalled PSES download fails at the bound with its existing loud failure and releases the lock; the waiter installs' {
+        $k = @($script:Fu4Cases | Where-Object { $_.Name -eq 'pses-download' })[0]
+        $k.Ep.Accepted | Should -BeGreaterOrEqual 1 -Because 'the download must have reached the silent proxy'
+        $k.A.Killed | Should -BeFalse -Because 'the stalled installer must end by itself (at the base it never does)'
+        $k.A.ExitCode | Should -Be 1 -Because 'a failed download ends in the existing exit 1'
+        $k.A.StdErr | Should -Match 'ensure-pses: PSES bootstrap failed for '
+        ($null -ne $k.B) | Should -BeTrue -Because 'the waiter must have started while the first installer held the lock'
+        $stall = Get-Fu4GapSec -Lines $k.Log -From '^Bootstrapping PSES ' -To '^PSES bootstrap FAILED: '
+        $stall | Should -BeGreaterOrEqual ($script:Fu4BoundSec - 1)
+        $stall | Should -BeLessOrEqual ($script:Fu4BoundSec + $script:Fu4MarginSec)
+        $k.B.Killed | Should -BeFalse
+        $k.B.ExitCode | Should -Be 0 -Because ('the waiter installs once the lock is released; stderr: ' + $k.B.StdErr)
+        $log = (@($k.Log) | ForEach-Object { $_.Text }) -join "`n"
+        Get-Er4Count -Text $log -Pattern 'waited \d+ ms for install lock' | Should -Be 1
+        Get-Er4Count -Text $log -Pattern 'PSES bootstrap complete \(source: bundle\)' | Should -Be 1
+        @(Get-Er4InstallProblem -Component 'pses' -DataRoot $k.Root) | Should -BeNullOrEmpty
+    }
+
+    It 'the stalled PSScriptAnalyzer download times out at the bound, its gallery fallback is stopped at the bound, the existing loud failure follows and releases the lock; the waiter installs' {
+        $k = @($script:Fu4Cases | Where-Object { $_.Name -eq 'pssa-fallback' })[0]
+        $k.Ep.PluginConnects | Should -BeGreaterOrEqual 1 -Because 'the download''s first attempt must have reached the scripted proxy'
+        $k.A.Killed | Should -BeFalse -Because 'the stalled installer must end by itself (at the base it never does)'
+        $k.A.ExitCode | Should -Be 1 -Because 'a failed fallback ends in the existing exit 1'
+        $k.A.StdErr | Should -Match 'ensure-pssa: failed to vendor PSScriptAnalyzer '
+        ($null -ne $k.B) | Should -BeTrue -Because 'the waiter must have started while the first installer held the lock'
+        $first = Get-Fu4GapSec -Lines $k.Log -From '^vendoring PSScriptAnalyzer ' -To '^verified \.nupkg download attempt 1 of 3 failed: '
+        $first | Should -BeGreaterOrEqual ($script:Fu4BoundSec - 1) -Because 'the first attempt waits the bound'
+        $first | Should -BeLessOrEqual ($script:Fu4BoundSec + $script:Fu4MarginSec)
+        $k.Ep.NuGetConnects | Should -BeGreaterOrEqual 1 -Because 'the gallery fallback must have reached the scripted proxy'
+        $fallback = Get-Fu4GapSec -Lines $k.Log -From 'trying the gallery fallback' -To '^verified \.nupkg method failed \(download/expand\): no byte received for 60 s'
+        $fallback | Should -BeGreaterOrEqual ($script:Fu4BoundSec - 1) -Because 'the fallback is stopped at the bound, not before'
+        $fallback | Should -BeLessOrEqual ($script:Fu4BoundSec + $script:Fu4MarginSec)
+        $k.B.Killed | Should -BeFalse
+        $k.B.ExitCode | Should -Be 0 -Because ('the waiter installs once the lock is released; stderr: ' + $k.B.StdErr)
+        $log = (@($k.Log) | ForEach-Object { $_.Text }) -join "`n"
+        Get-Er4Count -Text $log -Pattern 'waited \d+ ms for install lock' | Should -Be 1
+        Get-Er4Count -Text $log -Pattern 'vendored at .*\(source: bundle\)' | Should -Be 1
+        @(Get-Er4InstallProblem -Component 'pssa' -DataRoot $k.Root) | Should -BeNullOrEmpty
+    }
+
+    It 'a body that stops after its first bytes fails at the bound -- <Name>' -ForEach @(
+        @{ Name = 'stall-defaults'; Message = 'timed out|OperationTimeout' },
+        @{ Name = 'stall-watch'; Message = 'no byte received for 60 s' }
+    ) {
+        $c = @($script:Fu4Controls | Where-Object { $_.Name -eq $Name })[0]
+        $c.Ep.Accepted | Should -Be 1
+        $c.Run.Killed | Should -BeFalse -Because 'the read must end by itself (at the base it never does)'
+        $f = $c.Run.StdOut.Trim().Split('|')
+        $f[0] | Should -Be 'RESULT'
+        $f[4] | Should -Be 'True' -Because 'the tree under test carries the bound'
+        $f[1] | Should -Match $Message
+        [long]$f[2] | Should -BeGreaterOrEqual (($script:Fu4BoundSec - 1) * 1000)
+        [long]$f[2] | Should -BeLessOrEqual (($script:Fu4BoundSec + $script:Fu4MarginSec) * 1000)
+    }
+
+    It 'CONTROL: a download that keeps receiving -- 80 s in all, no wait for a byte over 40 s -- is not cut off -- <Name>' -ForEach @(
+        @{ Name = 'progress-defaults' },
+        @{ Name = 'progress-watch' }
+    ) {
+        $c = @($script:Fu4Controls | Where-Object { $_.Name -eq $Name })[0]
+        $c.Ep.Accepted | Should -Be 1
+        $c.Run.Killed | Should -BeFalse
+        $f = $c.Run.StdOut.Trim().Split('|')
+        $f[0] | Should -Be 'RESULT'
+        $f[1] | Should -Be 'ok' -Because 'a download that keeps receiving is never cut off'
+        [long]$f[3] | Should -Be 3000 -Because 'every byte arrived'
+        [long]$f[2] | Should -BeGreaterThan (($script:Fu4BoundSec + 10) * 1000) -Because 'the download outlasted the bound, so the bound is not a total-time limit'
+    }
+
+    It 'CONTROL: the offline bundle path is unchanged -- an installed <Component> root from the bundle alone, at once, logging only what it logged before' -ForEach @(
+        @{ Component = 'pses'; Expect = @('^Bootstrapping PSES v', '^artifact-source: resolved from bundle \(', '^PSES bootstrap complete \(source: bundle\)\.$') },
+        @{ Component = 'pssa'; Expect = @('^vendoring PSScriptAnalyzer ', '^artifact-source: resolved from bundle \(', '^verified \.nupkg method succeeded\.$', '^PSSA .* vendored at .*\(source: bundle\)$') }
+    ) {
+        $root = New-Er4Root -Tag ('f4o' + $Component)
+        $r = Wait-Er4Installer -Run (Start-Er4Installer -Component $Component -DataRoot $root) -TimeoutMs 120000
+        $r.TimedOut | Should -BeFalse
+        $r.ExitCode | Should -Be 0 -Because ('stderr: ' + $r.Err)
+        $r.ElapsedMs | Should -BeLessThan 45000 -Because 'no request is made, so nothing waits on the bound'
+        $records = Get-Fu4LogLine -Component $Component -DataRoot $root
+        $lines = @($records | ForEach-Object { $_.Text })
+        $lines.Count | Should -Be $Expect.Count -Because ('the log is exactly the bundle install''s: ' + ($lines -join ' | '))
+        for ($i = 0; $i -lt $Expect.Count; $i++) { $lines[$i] | Should -Match $Expect[$i] }
+        @(Get-Er4InstallProblem -Component $Component -DataRoot $root) | Should -BeNullOrEmpty
+    }
+}

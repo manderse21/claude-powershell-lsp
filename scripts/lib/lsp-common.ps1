@@ -3891,6 +3891,279 @@ function Remove-InstallStagingLeftover {
     return [pscustomobject]@{ Removed = @($removed); Kept = @($kept) }
 }
 
+# --- acquisition stall bound (dispatch 000320, leg FU4) ----------------------
+# The install lock above is held across the installers' acquisition, so a request that waits forever
+# for a byte held every other installer of that data root at its 180 s lock wait and failed it (review
+# R2 of dispatch 000316). Owner ruling FU4-R1 bounds each request instead: once it has waited 60
+# seconds without receiving a byte it fails, and the installer takes the path it already takes for
+# that request's failure -- the next source in its layering, then its existing loud failure. Nothing
+# else in acquisition changes: no pin, hash, URL, source, retry or fallback (ruling FU4-R2).
+#
+# HOW, PER REQUEST (each measured on Windows PowerShell 5.1 and PowerShell 7.6, dispatch 000320):
+#   * The web cmdlet -- the mirror fetch in Resolve-PinnedArtifactSource, each installer's own
+#     download -- takes the bound as default parameter values (Get-AcquisitionStallDefaults), so no
+#     request line changes. TimeoutSec bounds the wait for the response -- the connection, TLS and the
+#     response headers -- at 60 s IN TOTAL (PowerShell 7.4 renamed it ConnectionTimeoutSeconds and
+#     kept the alias): a response whose headers trickle in over more than 60 s is cut, though it never
+#     went 60 s without a byte (review F4 of dispatch 000320, measured; put to the owner).
+#     OperationTimeoutSeconds bounds each read of the body, on PowerShell 7.4 and later only. A
+#     default for a parameter the command does not have is ignored -- for a function that stands in
+#     for the cmdlet, and on PowerShell 7.0 to 7.3, where a body read keeps no bound and
+#     Enable-AcquisitionReadBound returns a note the installer logs (review F3; no such host measured).
+#   * Windows PowerShell 5.1 has no per-read setting: its cmdlet never sets
+#     HttpWebRequest.ReadWriteTimeout, so a read waits .NET Framework's 300 s, and a pipeline stop
+#     does not interrupt a read in progress. Enable-AcquisitionReadBound registers a WebRequest creator
+#     for the http and https schemes in the installer's process that sets ReadWriteTimeout to the bound
+#     on each request it creates; everything else about the request is the default creator's.
+#   * Save-Package has no timeout or stall setting, and no progress to read: its .nupkg is written
+#     whole or in a few large pieces, so a download whose pauses never reach 40 s left its file
+#     unchanged for 95 to 121 s. Invoke-WithinAcquisitionStallBound runs it in a nested pipeline of
+#     the installer's own runspace -- commands and variables resolve as they would inline -- and a
+#     watcher stops that pipeline once the PROCESS has received no byte for the bound: the
+#     System.Net.Sockets "bytes-received" counter on PowerShell 7.1 and later (PowerShell 7.0's .NET has
+#     none: the fallback then runs unwatched, as before, and the installer logs why), the kernel's read
+#     and other I/O transfer counters on Windows PowerShell 5.1 -- which count the process's file I/O
+#     too, appends included (one Out-File -Append moved them by 50 bytes, review F9), so anything that
+#     writes or reads a file in the installer process during a stall -- a log line inside the wrapped
+#     block, say -- restarts the clock and keeps the bound from firing on 5.1. Nothing does today: in a
+#     stalled Save-Package the counters stayed flat for the whole bound (measured).
+#
+# What the bound does NOT do (review F2 of dispatch 000320, measured): a waiter's lock wait (180 s) is
+# shorter than three stalled PSScriptAnalyzer download attempts (3 x 60 s plus the 2 s and 4 s retry
+# sleeps, 186 s), so when that download stalls persistently the installer waiting on the lock still
+# fails, as before the bound; the hold now ends by itself (about 190 s, 249 s with a stalled
+# fallback, five bounds with a stalled mirror too). The retries and the lock wait are frozen by the
+# charter; changing either is the owner's ruling.
+
+function Get-AcquisitionStallMs {
+    # THE stall bound on one acquisition request: 60 seconds without a byte received (owner ruling
+    # FU4-R1). A constant, not a knob, like Get-InstallLockWaitMs.
+    return 60000
+}
+
+function Get-AcquisitionStallDefaults {
+    # A copy of $Defaults -- the caller's $PSDefaultParameterValues -- with the stall bound added for the
+    # web cmdlet. The caller assigns it to its own $PSDefaultParameterValues: a script-scope variable,
+    # which a request inside a function it calls (the mirror fetch in Resolve-PinnedArtifactSource) reads
+    # as well, and which leaves the defaults of whoever started the script untouched.
+    param([AllowNull()][System.Collections.IDictionary]$Defaults)
+    $seconds = [int]((Get-AcquisitionStallMs) / 1000)
+    $merged = @{}
+    if ($null -ne $Defaults) { foreach ($k in @($Defaults.Keys)) { $merged[$k] = $Defaults[$k] } }
+    $merged['Invoke-WebRequest:TimeoutSec'] = $seconds
+    $merged['Invoke-WebRequest:OperationTimeoutSeconds'] = $seconds
+    return $merged
+}
+
+function Get-AcquisitionNetSource {
+    # The C# the stall bound compiles, at most once per process (Initialize-AcquisitionNetTypes).
+    # Desktop (Windows PowerShell 5.1): the read-bound creator, and a byte counter over the process's
+    # kernel I/O transfer counters. Core (PowerShell 7): a byte counter over System.Net.Sockets'
+    # "bytes-received", which counts only while a listener has the source enabled.
+    param([Parameter(Mandatory = $true)][ValidateSet('Desktop', 'Core')][string]$Edition)
+    if ($Edition -eq 'Desktop') {
+        return @'
+using System;
+using System.Net;
+using System.Runtime.InteropServices;
+namespace PowerShellLsp.Acquisition {
+    public sealed class ReadBoundWebRequestCreate : IWebRequestCreate {
+        private static readonly object Gate = new object();
+        private static bool registered;
+        private readonly int readMs;
+        public ReadBoundWebRequestCreate(int readMs) { this.readMs = readMs; }
+        public WebRequest Create(Uri uri) {
+            WebRequest request = WebRequest.CreateDefault(uri);
+            HttpWebRequest http = request as HttpWebRequest;
+            if (http != null) { http.ReadWriteTimeout = this.readMs; }
+            return request;
+        }
+        public static bool Register(int readMs) {
+            lock (Gate) {
+                if (!registered) {
+                    bool plain = WebRequest.RegisterPrefix(Uri.UriSchemeHttp + Uri.SchemeDelimiter, new ReadBoundWebRequestCreate(readMs));
+                    bool secure = WebRequest.RegisterPrefix(Uri.UriSchemeHttps + Uri.SchemeDelimiter, new ReadBoundWebRequestCreate(readMs));
+                    registered = plain && secure;
+                }
+                return registered;
+            }
+        }
+    }
+    public sealed class ByteCounter : IDisposable {
+        [StructLayout(LayoutKind.Sequential)]
+        private struct IoCounters {
+            public ulong ReadOperationCount; public ulong WriteOperationCount; public ulong OtherOperationCount;
+            public ulong ReadTransferCount; public ulong WriteTransferCount; public ulong OtherTransferCount;
+        }
+        [DllImport("kernel32.dll", SetLastError = true)]
+        private static extern bool GetProcessIoCounters(IntPtr process, out IoCounters counters);
+        [DllImport("kernel32.dll")]
+        private static extern IntPtr GetCurrentProcess();
+        public long Read() {
+            IoCounters c;
+            if (!GetProcessIoCounters(GetCurrentProcess(), out c)) { return -1; }
+            return (long)(c.ReadTransferCount + c.OtherTransferCount);
+        }
+        public void Dispose() { }
+    }
+}
+'@
+    }
+    return @'
+using System;
+using System.Collections.Generic;
+using System.Diagnostics.Tracing;
+using System.Threading;
+namespace PowerShellLsp.Acquisition {
+    public sealed class ByteCounter : EventListener {
+        private long received = -1;
+        public long Read() { return Interlocked.Read(ref this.received); }
+        protected override void OnEventSourceCreated(EventSource source) {
+            if (source.Name == "System.Net.Sockets") {
+                EnableEvents(source, EventLevel.LogAlways, EventKeywords.All,
+                    new Dictionary<string, string> { { "EventCounterIntervalSec", "1" } });
+            }
+        }
+        protected override void OnEventWritten(EventWrittenEventArgs e) {
+            if (e.EventName != "EventCounters" || e.Payload == null || e.Payload.Count == 0) { return; }
+            IDictionary<string, object> p = e.Payload[0] as IDictionary<string, object>;
+            if (p == null) { return; }
+            object name;
+            object mean;
+            if (p.TryGetValue("Name", out name) && string.Equals(name as string, "bytes-received", StringComparison.Ordinal) &&
+                p.TryGetValue("Mean", out mean)) {
+                Interlocked.Exchange(ref this.received, Convert.ToInt64(mean));
+            }
+        }
+    }
+}
+'@
+}
+
+function Initialize-AcquisitionNetTypes {
+    # Compile the stall bound's types for this edition, once per process. Returns '' when they exist,
+    # else why they could not be built -- Add-Type refused (by a policy that allows the plugin's scripts
+    # but not a compiled assembly, say; unmeasured), the runtime too old for the counter, or the compile
+    # failed. The caller logs that and goes on as before, unbounded. (Constrained Language mode never
+    # reaches here: the installers stop earlier under it, before and after this leg -- review F5.)
+    if ($null -ne ('PowerShellLsp.Acquisition.ByteCounter' -as [type])) { return '' }
+    $edition = 'Core'
+    if ($PSVersionTable.PSEdition -ne 'Core') { $edition = 'Desktop' }
+    # PowerShell 7.0 runs on .NET Core 3.1, which has no System.Net.Sockets "bytes-received" counter (it
+    # came in .NET 5): the counter would read -1 forever, and the watcher would stop a download that is
+    # still receiving (review F11 of dispatch 000320; no such host measured). Say so instead.
+    if ($edition -eq 'Core' -and [System.Environment]::Version.Major -lt 5) {
+        return ('this runtime (.NET ' + [System.Environment]::Version + ') has no System.Net.Sockets byte counter (it came in .NET 5)')
+    }
+    try {
+        Add-Type -TypeDefinition (Get-AcquisitionNetSource -Edition $edition) -ErrorAction Stop
+        return ''
+    } catch {
+        return ('the stall bound types could not be compiled: ' + $_.Exception.Message)
+    }
+}
+
+function Enable-AcquisitionReadBound {
+    # Bound each read of a web request's body at the stall bound where the default parameter values
+    # cannot. Windows PowerShell 5.1: register the read-bound creator for the http and https schemes in
+    # THIS process (registration cannot be undone, which suits an installer process). PowerShell 7.4 and
+    # later: nothing to do, OperationTimeoutSeconds bounds the reads. PowerShell 7.0 to 7.3: the read is
+    # left unbounded, and this says so for the log. That is a choice (review F13 of dispatch 000320):
+    # there is no per-read setting, per the 7.4 release notes a stop did not interrupt a hung read before
+    # 7.4, and the charter's child-process fork was not taken for hosts below what PSScriptAnalyzer
+    # 1.25.0 itself needs (7.4.6). No 7.0 to 7.3 host was measured.
+    # Returns '' when the reads are bounded, else why not.
+    if ($PSVersionTable.PSEdition -eq 'Core') {
+        $web = Get-Command -Name 'Invoke-WebRequest' -CommandType Cmdlet -ErrorAction SilentlyContinue
+        if ($null -ne $web -and -not $web.Parameters.ContainsKey('OperationTimeoutSeconds')) {
+            return ('PowerShell ' + $PSVersionTable.PSVersion + ' has no per-read setting (OperationTimeoutSeconds came in 7.4); a body read keeps no bound')
+        }
+        return ''
+    }
+    $why = Initialize-AcquisitionNetTypes
+    if (-not [string]::IsNullOrEmpty($why)) { return $why }
+    try {
+        if ([PowerShellLsp.Acquisition.ReadBoundWebRequestCreate]::Register((Get-AcquisitionStallMs))) { return '' }
+        return 'another WebRequest creator already holds the http or https scheme in this process; reads keep the 300 s default'
+    } catch {
+        return ('the read bound could not be registered: ' + $_.Exception.Message)
+    }
+}
+
+function Invoke-WithinAcquisitionStallBound {
+    # Run $Action -- one acquisition call, left byte-identical inside the block -- so that it fails once
+    # this process has gone $StallMs without receiving a byte. The block runs in a nested pipeline of the
+    # CURRENT runspace, so every command and variable in it resolves exactly as it would inline (a
+    # function standing in for the command included); a watcher on a runspace of its own reads the
+    # process's byte counter every $PollMs and stops that pipeline at the bound. A stop is thrown as a
+    # TimeoutException naming the bound, which the caller's existing catch takes like any failed request;
+    # any other failure of the block is rethrown as raised. Where the counter cannot be built
+    # (Initialize-AcquisitionNetTypes says why), the block runs inline and unbounded, as before.
+    #
+    # The wrapped call must honour a pipeline stop. Save-Package does on both hosts, before and after
+    # its response headers (measured, dispatch 000320: before them by the lock test file's fallback
+    # case; after them through a throttled relay to the gallery, by probe -- that needs the network, so
+    # no suite test does it); Windows PowerShell 5.1's web cmdlet does not once it is reading a body,
+    # which is why that cmdlet takes the read bound (Enable-AcquisitionReadBound) instead.
+    #
+    # The locals below are prefixed 'stall': the block reads its caller's variables through this
+    # function's scope, and a local of the same name would shadow one of them.
+    param(
+        [Parameter(Mandatory = $true)][scriptblock]$Action,
+        [int]$StallMs = 0,
+        [int]$PollMs = 500
+    )
+    if ($StallMs -le 0) { $StallMs = Get-AcquisitionStallMs }
+    if (-not [string]::IsNullOrEmpty((Initialize-AcquisitionNetTypes))) { return (& $Action) }
+    $stallCounter = New-Object -TypeName 'PowerShellLsp.Acquisition.ByteCounter'
+    $stallState = [hashtable]::Synchronized(@{ Done = $false; Fired = $false })
+    $stallNested = [PowerShell]::Create([System.Management.Automation.RunspaceMode]::CurrentRunspace)
+    [void]$stallNested.AddScript('param($acquisitionAction) & $acquisitionAction').AddArgument($Action)
+    $stallWatchRs = [runspacefactory]::CreateRunspace()
+    $stallWatchRs.Open()
+    $stallWatch = [PowerShell]::Create()
+    $stallWatch.Runspace = $stallWatchRs
+    [void]$stallWatch.AddScript({
+            param($Nested, $Counter, $State, $StallMs, $PollMs)
+            $last = $Counter.Read()
+            $quiet = [System.Diagnostics.Stopwatch]::StartNew()
+            while (-not $State.Done) {
+                [System.Threading.Thread]::Sleep($PollMs)
+                $now = $Counter.Read()
+                if ($now -ne $last) { $last = $now; $quiet.Restart(); continue }
+                if ($quiet.ElapsedMilliseconds -ge $StallMs) { $State.Fired = $true; $Nested.Stop(); break }
+            }
+        }).AddArgument($stallNested).AddArgument($stallCounter).AddArgument($stallState).AddArgument($StallMs).AddArgument($PollMs)
+    $stallHandle = $stallWatch.BeginInvoke()
+    $stallFailure = $null
+    $stallOut = $null
+    try {
+        $stallOut = $stallNested.Invoke()
+    } catch {
+        $stallFailure = $_.Exception
+    } finally {
+        $stallState.Done = $true
+        try { [void]$stallWatch.EndInvoke($stallHandle) } catch { }
+        $stallWatch.Dispose()
+        $stallWatchRs.Dispose()
+        $stallCounter.Dispose()
+    }
+    $stallStopped = ($stallNested.InvocationStateInfo.State -eq [System.Management.Automation.PSInvocationState]::Stopped)
+    $stallErrors = @($stallNested.Streams.Error)
+    $stallNested.Dispose()
+    if ($stallState.Fired -and $stallStopped) {
+        throw (New-Object -TypeName System.TimeoutException -ArgumentList ('no byte received for ' +
+                [int]($StallMs / 1000) + ' s; the request was stopped at the acquisition stall bound'))
+    }
+    if ($null -ne $stallFailure) {
+        while ($stallFailure -is [System.Management.Automation.MethodInvocationException] -and
+            $null -ne $stallFailure.InnerException) { $stallFailure = $stallFailure.InnerException }
+        throw $stallFailure
+    }
+    foreach ($stallError in $stallErrors) { Write-Error -ErrorRecord $stallError }
+    return $stallOut
+}
+
 function ConvertTo-ProcessArgumentString {
     # THE ONE PLACE the plugin builds a command line STRING (dispatch 000313, ruling ER1-R2). Every
     # value in $Arguments arrives in the child as exactly one argument, whatever characters it holds.
