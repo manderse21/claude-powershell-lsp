@@ -34,7 +34,10 @@
 # WHAT IT RECORDS. Every message it receives and every message it sends is appended to
 # lsp-double-events.jsonl beside this file, and its pid is written to lsp-double.pid, so a test
 # can assert what the daemon sent (one open per document, for instance) and prove afterwards
-# that this process is gone.
+# that this process is gone. A message it sends is recorded BEFORE it is written (dispatch 000321):
+# whoever reads the message may stop this process at once, so nothing may depend on what would run
+# after the write. The scenario's 'pauseAfterSendMs' holds this process still after every message it
+# writes, which gives such a stop as long as a test wants to land in.
 #
 # It exits when its stdin closes, on 'exit', or after the scenario's lifetimeSec, so a test that
 # goes wrong cannot leave it running. Nothing but LSP frames is ever written to stdout.
@@ -94,6 +97,10 @@ if ($null -eq $script:Scenario) { $script:Scenario = New-Object psobject }
 $lifetimeSec = 600
 $lt = Get-DoubleProp $script:Scenario 'lifetimeSec'
 if ($null -ne $lt) { $lifetimeSec = [int]$lt }
+# How long to stand still after each message written (Send-DoubleFrame); 0, the default, is not at all.
+$script:PauseAfterSendMs = 0
+$ps = Get-DoubleProp $script:Scenario 'pauseAfterSendMs'
+if ($null -ne $ps) { $script:PauseAfterSendMs = [int]$ps }
 
 Write-DoubleEvent @{ dir = 'start'; pid = $PID; host = $PSVersionTable.PSEdition; stdio = [bool]$Stdio }
 
@@ -111,14 +118,21 @@ $script:CallCounts = @{}
 $script:OpenUris = New-Object System.Collections.ArrayList
 
 function Send-DoubleFrame {
+    # RECORD, THEN WRITE (dispatch 000321). The event used to follow the write, and the daemon stops a server that answered
+    # initialize with an error as soon as it has read the answer. A stop between the two left an answer the daemon had received
+    # with no 'send' event -- the failure dispatch 000315's respawn test showed now and then in the container-pwsh CI job
+    # ("Expected 1, but got 0."). Recorded first, the event is on disk before anyone can react to the message. A write that
+    # fails is still told apart: the main loop records that error after the event, and this process ends.
+    # The pause is the scenario's 'pauseAfterSendMs': it stands where that gap was, so a test can hold it open.
     param([string] $Json, [hashtable] $Note)
     $body = [System.Text.Encoding]::UTF8.GetBytes($Json)
     $header = [System.Text.Encoding]::ASCII.GetBytes('Content-Length: ' + $body.Length + "`r`n`r`n")
+    $Note['dir'] = 'send'
+    Write-DoubleEvent $Note
     $script:Out.Write($header, 0, $header.Length)
     $script:Out.Write($body, 0, $body.Length)
     $script:Out.Flush()
-    $Note['dir'] = 'send'
-    Write-DoubleEvent $Note
+    if ($script:PauseAfterSendMs -gt 0) { [System.Threading.Thread]::Sleep($script:PauseAfterSendMs) }
 }
 
 function Read-DoubleFrame {

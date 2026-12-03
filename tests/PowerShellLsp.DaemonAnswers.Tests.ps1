@@ -202,6 +202,10 @@ Describe 'ER3 errors -- an initialize answered with an error on a RESPAWN is per
     # Review finding R3. A server that dies mid-session is re-spawned under the supervised budget; when the new one
     # answers initialize with an error, starting it again changes nothing. RED at 06208ab: the respawn failed and the
     # NEXT loop declared it a "first-start" failure; on Windows PowerShell 5.1 the respawned server outlived it (R4).
+    # The daemon stops that server the moment it has read the refusal, and the first It reads the server's own record of
+    # having sent it. The record used to follow the write, so a stop between the two lost it, now and then, in the
+    # container-pwsh CI job (dispatch 000321). The refusing server therefore stands still for 5 s after its answer: the stop
+    # always lands there, on every host, and the first It holds only because the stand-in records a message before it writes it.
     BeforeAll {
         $script:ErCtx = New-LspDoubleRoot -Scenario @{ publish = @(@{ delayMs = 50; tag = '' }) }
         $script:ErCtx = Start-LspDoubleDaemon -Ctx $script:ErCtx -PluginRoot $script:PluginRoot
@@ -211,7 +215,7 @@ Describe 'ER3 errors -- an initialize answered with an error on a RESPAWN is per
         # The next server this root starts refuses initialize; then the running one dies (it is this test's own:
         # started by the daemon this test started, identified by the pid it recorded in this root).
         [System.IO.File]::WriteAllText((Join-Path $script:ErCtx.BundleDir 'lsp-double-scenario.json'),
-            (@{ initialize = @{ mode = 'error'; code = -32002; message = 'double cannot start again' } } | ConvertTo-Json -Depth 6),
+            (@{ initialize = @{ mode = 'error'; code = -32002; message = 'double cannot start again' }; pauseAfterSendMs = 5000 } | ConvertTo-Json -Depth 6),
             (New-Object System.Text.UTF8Encoding($false)))
         $script:ErFirstServer = [int]([System.IO.File]::ReadAllText($script:ErCtx.PidPath).Trim())
         Stop-Process -Id $script:ErFirstServer -Force
