@@ -501,13 +501,19 @@ Describe 'ER3 cache -- a pass that began with an earlier event unanswered is nev
     # must not happen is that the cache keeps it: at 06208ab that pass was stored under the NEW text's hash, and every
     # identical request was served the earlier text's records (RED, measured there). Now a pass that begins while an
     # earlier event for the document is unanswered is not stored, and caching resumes once the document is quiet.
-    # The stand-in answers the open 7000 ms late (past the 5000 ms cap) and each change 3000 ms late.
+    # WHICH PASS AN ANSWER LANDS IN IS DECIDED BY THE MESSAGES (dispatch 000321): the stand-in holds its answer to the open,
+    # and its answer to the first change, until the document's next change arrives. So the first pass runs out its 5000 ms cap
+    # with the open unanswered, the second takes the open's answer, and the third begins with the first change unanswered --
+    # however long the requests take to follow one another. The answers used to come on a schedule, 7000 ms after the open and
+    # 3000 ms after each change. On a quiet host that left the third request 0.3 to 0.5 s to spare (measured); one that came
+    # later began with nothing unanswered, so its pass was stored, and the fourth request, expected to analyze, was a hit.
     BeforeAll {
         $script:SxCtx = New-LspDoubleRoot -Scenario @{
             versionTag = $true
             publish    = @(
-                @{ delayMs = 7000; tag = ''; on = 'open'; uriContains = 'stale.ps1' },
-                @{ delayMs = 3000; tag = ''; on = 'change'; uriContains = 'stale.ps1' },
+                @{ delayMs = 50; tag = ''; on = 'open'; holdUntilChange = $true; uriContains = 'stale.ps1' },
+                @{ delayMs = 50; tag = ''; on = 'change'; versions = @(1); holdUntilChange = $true; uriContains = 'stale.ps1' },
+                @{ delayMs = 1500; tag = ''; on = 'change'; versions = @(2, 3); uriContains = 'stale.ps1' },
                 @{ delayMs = 50; tag = ''; uriContains = '__warmup__' })
         }
         $script:SxCtx = Start-LspDoubleDaemon -Ctx $script:SxCtx -PluginRoot $script:PluginRoot
@@ -517,8 +523,10 @@ Describe 'ER3 cache -- a pass that began with an earlier event unanswered is nev
         [System.IO.File]::WriteAllText($script:SxDoc, "Write-Output 2 # DOUBLE-DIAG:beta`n", (New-Object System.Text.UTF8Encoding($false)))
         $script:Sx2 = Invoke-LspDoubleDiagnostics -Ctx $script:SxCtx -File $script:SxDoc
         $script:Sx3 = Invoke-LspDoubleDiagnostics -Ctx $script:SxCtx -File $script:SxDoc
-        # Let every outstanding answer arrive; the document is then quiet, and the next settled pass is stored.
-        Start-Sleep -Milliseconds 4000
+        # Let every outstanding answer arrive; the document is then quiet, and the next settled pass is stored. The daemon's
+        # own log says when: it has taken in an answer to the open and to each of the two changes, three in all.
+        $script:SxAnswers = Wait-LspDoubleDaemonLog -Ctx $script:SxCtx -Count 3 -TimeoutMs 20000 `
+            -Pattern ([regex]::Escape('publishDiagnostics ' + (ConvertTo-FileUri $script:SxDoc) + ' '))
         $script:Sx4 = Invoke-LspDoubleDiagnostics -Ctx $script:SxCtx -File $script:SxDoc
         $script:Sx5 = Invoke-LspDoubleDiagnostics -Ctx $script:SxCtx -File $script:SxDoc
         $script:SxStop = Stop-LspDoubleDaemon -Ctx $script:SxCtx
@@ -539,6 +547,7 @@ Describe 'ER3 cache -- a pass that began with an earlier event unanswered is nev
     }
 
     It 'once the document is quiet, a settled pass is stored again and its identical request is a hit' {
+        $script:SxAnswers | Should -Be 3 -Because 'the document is quiet once the open and both changes are answered, and no request came in between'
         [bool](Get-Prop $script:Sx4 'cached') | Should -BeFalse
         (Get-LspDoubleMessages $script:Sx4) | Should -Match '^beta@v'
         [bool](Get-Prop $script:Sx5 'cached') | Should -BeTrue

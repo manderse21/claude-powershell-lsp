@@ -20,7 +20,11 @@
 #                            error, an error that is not an object, an error whose id is null. A list of texts is
 #                            sent as that many frames, in order.
 #   didOpen / didChange   -> publishDiagnostics at chosen delays, once or several times (so a
-#                            later, different publication for the same document is scriptable)
+#                            later, different publication for the same document is scriptable). A step may be
+#                            limited to given document versions ('versions': the open is 0, the first change 1),
+#                            and with 'holdUntilChange' its publication waits for the document's NEXT change and is
+#                            due 'delayMs' after that (dispatch 000321) -- so which of the daemon's passes an answer
+#                            lands in is decided by the messages, not by a schedule the host's load can shift.
 #   didChangeConfiguration -> when the scenario's 'configurationChange' asks for it (dispatch 000319), an EMPTY
 #                            publishDiagnostics for every document open at that moment, at a chosen delay --
 #                            what PSES v4.6.0 does on a configuration change (AnalysisService.ClearOpenFileMarkers).
@@ -111,6 +115,9 @@ $script:Chunk = New-Object byte[] 16384
 $script:Pending = $null
 # Scheduled outgoing frames: each @{ due = [DateTime]; json = [string]; note = [hashtable] }.
 $script:Queue = New-Object System.Collections.ArrayList
+# Publications waiting for their document's next change ('holdUntilChange', Add-DoublePublications): each @{ uri; delayMs;
+# json; note }, queued by that change.
+$script:Held = New-Object System.Collections.ArrayList
 # How many requests of each method have been answered from a 'sequence' (Get-DoubleRequestPlan).
 $script:CallCounts = @{}
 # The documents the daemon has open, each URI as the daemon sent it, in the order opened (didOpen adds, didClose
@@ -264,6 +271,13 @@ function Add-DoublePublications {
     param([string] $Uri, [string] $Text, [int] $Version, [string] $EventKind)
     $steps = @(Get-DoubleProp $script:Scenario 'publish')
     if ($steps.Count -eq 0 -or ($steps.Count -eq 1 -and $null -eq $steps[0])) { $steps = @([pscustomobject]@{ delayMs = 50; tag = '' }) }
+    # A change lets go what an earlier event of the same document is holding for it ('holdUntilChange', below).
+    if ($EventKind -eq 'change') {
+        foreach ($h in @($script:Held | Where-Object { $_.uri -ceq $Uri })) {
+            [void]$script:Held.Remove($h)
+            [void]$script:Queue.Add(@{ due = (Get-Date).AddMilliseconds($h.delayMs); json = $h.json; note = $h.note })
+        }
+    }
     $echo = ConvertTo-DoubleEchoUri -Uri $Uri
     $stepIndex = 0
     foreach ($s in $steps) {
@@ -274,14 +288,18 @@ function Add-DoublePublications {
         if (-not [string]::IsNullOrWhiteSpace($on) -and $on -ne $EventKind) { continue }
         $only = [string](Get-DoubleProp $s 'uriContains')
         if (-not [string]::IsNullOrWhiteSpace($only) -and -not $Uri.Contains($only)) { continue }
+        $versions = @(Get-DoubleProp $s 'versions' | Where-Object { $null -ne $_ })
+        if ($versions.Count -gt 0 -and $versions -notcontains $Version) { continue }
         $delay = Get-DoubleProp $s 'delayMs'
         if ($null -eq $delay) { $delay = 50 }
         $tag = [string](Get-DoubleProp $s 'tag')
         $diags = Get-DoubleDiagnostics -Text $Text -Tag $tag -Version $Version
         $json = ([ordered]@{ jsonrpc = '2.0'; method = 'textDocument/publishDiagnostics'
                 params = [ordered]@{ uri = $echo; version = $Version; diagnostics = @($diags) } } | ConvertTo-Json -Compress -Depth 12)
-        [void]$script:Queue.Add(@{ due = (Get-Date).AddMilliseconds([int]$delay); json = $json
-                note = @{ method = 'textDocument/publishDiagnostics'; uri = $echo; version = $Version; count = @($diags).Count; step = $stepIndex; tag = $tag } })
+        $note = @{ method = 'textDocument/publishDiagnostics'; uri = $echo; version = $Version; count = @($diags).Count; step = $stepIndex; tag = $tag }
+        # 'holdUntilChange': the answer to THIS text, not due until the document's next change arrives (above).
+        if ([bool](Get-DoubleProp $s 'holdUntilChange')) { [void]$script:Held.Add(@{ uri = $Uri; delayMs = [int]$delay; json = $json; note = $note }) }
+        else { [void]$script:Queue.Add(@{ due = (Get-Date).AddMilliseconds([int]$delay); json = $json; note = $note }) }
     }
 }
 
