@@ -505,8 +505,9 @@ Describe 'ER3 cache -- a pass that began with an earlier event unanswered is nev
     # and its answer to the first change, until the document's next change arrives. So the first pass runs out its 5000 ms cap
     # with the open unanswered, the second takes the open's answer, and the third begins with the first change unanswered --
     # however long the requests take to follow one another. The answers used to come on a schedule, 7000 ms after the open and
-    # 3000 ms after each change. On a quiet host that left the third request 0.3 to 0.5 s to spare (measured); one that came
-    # later began with nothing unanswered, so its pass was stored, and the fourth request, expected to analyze, was a hit.
+    # 3000 ms after each change. That left the third request 0.1 to 0.5 s to spare on an unloaded host (measured on both); one
+    # that came later began with nothing unanswered, so its pass was stored, and the fourth request, expected to analyze, was
+    # a hit.
     BeforeAll {
         $script:SxCtx = New-LspDoubleRoot -Scenario @{
             versionTag = $true

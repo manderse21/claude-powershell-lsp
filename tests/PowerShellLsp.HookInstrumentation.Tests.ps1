@@ -72,7 +72,8 @@ BeforeAll {
         $p.StandardInput.Close()
         if ($AfterExit -and -not ($p.WaitForExit(60000) -and $stdoutTask.Wait(60000))) {
             try { $p.Kill() } catch { }
-            throw ('the child never exited, so the capped wait could not start after its exit: ' + $ScriptPath)
+            $gone = $p.WaitForExit(5000)
+            throw ('the child did not exit by itself, so the capped wait could not start after its exit (stopped, gone=' + $gone + '): ' + $ScriptPath)
         }
         $swHook = [System.Diagnostics.Stopwatch]::StartNew()
         if (-not $p.WaitForExit($CapMs)) {
