@@ -15,8 +15,8 @@
 # artifacts, each pin-verified before use. The race is orchestrated from OUTSIDE the scripts --
 # the installers carry no test hook, delay, variable or parameter for it (the charter's rule).
 # The orchestrated pair (lock-pair) runs each of its two installers, unchanged, under a driver
-# that stands in for one command the installer calls, so that "the second waited for the first"
-# is arranged and not won by whichever process happens to be faster (dispatch 000321).
+# that stands in for a command or two the installer calls, so that "the second waited for the
+# first" is arranged and not won by whichever process happens to be faster (dispatch 000321).
 #
 # RED CONTROL. This file, copied into the base tree (654f824) and run there, fails the cases
 # that depend on the lock: three cold installers (an installer fails or the install does not
@@ -109,50 +109,59 @@ BeforeAll {
     }
 
     function script:Get-Er4PairDir {
-        # Where the lock-pair driver of $DataRoot and the two files its installers meet through live.
+        # Where the lock-pair driver of $DataRoot lives, and the files its two installers and the test meet through.
         param([string]$DataRoot)
         return (Join-Path $DataRoot 'pair')
     }
 
     function script:New-Er4PairDriver {
         # THE LOCK-PAIR DRIVER (dispatch 000321). It runs one shipped installer, unchanged, with '&' -- as the
-        # gallery-fallback pin tests' driver does -- and stands in for ONE command that installer calls. A
-        # function beats the command of the same name, and one defined here is visible inside the installer.
-        #   first  -- Expand-Archive: the real extraction, which then does not return until the file 'go' appears.
-        #             The first installer is therefore still extracting, and still holds the lock, for as long as
-        #             the test wants. (A test run that died leaves it 5 minutes, not forever.)
-        #   second -- Test-Path: the real one, which writes the file 'waiting' the SECOND time the installer asks
-        #             about its lock file. Enter-InstallLock asks before each attempt to open it, so a second
-        #             question means the first attempt found the lock held: the installer is waiting for it.
+        # gallery-fallback pin tests' driver does -- and stands in for commands that installer calls: a function
+        # beats the command of the same name, and one defined here is visible inside the installer.
+        #   Expand-Archive, for both: the real extraction, which then does not return at once.
+        #     The FIRST installer stays there until the test writes 'go': still extracting, and still holding the
+        #     lock if it took one, for as long as the test wants. (A test run that died leaves it 5 minutes.)
+        #     The SECOND gets there only where no lock held it back. It writes 'second-extracted' and stays until
+        #     the first has begun to fill the final directory, and so runs into it: the collision the lock is there
+        #     to prevent, arranged rather than left to chance, so that the outcome fails too and not the log alone.
+        #   Test-Path, for the second: the real one, which writes 'second-waiting' the SECOND time the installer asks
+        #     about its lock file. Enter-InstallLock asks before each attempt to open it, so a second question means
+        #     the first attempt found the lock held: the installer is waiting for it.
+        # The driver exits as the installer would under -File: its exit code, 1 for an error that ends it, else 0.
         param([string]$DataRoot)
         $dir = Get-Er4PairDir -DataRoot $DataRoot
         New-Item -ItemType Directory -Force -Path $dir | Out-Null
         $driver = Join-Path $dir 'pair-driver.ps1'
         if (Test-Path -LiteralPath $driver) { return $driver }
         Set-Content -LiteralPath $driver -Encoding ascii -Value @'
-param([string]$PairRole, [string]$PairInstaller, [string]$PairDir, [string]$PairLockName)
-if ($PairRole -eq 'first') {
-    function Expand-Archive {
-        param([string]$LiteralPath, [string]$DestinationPath, [switch]$Force)
-        Microsoft.PowerShell.Archive\Expand-Archive @PSBoundParameters
-        $pairClock = [System.Diagnostics.Stopwatch]::StartNew()
-        while (-not [System.IO.File]::Exists((Join-Path $PairDir 'go')) -and $pairClock.ElapsedMilliseconds -lt 300000) {
-            [System.Threading.Thread]::Sleep(20)
-        }
+param([string]$PairRole, [string]$PairInstaller, [string]$PairDir, [string]$PairLockName, [string]$PairFinalDir)
+function Expand-Archive {
+    param([string]$LiteralPath, [string]$DestinationPath, [switch]$Force)
+    Microsoft.PowerShell.Archive\Expand-Archive @PSBoundParameters
+    $pairClock = [System.Diagnostics.Stopwatch]::StartNew()
+    if ($PairRole -eq 'second') {
+        [System.IO.File]::WriteAllText((Join-Path $PairDir 'second-extracted'), $PairRole)
+        while (-not [System.IO.Directory]::Exists($PairFinalDir) -and $pairClock.ElapsedMilliseconds -lt 60000) { [System.Threading.Thread]::Sleep(5) }
+        return
     }
-} else {
+    while (-not [System.IO.File]::Exists((Join-Path $PairDir 'go')) -and $pairClock.ElapsedMilliseconds -lt 300000) {
+        [System.Threading.Thread]::Sleep(20)
+    }
+}
+if ($PairRole -eq 'second') {
     $global:PairLockAsked = 0
     function Test-Path {
         # No param block: $args carries every argument on exactly as the installer gave it, named ones included.
         if (@($args | Where-Object { ([string]$_).EndsWith($PairLockName, [System.StringComparison]::Ordinal) }).Count -gt 0) {
             $global:PairLockAsked++
-            if ($global:PairLockAsked -eq 2) { [System.IO.File]::WriteAllText((Join-Path $PairDir 'waiting'), 'waiting') }
+            if ($global:PairLockAsked -eq 2) { [System.IO.File]::WriteAllText((Join-Path $PairDir 'second-waiting'), $PairRole) }
         }
         Microsoft.PowerShell.Management\Test-Path @args
     }
 }
 $global:LASTEXITCODE = 0
-& $PairInstaller
+try { & $PairInstaller; $pairOk = $? } catch { [Console]::Error.WriteLine([string]$_); exit 1 }
+if ($pairOk) { exit 0 }
 exit $global:LASTEXITCODE
 '@
         return $driver
@@ -175,8 +184,10 @@ exit $global:LASTEXITCODE
         $installer = Join-Path $ScriptsDir ('ensure-' + $Component + '.ps1')
         $run = @($installer)
         if ($Pair) {
+            $final = Join-Path $DataRoot 'PowerShellEditorServices'
+            if ($Component -eq 'pssa') { $final = Join-Path $DataRoot ('modules/PSScriptAnalyzer/' + $script:PssaVer) }
             $run = @((New-Er4PairDriver -DataRoot $DataRoot), '-PairRole', $Pair, '-PairInstaller', $installer,
-                '-PairDir', (Get-Er4PairDir -DataRoot $DataRoot), '-PairLockName', ($Component + '-install.lock'))
+                '-PairDir', (Get-Er4PairDir -DataRoot $DataRoot), '-PairLockName', ($Component + '-install.lock'), '-PairFinalDir', $final)
         }
         Add-ProcessArguments $psi (@('-NoLogo', '-NoProfile', '-ExecutionPolicy', 'Bypass', '-File') + $run)
         foreach ($n in @('POWERSHELL_LSP_ARTIFACT_MIRROR_BASE', 'POWERSHELL_LSP_PSSA_CACHE')) {
@@ -493,10 +504,10 @@ Describe 'ER4 lock-pair: a second installer started when the first one''s stagin
         # directory holding its 'expand' directory. Before the lock the second process then
         # deleted (PSES) or re-filled (PSSA) what the first was using.
         # THE FIRST ONE THEN WAITS FOR THE SECOND (dispatch 000321): its extraction does not end until the
-        # second has found the lock held, or has ended without asking for one (New-Er4PairDriver). This used
-        # to be a race between the second one's start-up and what was left of the first one's work -- the
-        # whole PSES install takes about two seconds -- and on a loaded host the second arrived at a finished
-        # install, took the lock-free fast path, and never waited.
+        # second has found the lock held -- or, where no lock holds it, has extracted too and is about to run into
+        # the first (New-Er4PairDriver). This used to be a race between the second one's start-up and what was
+        # left of the first one's work -- the whole PSES install takes about two seconds -- and on a loaded host
+        # the second arrived at a finished install, took the lock-free fast path, and never waited.
         $root = New-Er4Root -Tag ('pr' + $Component)
         $pairDir = Get-Er4PairDir -DataRoot $root
         $a = Start-Er4Installer -Component $Component -DataRoot $root -Pair 'first'
@@ -506,7 +517,8 @@ Describe 'ER4 lock-pair: a second installer started when the first one''s stagin
         @(Get-Er4StagingItem -Component $Component -DataRoot $root -Extracting).Count | Should -BeGreaterThan 0 -Because 'the trigger must have fired while the first installer was extracting'
         $b = Start-Er4Installer -Component $Component -DataRoot $root -Pair 'second'
         $sw.Restart()
-        while (-not (Test-Path -LiteralPath (Join-Path $pairDir 'waiting')) -and
+        while (-not (Test-Path -LiteralPath (Join-Path $pairDir 'second-waiting')) -and
+            -not (Test-Path -LiteralPath (Join-Path $pairDir 'second-extracted')) -and
             -not $b.Process.HasExited -and $sw.ElapsedMilliseconds -lt 120000) { Start-Sleep -Milliseconds 10 }
         Set-Content -LiteralPath (Join-Path $pairDir 'go') -Value 'go' -Encoding ascii
         $ra = Wait-Er4Installer -Run $a
