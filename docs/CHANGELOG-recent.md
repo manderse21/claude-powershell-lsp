@@ -65,13 +65,13 @@ unloaded host; each late answer is now released by the document's next change. T
 exited. And leg ER4's orchestrated installer pairs (dispatch 000316): the second installer's start-up raced what was
 left of the first one's work, about two seconds in all for PSES; a driver around the unchanged installers now holds
 the first one's extraction until the second is waiting for the lock. Each of the four still fails when the defect it
-was written for is put back; the PSES pair, run against the installers from before the install lock, failed on all ten
-runs (five per host), one installer tripping over the other's download or extraction each time. Left as they were: the
-Benchmark's warm-path tests, which wait 8 s for their daemon to be ready, less than the 20 s the same file allows a
-cold start -- every fix would raise or remove that wait, so it is put to the owner (ruling FU6-R2) -- and the honor
-tests of dispatch 000018, which fail when the host enters Modern Standby while their daemon starts PSES (ruling
-FU4-RC4). `docs/DEV_NOTES.md` gives the cause and the treatment of each, one line per test. No knob, status token, CLI
-flag or exit code is added.
+was written for is put back; run against the installers from before the install lock, both pairs failed on all twelve
+runs (six per host) by the damage the two installers do each other. Left as they were: the Benchmark's warm-path
+tests, which poll 80 times, 100 ms apart, for their daemon to be ready once its SessionStart hook has returned --
+every fix would give that daemon more time, so it is put to the owner (ruling FU6-R2) -- and the honor tests of
+dispatch 000018, which fail when the host enters Modern Standby while their daemon starts PSES (ruling FU4-RC4).
+`docs/DEV_NOTES.md` gives the cause and the treatment of each, one line per test. No knob, status token, CLI flag or
+exit code is added.
 
 PATCH: **A hung download no longer holds the install lock indefinitely: each acquisition request fails once it has
 waited 60 seconds for its response, or 60 seconds for the next byte of its body (on Windows PowerShell 5.1 and
