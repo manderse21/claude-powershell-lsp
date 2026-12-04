@@ -123,10 +123,11 @@ BeforeAll {
         #     extracting, and still holding the lock if it took one, for as long as the test wants. (A test run
         #     that died leaves it 5 minutes.)
         #     The SECOND gets there only where no lock held it back. It writes 'second-extracted' and stays until
-        #     the first has begun to fill the final directory, and so runs into it: the collision the lock is there
-        #     to prevent, arranged rather than left to chance, so that the outcome fails too and not the log alone.
-        #     That is PSScriptAnalyzer's case. Two PSES installers without a lock mostly collide before it, over the
-        #     download and the extraction directory, whose names are the same for both.
+        #     the first has begun to fill the final directory, 60 s at most, so that the two meet there and do not
+        #     miss each other by chance. With the installers from before the lock (654f824) the outcome then failed
+        #     every time it was run, PSES's mostly over the download and the extraction directory, whose names were
+        #     fixed then. Today's stage under names of their own, so a broken lock can leave the outcome clean; the
+        #     checks that the second one waited fail all the same.
         #   Test-Path, for the second: the real one, which writes 'second-waiting' the SECOND time the installer asks
         #     about its lock file. Enter-InstallLock asks before each attempt to open it, so a second question means
         #     the first attempt found the lock held: the installer is waiting for it.
