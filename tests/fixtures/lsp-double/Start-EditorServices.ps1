@@ -20,7 +20,11 @@
 #                            error, an error that is not an object, an error whose id is null. A list of texts is
 #                            sent as that many frames, in order.
 #   didOpen / didChange   -> publishDiagnostics at chosen delays, once or several times (so a
-#                            later, different publication for the same document is scriptable)
+#                            later, different publication for the same document is scriptable). A step may be
+#                            limited to given document versions ('versions': the open is 0, the first change 1),
+#                            and with 'holdUntilChange' its publication waits for the document's NEXT change and is
+#                            due 'delayMs' after that (dispatch 000321) -- so which of the daemon's passes an answer
+#                            lands in is decided by the messages, not by a schedule the host's load can shift.
 #   didChangeConfiguration -> when the scenario's 'configurationChange' asks for it (dispatch 000319), an EMPTY
 #                            publishDiagnostics for every document open at that moment, at a chosen delay --
 #                            what PSES v4.6.0 does on a configuration change (AnalysisService.ClearOpenFileMarkers).
@@ -34,7 +38,12 @@
 # WHAT IT RECORDS. Every message it receives and every message it sends is appended to
 # lsp-double-events.jsonl beside this file, and its pid is written to lsp-double.pid, so a test
 # can assert what the daemon sent (one open per document, for instance) and prove afterwards
-# that this process is gone.
+# that this process is gone. A message it sends is recorded BEFORE it is written (dispatch 000321):
+# whoever reads the message may stop this process at once, so nothing may depend on what would run
+# after the write. A 'send' event therefore says what was about to be written; that it ARRIVED is for
+# the receiver to say (the daemon's log, its answers). The scenario's 'pauseAfterSendMs' holds this
+# process still after every message it writes, which gives such a stop as long as a test wants to land
+# in; the 'start' event carries it, so a test can tell that it was in force.
 #
 # It exits when its stdin closes, on 'exit', or after the scenario's lifetimeSec, so a test that
 # goes wrong cannot leave it running. Nothing but LSP frames is ever written to stdout.
@@ -94,8 +103,12 @@ if ($null -eq $script:Scenario) { $script:Scenario = New-Object psobject }
 $lifetimeSec = 600
 $lt = Get-DoubleProp $script:Scenario 'lifetimeSec'
 if ($null -ne $lt) { $lifetimeSec = [int]$lt }
+# How long to stand still after each message written (Send-DoubleFrame); 0, the default, is not at all.
+$script:PauseAfterSendMs = 0
+$ps = Get-DoubleProp $script:Scenario 'pauseAfterSendMs'
+if ($null -ne $ps) { $script:PauseAfterSendMs = [int]$ps }
 
-Write-DoubleEvent @{ dir = 'start'; pid = $PID; host = $PSVersionTable.PSEdition; stdio = [bool]$Stdio }
+Write-DoubleEvent @{ dir = 'start'; pid = $PID; host = $PSVersionTable.PSEdition; stdio = [bool]$Stdio; pauseAfterSendMs = $script:PauseAfterSendMs }
 
 $script:In = [Console]::OpenStandardInput()
 $script:Out = [Console]::OpenStandardOutput()
@@ -104,6 +117,9 @@ $script:Chunk = New-Object byte[] 16384
 $script:Pending = $null
 # Scheduled outgoing frames: each @{ due = [DateTime]; json = [string]; note = [hashtable] }.
 $script:Queue = New-Object System.Collections.ArrayList
+# Publications waiting for their document's next change ('holdUntilChange', Add-DoublePublications): each @{ uri; delayMs;
+# json; note }, queued by that change.
+$script:Held = New-Object System.Collections.ArrayList
 # How many requests of each method have been answered from a 'sequence' (Get-DoubleRequestPlan).
 $script:CallCounts = @{}
 # The documents the daemon has open, each URI as the daemon sent it, in the order opened (didOpen adds, didClose
@@ -111,14 +127,22 @@ $script:CallCounts = @{}
 $script:OpenUris = New-Object System.Collections.ArrayList
 
 function Send-DoubleFrame {
+    # RECORD, THEN WRITE (dispatch 000321). The event used to follow the write, and the daemon stops a server that answered
+    # initialize with an error as soon as it has read the answer. A stop between the two left an answer the daemon had received
+    # with no 'send' event -- the failure dispatch 000315's respawn test showed now and then in the container-pwsh CI job
+    # ("Expected 1, but got 0."). Recorded first, the event is on disk before anyone can react to the message. It says no more
+    # than that the message was about to be written: a stop can land before the write, and a write nobody reads any longer
+    # raises nothing here (measured on both Windows hosts), so whether a message arrived is read from the daemon.
+    # The pause is the scenario's 'pauseAfterSendMs': it stands where that gap was, so a test can hold it open.
     param([string] $Json, [hashtable] $Note)
     $body = [System.Text.Encoding]::UTF8.GetBytes($Json)
     $header = [System.Text.Encoding]::ASCII.GetBytes('Content-Length: ' + $body.Length + "`r`n`r`n")
+    $Note['dir'] = 'send'
+    Write-DoubleEvent $Note
     $script:Out.Write($header, 0, $header.Length)
     $script:Out.Write($body, 0, $body.Length)
     $script:Out.Flush()
-    $Note['dir'] = 'send'
-    Write-DoubleEvent $Note
+    if ($script:PauseAfterSendMs -gt 0) { [System.Threading.Thread]::Sleep($script:PauseAfterSendMs) }
 }
 
 function Read-DoubleFrame {
@@ -250,6 +274,13 @@ function Add-DoublePublications {
     param([string] $Uri, [string] $Text, [int] $Version, [string] $EventKind)
     $steps = @(Get-DoubleProp $script:Scenario 'publish')
     if ($steps.Count -eq 0 -or ($steps.Count -eq 1 -and $null -eq $steps[0])) { $steps = @([pscustomobject]@{ delayMs = 50; tag = '' }) }
+    # A change lets go what an earlier event of the same document is holding for it ('holdUntilChange', below).
+    if ($EventKind -eq 'change') {
+        foreach ($h in @($script:Held | Where-Object { $_.uri -ceq $Uri })) {
+            [void]$script:Held.Remove($h)
+            [void]$script:Queue.Add(@{ due = (Get-Date).AddMilliseconds($h.delayMs); json = $h.json; note = $h.note })
+        }
+    }
     $echo = ConvertTo-DoubleEchoUri -Uri $Uri
     $stepIndex = 0
     foreach ($s in $steps) {
@@ -260,14 +291,18 @@ function Add-DoublePublications {
         if (-not [string]::IsNullOrWhiteSpace($on) -and $on -ne $EventKind) { continue }
         $only = [string](Get-DoubleProp $s 'uriContains')
         if (-not [string]::IsNullOrWhiteSpace($only) -and -not $Uri.Contains($only)) { continue }
+        $versions = @(Get-DoubleProp $s 'versions' | Where-Object { $null -ne $_ })
+        if ($versions.Count -gt 0 -and $versions -notcontains $Version) { continue }
         $delay = Get-DoubleProp $s 'delayMs'
         if ($null -eq $delay) { $delay = 50 }
         $tag = [string](Get-DoubleProp $s 'tag')
         $diags = Get-DoubleDiagnostics -Text $Text -Tag $tag -Version $Version
         $json = ([ordered]@{ jsonrpc = '2.0'; method = 'textDocument/publishDiagnostics'
                 params = [ordered]@{ uri = $echo; version = $Version; diagnostics = @($diags) } } | ConvertTo-Json -Compress -Depth 12)
-        [void]$script:Queue.Add(@{ due = (Get-Date).AddMilliseconds([int]$delay); json = $json
-                note = @{ method = 'textDocument/publishDiagnostics'; uri = $echo; version = $Version; count = @($diags).Count; step = $stepIndex; tag = $tag } })
+        $note = @{ method = 'textDocument/publishDiagnostics'; uri = $echo; version = $Version; count = @($diags).Count; step = $stepIndex; tag = $tag }
+        # 'holdUntilChange': the answer to THIS text, not due until the document's next change arrives (above).
+        if ([bool](Get-DoubleProp $s 'holdUntilChange')) { [void]$script:Held.Add(@{ uri = $Uri; delayMs = [int]$delay; json = $json; note = $note }) }
+        else { [void]$script:Queue.Add(@{ due = (Get-Date).AddMilliseconds([int]$delay); json = $json; note = $note }) }
     }
 }
 

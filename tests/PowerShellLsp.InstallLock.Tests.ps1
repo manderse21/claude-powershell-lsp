@@ -14,6 +14,9 @@
 # an offline bundle directory (POWERSHELL_LSP_ARTIFACT_BUNDLE_DIR) holding the two pinned
 # artifacts, each pin-verified before use. The race is orchestrated from OUTSIDE the scripts --
 # the installers carry no test hook, delay, variable or parameter for it (the charter's rule).
+# The orchestrated pair (lock-pair) runs each of its two installers, unchanged, under a driver
+# that stands in for a command or two the installer calls, so that "the second waited for the
+# first" is arranged and not won by whichever process happens to be faster (dispatch 000321).
 #
 # RED CONTROL. This file, copied into the base tree (654f824) and run there, fails the cases
 # that depend on the lock: three cold installers (an installer fails or the install does not
@@ -105,11 +108,79 @@ BeforeAll {
         }
     }
 
+    function script:Get-Er4PairDir {
+        # Where the lock-pair driver of $DataRoot lives, and the files its two installers and the test meet through.
+        param([string]$DataRoot)
+        return (Join-Path $DataRoot 'pair')
+    }
+
+    function script:New-Er4PairDriver {
+        # THE LOCK-PAIR DRIVER (dispatch 000321). It runs one shipped installer, unchanged, with '&' -- as the
+        # gallery-fallback pin tests' driver does -- and stands in for commands that installer calls: a function
+        # beats the command of the same name, and one defined here is visible inside the installer.
+        #   Expand-Archive, for both: the real extraction, which then does not return at once.
+        #     The FIRST installer writes 'first-extracted' and stays there until the test writes 'go': still
+        #     extracting, and still holding the lock if it took one, for as long as the test wants. (A test run
+        #     that died leaves it 5 minutes.)
+        #     The SECOND gets there only where no lock held it back. It writes 'second-extracted' and stays until the
+        #     first one's module file is in the final directory, 60 s at most. What it does next is to clear that
+        #     directory, and so it takes the module away from a PSScriptAnalyzer installer that has yet to import it.
+        #     With the installers from before the lock (654f824) the outcome then failed every time it was run;
+        #     PSES's two mostly fail earlier, over the download and the extraction directory, whose names were fixed
+        #     then. Today's stage under names of their own, so a broken lock can leave the outcome clean; the checks
+        #     that the second one waited fail all the same.
+        #   Test-Path, for the second: the real one, which writes 'second-waiting' the SECOND time the installer asks
+        #     about its lock file. Enter-InstallLock asks before each attempt to open it, so a second question means
+        #     the first attempt found the lock held: the installer is waiting for it.
+        # The driver exits as the installer would under -File: its exit code, 1 for an error that ends it, else 0.
+        # (For an installer that sets $ErrorActionPreference to Stop, as both do: the 'try' below would also end one
+        # that means to go on after an error.)
+        param([string]$DataRoot)
+        $dir = Get-Er4PairDir -DataRoot $DataRoot
+        New-Item -ItemType Directory -Force -Path $dir | Out-Null
+        $driver = Join-Path $dir 'pair-driver.ps1'
+        if (Test-Path -LiteralPath $driver) { return $driver }
+        Set-Content -LiteralPath $driver -Encoding ascii -Value @'
+param([string]$PairRole, [string]$PairInstaller, [string]$PairDir, [string]$PairLockName, [string]$PairFinalFile)
+function Expand-Archive {
+    param([string]$LiteralPath, [string]$DestinationPath, [switch]$Force)
+    Microsoft.PowerShell.Archive\Expand-Archive @PSBoundParameters
+    $pairClock = [System.Diagnostics.Stopwatch]::StartNew()
+    if ($PairRole -eq 'second') {
+        [System.IO.File]::WriteAllText((Join-Path $PairDir 'second-extracted'), $PairRole)
+        while (-not [System.IO.File]::Exists($PairFinalFile) -and $pairClock.ElapsedMilliseconds -lt 60000) { [System.Threading.Thread]::Sleep(5) }
+        return
+    }
+    [System.IO.File]::WriteAllText((Join-Path $PairDir 'first-extracted'), $PairRole)
+    while (-not [System.IO.File]::Exists((Join-Path $PairDir 'go')) -and $pairClock.ElapsedMilliseconds -lt 300000) {
+        [System.Threading.Thread]::Sleep(20)
+    }
+}
+if ($PairRole -eq 'second') {
+    $global:PairLockAsked = 0
+    function Test-Path {
+        # No param block: $args carries every argument on exactly as the installer gave it, named ones included.
+        if (@($args | Where-Object { ([string]$_).EndsWith($PairLockName, [System.StringComparison]::Ordinal) }).Count -gt 0) {
+            $global:PairLockAsked++
+            if ($global:PairLockAsked -eq 2) { [System.IO.File]::WriteAllText((Join-Path $PairDir 'second-waiting'), $PairRole) }
+        }
+        Microsoft.PowerShell.Management\Test-Path @args
+    }
+}
+$global:LASTEXITCODE = 0
+try { & $PairInstaller; $pairOk = $? } catch { [Console]::Error.WriteLine([string]$_); exit 1 }
+if ($pairOk) { exit 0 }
+exit $global:LASTEXITCODE
+'@
+        return $driver
+    }
+
     function script:Start-Er4Installer {
         # Start one shipped installer as a child process against $DataRoot, offline from the
         # bundle. Its temp directory is private (under the root), which is where ensure-pssa
-        # staged before this leg -- so the base's staging is observable too.
-        param([string]$Component, [string]$DataRoot, [string]$ScriptsDir = $script:ScriptsDir)
+        # staged before this leg -- so the base's staging is observable too. -Pair runs it, unchanged,
+        # under the lock-pair driver (New-Er4PairDriver) as that pair's 'first' or 'second' installer.
+        param([string]$Component, [string]$DataRoot, [string]$ScriptsDir = $script:ScriptsDir, [ValidateSet('', 'first', 'second')][string]$Pair = '')
         $tmp = Join-Path $DataRoot 'tmp'
         New-Item -ItemType Directory -Force -Path $tmp | Out-Null
         $psi = New-Object System.Diagnostics.ProcessStartInfo
@@ -118,8 +189,15 @@ BeforeAll {
         $psi.RedirectStandardOutput = $true
         $psi.RedirectStandardError = $true
         $psi.CreateNoWindow = $true
-        Add-ProcessArguments $psi @('-NoLogo', '-NoProfile', '-ExecutionPolicy', 'Bypass', '-File',
-            (Join-Path $ScriptsDir ('ensure-' + $Component + '.ps1')))
+        $installer = Join-Path $ScriptsDir ('ensure-' + $Component + '.ps1')
+        $run = @($installer)
+        if ($Pair) {
+            $final = Join-Path $DataRoot 'PowerShellEditorServices/PowerShellEditorServices/Start-EditorServices.ps1'
+            if ($Component -eq 'pssa') { $final = Join-Path $DataRoot ('modules/PSScriptAnalyzer/' + $script:PssaVer + '/PSScriptAnalyzer.psd1') }
+            $run = @((New-Er4PairDriver -DataRoot $DataRoot), '-PairRole', $Pair, '-PairInstaller', $installer,
+                '-PairDir', (Get-Er4PairDir -DataRoot $DataRoot), '-PairLockName', ($Component + '-install.lock'), '-PairFinalFile', $final)
+        }
+        Add-ProcessArguments $psi (@('-NoLogo', '-NoProfile', '-ExecutionPolicy', 'Bypass', '-File') + $run)
         foreach ($n in @('POWERSHELL_LSP_ARTIFACT_MIRROR_BASE', 'POWERSHELL_LSP_PSSA_CACHE')) {
             if ($psi.EnvironmentVariables.ContainsKey($n)) { $psi.EnvironmentVariables.Remove($n) }
         }
@@ -433,17 +511,32 @@ Describe 'ER4 lock-pair: a second installer started when the first one''s stagin
         # first one's extraction is under way -- PSES's extraction directory, or PSSA's staging
         # directory holding its 'expand' directory. Before the lock the second process then
         # deleted (PSES) or re-filled (PSSA) what the first was using.
+        # THE FIRST ONE THEN WAITS FOR THE SECOND (dispatch 000321): its extraction does not end until the
+        # second has found the lock held -- or, where no lock holds it, has extracted too and is about to run into
+        # the first (New-Er4PairDriver), or has ended. This used to be a race between the second one's start-up and
+        # what was left of the first one's work -- the whole PSES install takes about two seconds -- and on a loaded
+        # host the second arrived at a finished install, took the lock-free fast path, and never waited.
         $root = New-Er4Root -Tag ('pr' + $Component)
-        $a = Start-Er4Installer -Component $Component -DataRoot $root
+        $pairDir = Get-Er4PairDir -DataRoot $root
+        $a = Start-Er4Installer -Component $Component -DataRoot $root -Pair 'first'
         $sw = [System.Diagnostics.Stopwatch]::StartNew()
         while (@(Get-Er4StagingItem -Component $Component -DataRoot $root -Extracting).Count -eq 0 -and
             -not $a.Process.HasExited -and $sw.ElapsedMilliseconds -lt 120000) { Start-Sleep -Milliseconds 10 }
         @(Get-Er4StagingItem -Component $Component -DataRoot $root -Extracting).Count | Should -BeGreaterThan 0 -Because 'the trigger must have fired while the first installer was extracting'
-        $b = Start-Er4Installer -Component $Component -DataRoot $root
+        $b = Start-Er4Installer -Component $Component -DataRoot $root -Pair 'second'
+        $sw.Restart()
+        while (-not (Test-Path -LiteralPath (Join-Path $pairDir 'second-waiting')) -and
+            -not (Test-Path -LiteralPath (Join-Path $pairDir 'second-extracted')) -and
+            -not $b.Process.HasExited -and $sw.ElapsedMilliseconds -lt 120000) { Start-Sleep -Milliseconds 10 }
+        Set-Content -LiteralPath (Join-Path $pairDir 'go') -Value 'go' -Encoding ascii
         $ra = Wait-Er4Installer -Run $a
         $rb = Wait-Er4Installer -Run $b
         $ra.ExitCode | Should -Be 0 -Because ('the first installer; stderr: ' + $ra.Err)
         $rb.ExitCode | Should -Be 0 -Because ('the second installer; stderr: ' + $rb.Err)
+        # The order was arranged, not won: the driver's stand-ins write these two files, and an installer that gets
+        # round a stand-in (a module-qualified call would) brings the old race back.
+        Test-Path -LiteralPath (Join-Path $pairDir 'first-extracted') | Should -BeTrue -Because 'the first installer must extract through the driver, which holds it there'
+        Test-Path -LiteralPath (Join-Path $pairDir 'second-waiting') | Should -BeTrue -Because 'the driver must have seen the second installer find the lock held'
         $log = Get-Er4Log -Component $Component -DataRoot $root
         Get-Er4Count -Text $log -Pattern 'waited \d+ ms for install lock' | Should -Be 1
         Get-Er4Count -Text $log -Pattern 'marker found under the install lock' | Should -Be 1

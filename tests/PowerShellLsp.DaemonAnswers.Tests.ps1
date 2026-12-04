@@ -72,7 +72,8 @@ BeforeAll {
     }
 
     function Get-Er3SentCount {
-        # How many messages the stand-in SENT for -Method (optionally of one -Mode).
+        # How many messages the stand-in recorded sending for -Method (optionally of one -Mode). It records each just
+        # before it writes it, so this counts what it sent, not what arrived: the daemon's log and answers say that.
         param([object[]] $Events, [string] $Method, [string] $Mode = '')
         return @($Events | Where-Object {
                 [string](Get-Prop $_ 'dir') -eq 'send' -and [string](Get-Prop $_ 'method') -eq $Method -and
@@ -202,6 +203,11 @@ Describe 'ER3 errors -- an initialize answered with an error on a RESPAWN is per
     # Review finding R3. A server that dies mid-session is re-spawned under the supervised budget; when the new one
     # answers initialize with an error, starting it again changes nothing. RED at 06208ab: the respawn failed and the
     # NEXT loop declared it a "first-start" failure; on Windows PowerShell 5.1 the respawned server outlived it (R4).
+    # The daemon stops that server the moment it has read the refusal. The first It reads the server's own record of sending
+    # it, the second the daemon's record of receiving it. The server's record used to follow the write, so a stop between the
+    # two lost it, now and then, in the container-pwsh CI job (dispatch 000321). The refusing server therefore stands still for
+    # 5 s after its answer: the stop lands there every time, on every host, and the first It holds only because the stand-in
+    # records a message before it writes it.
     BeforeAll {
         $script:ErCtx = New-LspDoubleRoot -Scenario @{ publish = @(@{ delayMs = 50; tag = '' }) }
         $script:ErCtx = Start-LspDoubleDaemon -Ctx $script:ErCtx -PluginRoot $script:PluginRoot
@@ -211,7 +217,7 @@ Describe 'ER3 errors -- an initialize answered with an error on a RESPAWN is per
         # The next server this root starts refuses initialize; then the running one dies (it is this test's own:
         # started by the daemon this test started, identified by the pid it recorded in this root).
         [System.IO.File]::WriteAllText((Join-Path $script:ErCtx.BundleDir 'lsp-double-scenario.json'),
-            (@{ initialize = @{ mode = 'error'; code = -32002; message = 'double cannot start again' } } | ConvertTo-Json -Depth 6),
+            (@{ initialize = @{ mode = 'error'; code = -32002; message = 'double cannot start again' }; pauseAfterSendMs = 5000 } | ConvertTo-Json -Depth 6),
             (New-Object System.Text.UTF8Encoding($false)))
         $script:ErFirstServer = [int]([System.IO.File]::ReadAllText($script:ErCtx.PidPath).Trim())
         Stop-Process -Id $script:ErFirstServer -Force
@@ -232,6 +238,9 @@ Describe 'ER3 errors -- an initialize answered with an error on a RESPAWN is per
         (Get-LspDoubleMessages $script:ErFirst) | Should -BeExactly 'alpha'
         $script:ErSecondServer | Should -Not -Be $script:ErFirstServer
         (Get-Er3SentCount -Events $script:ErEvents -Method 'initialize' -Mode 'error') | Should -Be 1
+        $starts = @($script:ErEvents | Where-Object { [string](Get-Prop $_ 'dir') -eq 'start' })
+        $starts.Count | Should -Be 2 -Because 'one server before the kill and one respawned after it'
+        [int](Get-Prop $starts[1] 'pauseAfterSendMs') | Should -Be 5000 -Because 'the refusing server must stand still after its answer, or the stop need not land there'
     }
 
     It 'the respawn is a permanent failure: unavailable, said as a respawn, after one attempt' {
@@ -497,13 +506,20 @@ Describe 'ER3 cache -- a pass that began with an earlier event unanswered is nev
     # must not happen is that the cache keeps it: at 06208ab that pass was stored under the NEW text's hash, and every
     # identical request was served the earlier text's records (RED, measured there). Now a pass that begins while an
     # earlier event for the document is unanswered is not stored, and caching resumes once the document is quiet.
-    # The stand-in answers the open 7000 ms late (past the 5000 ms cap) and each change 3000 ms late.
+    # WHICH PASS AN ANSWER LANDS IN IS DECIDED BY THE MESSAGES (dispatch 000321): the stand-in holds its answer to the open,
+    # and its answer to the first change, until the document's next change arrives. So the first pass runs out its 5000 ms cap
+    # with the open unanswered, the second takes the open's answer, and the third begins with the first change unanswered --
+    # however long the requests take to follow one another. The answers used to come on a schedule, 7000 ms after the open and
+    # 3000 ms after each change. That left the third request 0.1 to 0.5 s to spare on an unloaded host (measured on both); one
+    # that came later began with nothing unanswered, so its pass was stored, and the fourth request, expected to analyze, was
+    # a hit.
     BeforeAll {
         $script:SxCtx = New-LspDoubleRoot -Scenario @{
             versionTag = $true
             publish    = @(
-                @{ delayMs = 7000; tag = ''; on = 'open'; uriContains = 'stale.ps1' },
-                @{ delayMs = 3000; tag = ''; on = 'change'; uriContains = 'stale.ps1' },
+                @{ delayMs = 50; tag = ''; on = 'open'; holdUntilChange = $true; uriContains = 'stale.ps1' },
+                @{ delayMs = 50; tag = ''; on = 'change'; versions = @(1); holdUntilChange = $true; uriContains = 'stale.ps1' },
+                @{ delayMs = 1500; tag = ''; on = 'change'; versions = @(2, 3); uriContains = 'stale.ps1' },
                 @{ delayMs = 50; tag = ''; uriContains = '__warmup__' })
         }
         $script:SxCtx = Start-LspDoubleDaemon -Ctx $script:SxCtx -PluginRoot $script:PluginRoot
@@ -513,8 +529,10 @@ Describe 'ER3 cache -- a pass that began with an earlier event unanswered is nev
         [System.IO.File]::WriteAllText($script:SxDoc, "Write-Output 2 # DOUBLE-DIAG:beta`n", (New-Object System.Text.UTF8Encoding($false)))
         $script:Sx2 = Invoke-LspDoubleDiagnostics -Ctx $script:SxCtx -File $script:SxDoc
         $script:Sx3 = Invoke-LspDoubleDiagnostics -Ctx $script:SxCtx -File $script:SxDoc
-        # Let every outstanding answer arrive; the document is then quiet, and the next settled pass is stored.
-        Start-Sleep -Milliseconds 4000
+        # Let every outstanding answer arrive; the document is then quiet, and the next settled pass is stored. The daemon's
+        # own log says when: it has taken in an answer to the open and to each of the two changes, three in all.
+        $script:SxAnswers = Wait-LspDoubleDaemonLog -Ctx $script:SxCtx -Count 3 -TimeoutMs 20000 `
+            -Pattern ([regex]::Escape('publishDiagnostics ' + (ConvertTo-FileUri $script:SxDoc) + ' '))
         $script:Sx4 = Invoke-LspDoubleDiagnostics -Ctx $script:SxCtx -File $script:SxDoc
         $script:Sx5 = Invoke-LspDoubleDiagnostics -Ctx $script:SxCtx -File $script:SxDoc
         $script:SxStop = Stop-LspDoubleDaemon -Ctx $script:SxCtx
@@ -535,6 +553,7 @@ Describe 'ER3 cache -- a pass that began with an earlier event unanswered is nev
     }
 
     It 'once the document is quiet, a settled pass is stored again and its identical request is a hit' {
+        $script:SxAnswers | Should -Be 3 -Because 'the document is quiet once the open and both changes are answered, and no request came in between'
         [bool](Get-Prop $script:Sx4 'cached') | Should -BeFalse
         (Get-LspDoubleMessages $script:Sx4) | Should -Match '^beta@v'
         [bool](Get-Prop $script:Sx5 'cached') | Should -BeTrue

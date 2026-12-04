@@ -55,8 +55,14 @@ BeforeAll {
     # EXACT copy of the instrumented tail the suite's own hook functions now carry. The
     # behavioural proof runs against this; the structural proof below then establishes that
     # every shipped copy carries the same three recorder calls, so the behaviour generalises.
+    #
+    # -AfterExit (dispatch 000321) is the mirror of the child that never exits: the child has ALREADY
+    # exited, and its stdout has ended, when the tail starts, so WaitForExit($CapMs) returns true
+    # deterministically rather than probabilistically. Without it a short cap also has to cover a cold
+    # pwsh start, which takes as long as the host's load makes it. The tail itself is the same either
+    # way. $hangMs only bounds a child that hangs, and reaching it throws.
     function Invoke-HiHook {
-        param([string]$ScriptPath, [int]$CapMs)
+        param([string]$ScriptPath, [int]$CapMs, [switch]$AfterExit)
         $psi = New-Object System.Diagnostics.ProcessStartInfo
         $psi.FileName = 'pwsh'; $psi.UseShellExecute = $false
         $psi.RedirectStandardInput = $true; $psi.RedirectStandardOutput = $true; $psi.RedirectStandardError = $true
@@ -64,6 +70,12 @@ BeforeAll {
         $p = [System.Diagnostics.Process]::Start($psi)
         $stdoutTask = $p.StandardOutput.ReadToEndAsync()
         $p.StandardInput.Close()
+        $hangMs = 60000
+        if ($AfterExit -and -not ($p.WaitForExit($hangMs) -and $stdoutTask.Wait($hangMs))) {
+            try { $p.Kill() } catch { }
+            $gone = $p.WaitForExit(5000)
+            throw ('the child did not exit by itself, so the capped wait could not start after its exit (stopped, gone=' + $gone + '): ' + $ScriptPath)
+        }
         $swHook = [System.Diagnostics.Stopwatch]::StartNew()
         if (-not $p.WaitForExit($CapMs)) {
             try { $p.Kill($true) } catch { }
@@ -96,8 +108,8 @@ BeforeAll {
     # --- the killed-at-cap OBSERVATION BAND (dispatch 000173, legs 1 + 3) ----------------------
     #
     # THE DEFECT THIS REPLACES: the assertion here used to be `ElapsedMs >= CapMs`. Invoke-HiHook
-    # above measures ElapsedMs with a QPC Stopwatch (line 66) while the wait it brackets is
-    # governed by the OS timer inside $p.WaitForExit($CapMs) (line 67). WaitForExit promises to
+    # above measures ElapsedMs with a QPC Stopwatch ($swHook) while the wait it brackets is
+    # governed by the OS timer inside $p.WaitForExit($CapMs). WaitForExit promises to
     # wait AT MOST the interval, never at least it, so the QPC reading can legitimately land below
     # the cap. Reproduced on this host: the shipped assertion failed 7 of 25 runs (28%) under
     # Windows PowerShell 5.1, at elapsed values 1493-1499 ms against a 1500 ms cap.
@@ -230,7 +242,9 @@ Describe 'Flake instrumentation: killed-at-cap and exited-empty-stdout are DISTI
     It 'INJECTION 2: a child that EXITS CLEANLY before the cap is NOT classified killed-at-cap' {
         # The classification boundary. A clean early exit must land on a different rung entirely,
         # and it must fail the killed-at-cap rule on the VERDICT field rather than on elapsed.
-        [void](Invoke-HiHook -ScriptPath $script:HiEmptyStdout -CapMs $script:HiKilledCapMs)
+        # "Before the cap" is arranged, not hoped for (-AfterExit): the same 1500 ms cap used to start
+        # with the child, so a cold pwsh start slower than that was killed at the cap and read as one.
+        [void](Invoke-HiHook -ScriptPath $script:HiEmptyStdout -CapMs $script:HiKilledCapMs -AfterExit)
         $o = $script:PslsHookOutcome
         $o.Reason | Should -Not -BeExactly 'killed-at-cap'
         $o.Reason | Should -BeExactly 'exited-empty-stdout'
