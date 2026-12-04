@@ -72,7 +72,8 @@ BeforeAll {
     }
 
     function Get-Er3SentCount {
-        # How many messages the stand-in SENT for -Method (optionally of one -Mode).
+        # How many messages the stand-in recorded sending for -Method (optionally of one -Mode). It records each just
+        # before it writes it, so this counts what it sent, not what arrived: the daemon's log and answers say that.
         param([object[]] $Events, [string] $Method, [string] $Mode = '')
         return @($Events | Where-Object {
                 [string](Get-Prop $_ 'dir') -eq 'send' -and [string](Get-Prop $_ 'method') -eq $Method -and
@@ -202,10 +203,11 @@ Describe 'ER3 errors -- an initialize answered with an error on a RESPAWN is per
     # Review finding R3. A server that dies mid-session is re-spawned under the supervised budget; when the new one
     # answers initialize with an error, starting it again changes nothing. RED at 06208ab: the respawn failed and the
     # NEXT loop declared it a "first-start" failure; on Windows PowerShell 5.1 the respawned server outlived it (R4).
-    # The daemon stops that server the moment it has read the refusal, and the first It reads the server's own record of
-    # having sent it. The record used to follow the write, so a stop between the two lost it, now and then, in the
-    # container-pwsh CI job (dispatch 000321). The refusing server therefore stands still for 5 s after its answer: the stop
-    # always lands there, on every host, and the first It holds only because the stand-in records a message before it writes it.
+    # The daemon stops that server the moment it has read the refusal. The first It reads the server's own record of sending
+    # it, the second the daemon's record of receiving it. The server's record used to follow the write, so a stop between the
+    # two lost it, now and then, in the container-pwsh CI job (dispatch 000321). The refusing server therefore stands still for
+    # 5 s after its answer: the stop lands there every time, on every host, and the first It holds only because the stand-in
+    # records a message before it writes it.
     BeforeAll {
         $script:ErCtx = New-LspDoubleRoot -Scenario @{ publish = @(@{ delayMs = 50; tag = '' }) }
         $script:ErCtx = Start-LspDoubleDaemon -Ctx $script:ErCtx -PluginRoot $script:PluginRoot
@@ -236,6 +238,9 @@ Describe 'ER3 errors -- an initialize answered with an error on a RESPAWN is per
         (Get-LspDoubleMessages $script:ErFirst) | Should -BeExactly 'alpha'
         $script:ErSecondServer | Should -Not -Be $script:ErFirstServer
         (Get-Er3SentCount -Events $script:ErEvents -Method 'initialize' -Mode 'error') | Should -Be 1
+        $starts = @($script:ErEvents | Where-Object { [string](Get-Prop $_ 'dir') -eq 'start' })
+        $starts.Count | Should -Be 2 -Because 'one server before the kill and one respawned after it'
+        [int](Get-Prop $starts[1] 'pauseAfterSendMs') | Should -Be 5000 -Because 'the refusing server must stand still after its answer, or the stop need not land there'
     }
 
     It 'the respawn is a permanent failure: unavailable, said as a respawn, after one attempt' {

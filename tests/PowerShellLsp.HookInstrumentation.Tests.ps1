@@ -60,7 +60,7 @@ BeforeAll {
     # exited, and its stdout has ended, when the tail starts, so WaitForExit($CapMs) returns true
     # deterministically rather than probabilistically. Without it a short cap also has to cover a cold
     # pwsh start, which takes as long as the host's load makes it. The tail itself is the same either
-    # way. The 60 s here only bound a child that hangs, and reaching them throws.
+    # way. $hangMs only bounds a child that hangs, and reaching it throws.
     function Invoke-HiHook {
         param([string]$ScriptPath, [int]$CapMs, [switch]$AfterExit)
         $psi = New-Object System.Diagnostics.ProcessStartInfo
@@ -70,7 +70,8 @@ BeforeAll {
         $p = [System.Diagnostics.Process]::Start($psi)
         $stdoutTask = $p.StandardOutput.ReadToEndAsync()
         $p.StandardInput.Close()
-        if ($AfterExit -and -not ($p.WaitForExit(60000) -and $stdoutTask.Wait(60000))) {
+        $hangMs = 60000
+        if ($AfterExit -and -not ($p.WaitForExit($hangMs) -and $stdoutTask.Wait($hangMs))) {
             try { $p.Kill() } catch { }
             $gone = $p.WaitForExit(5000)
             throw ('the child did not exit by itself, so the capped wait could not start after its exit (stopped, gone=' + $gone + '): ' + $ScriptPath)
@@ -107,8 +108,8 @@ BeforeAll {
     # --- the killed-at-cap OBSERVATION BAND (dispatch 000173, legs 1 + 3) ----------------------
     #
     # THE DEFECT THIS REPLACES: the assertion here used to be `ElapsedMs >= CapMs`. Invoke-HiHook
-    # above measures ElapsedMs with a QPC Stopwatch (line 66) while the wait it brackets is
-    # governed by the OS timer inside $p.WaitForExit($CapMs) (line 67). WaitForExit promises to
+    # above measures ElapsedMs with a QPC Stopwatch ($swHook) while the wait it brackets is
+    # governed by the OS timer inside $p.WaitForExit($CapMs). WaitForExit promises to
     # wait AT MOST the interval, never at least it, so the QPC reading can legitimately land below
     # the cap. Reproduced on this host: the shipped assertion failed 7 of 25 runs (28%) under
     # Windows PowerShell 5.1, at elapsed values 1493-1499 ms against a 1500 ms cap.

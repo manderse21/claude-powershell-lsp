@@ -40,8 +40,10 @@
 # can assert what the daemon sent (one open per document, for instance) and prove afterwards
 # that this process is gone. A message it sends is recorded BEFORE it is written (dispatch 000321):
 # whoever reads the message may stop this process at once, so nothing may depend on what would run
-# after the write. The scenario's 'pauseAfterSendMs' holds this process still after every message it
-# writes, which gives such a stop as long as a test wants to land in.
+# after the write. A 'send' event therefore says what was about to be written; that it ARRIVED is for
+# the receiver to say (the daemon's log, its answers). The scenario's 'pauseAfterSendMs' holds this
+# process still after every message it writes, which gives such a stop as long as a test wants to land
+# in; the 'start' event carries it, so a test can tell that it was in force.
 #
 # It exits when its stdin closes, on 'exit', or after the scenario's lifetimeSec, so a test that
 # goes wrong cannot leave it running. Nothing but LSP frames is ever written to stdout.
@@ -106,7 +108,7 @@ $script:PauseAfterSendMs = 0
 $ps = Get-DoubleProp $script:Scenario 'pauseAfterSendMs'
 if ($null -ne $ps) { $script:PauseAfterSendMs = [int]$ps }
 
-Write-DoubleEvent @{ dir = 'start'; pid = $PID; host = $PSVersionTable.PSEdition; stdio = [bool]$Stdio }
+Write-DoubleEvent @{ dir = 'start'; pid = $PID; host = $PSVersionTable.PSEdition; stdio = [bool]$Stdio; pauseAfterSendMs = $script:PauseAfterSendMs }
 
 $script:In = [Console]::OpenStandardInput()
 $script:Out = [Console]::OpenStandardOutput()
@@ -128,8 +130,9 @@ function Send-DoubleFrame {
     # RECORD, THEN WRITE (dispatch 000321). The event used to follow the write, and the daemon stops a server that answered
     # initialize with an error as soon as it has read the answer. A stop between the two left an answer the daemon had received
     # with no 'send' event -- the failure dispatch 000315's respawn test showed now and then in the container-pwsh CI job
-    # ("Expected 1, but got 0."). Recorded first, the event is on disk before anyone can react to the message. A write that
-    # fails is still told apart: the main loop records that error after the event, and this process ends.
+    # ("Expected 1, but got 0."). Recorded first, the event is on disk before anyone can react to the message. It says no more
+    # than that the message was about to be written: a stop can land before the write, and a write nobody reads any longer
+    # raises nothing here (measured on both Windows hosts), so whether a message arrived is read from the daemon.
     # The pause is the scenario's 'pauseAfterSendMs': it stands where that gap was, so a test can hold it open.
     param([string] $Json, [hashtable] $Note)
     $body = [System.Text.Encoding]::UTF8.GetBytes($Json)
