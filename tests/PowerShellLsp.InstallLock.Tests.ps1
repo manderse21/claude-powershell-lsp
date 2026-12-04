@@ -1041,7 +1041,7 @@ Describe 'FU4 stall-bound: a request that receives nothing for 60 s fails its ow
         $first | Should -BeGreaterOrEqual ($script:Fu4BoundSec - 1) -Because 'the first attempt waits the bound'
         $first | Should -BeLessOrEqual ($script:Fu4BoundSec + $script:Fu4MarginSec)
         $k.Ep.NuGetConnects | Should -BeGreaterOrEqual 1 -Because 'the gallery fallback must have reached the scripted proxy'
-        $whole = Get-Fu4GapSec -Lines $k.Log -From '^vendoring PSScriptAnalyzer ' -To '^verified \.nupkg method failed \(download/expand\): acquisition did not finish within 120 s of its first request'
+        $whole = Get-Fu4GapSec -Lines $k.Log -From '^vendoring PSScriptAnalyzer ' -To '^verified \.nupkg method failed \(download/expand\): acquisition did not finish within 120 s of its first request; it was stopped while trying the gallery fallback, '
         $whole | Should -BeGreaterOrEqual 119 -Because 'the fallback is stopped at the deadline of the whole acquisition, not before'
         $whole | Should -BeLessOrEqual (120 + $script:Fu4MarginSec)
         $k.B.Killed | Should -BeFalse
@@ -1118,8 +1118,8 @@ Describe 'FU4 stall-bound: a request that receives nothing for 60 s fails its ow
 # installer's.
 #
 # RED AT THE BASE: this file, copied into the base tree (57a4c92) and run there, fails the cases the
-# deadline exists for (every request stalled; a download that keeps receiving too slowly, per component)
-# and the ones that ask the library for it. The three CONTROLs pass there too.
+# deadline exists for (every request stalled; a download that keeps receiving too slowly, per component; a
+# mirror that does) and the ones that ask the library for it. The three CONTROLs pass there too.
 # ------------------------------------------------------------------------------------------------------
 
 Describe 'FU7 deadline: the whole acquisition ends 120 s after its first request, and the installer waiting on the lock proceeds (dispatch 000322)' {
@@ -1237,10 +1237,12 @@ Describe 'FU7 deadline: the whole acquisition ends 120 s after its first request
         }
 
         function script:Start-Fu7Installer {
-            # A shipped installer against $DataRoot. -Bundle: the offline bundle is its only source. -Proxy: its requests
-            # go through a loopback proxy. -Server: its download goes to a loopback HTTP server, under the driver.
-            param([string]$Component, [string]$DataRoot, [switch]$Bundle, [string]$Proxy = '', [string]$Server = '')
+            # A shipped installer against $DataRoot. -Bundle: it has the offline bundle. -Proxy: its requests go through
+            # a loopback proxy. -Server: they go to a loopback HTTP server, under the driver. -Mirror: it also has a mirror,
+            # whose name is never resolved, since the driver sends that request to the server too.
+            param([string]$Component, [string]$DataRoot, [switch]$Bundle, [switch]$Mirror, [string]$Proxy = '', [string]$Server = '')
             $envs = @{ CLAUDE_PLUGIN_DATA = $DataRoot }
+            if ($Mirror) { $envs['POWERSHELL_LSP_ARTIFACT_MIRROR_BASE'] = 'https://mirror.invalid/psls' }
             if ($Bundle) { $envs['POWERSHELL_LSP_ARTIFACT_BUNDLE_DIR'] = $script:Er4Bundle }
             $p51 = ''
             if ($Proxy) {
@@ -1330,6 +1332,7 @@ Describe 'FU7 deadline: the whole acquisition ends 120 s after its first request
             [pscustomobject]@{ Name = 'pssa-stalled'; Component = 'pssa'; Via = 'Proxy'; Waiter = $true; Ep = (New-Fu7Endpoint -Kind 'hold') },
             [pscustomobject]@{ Name = 'pses-trickle'; Component = 'pses'; Via = 'Server'; Waiter = $true; Ep = (New-Fu7Endpoint -Kind 'body' -Pieces $crumb -GapMs 35000 -Endless) },
             [pscustomobject]@{ Name = 'pssa-trickle'; Component = 'pssa'; Via = 'Server'; Waiter = $true; Ep = (New-Fu7Endpoint -Kind 'body' -Pieces $crumb -GapMs 35000 -Endless) },
+            [pscustomobject]@{ Name = 'pses-mirror'; Component = 'pses'; Via = 'Mirror'; Waiter = $false; Ep = (New-Fu7Endpoint -Kind 'body' -Pieces $crumb -GapMs 35000 -Endless) },
             [pscustomobject]@{ Name = 'pssa-fallback'; Component = 'pssa'; Via = 'Proxy'; Waiter = $true; Ep = (New-Fu7Endpoint -Kind 'refuse') },
             [pscustomobject]@{ Name = 'pses-slow'; Component = 'pses'; Via = 'Server'; Waiter = $false; Ep = (New-Fu7Endpoint -Kind 'body' -Pieces $slow['pses'] -GapMs 45000) },
             [pscustomobject]@{ Name = 'pssa-slow'; Component = 'pssa'; Via = 'Server'; Waiter = $false; Ep = (New-Fu7Endpoint -Kind 'body' -Pieces $slow['pssa'] -GapMs 45000) }
@@ -1340,12 +1343,13 @@ Describe 'FU7 deadline: the whole acquisition ends 120 s after its first request
             $k | Add-Member -NotePropertyName B -NotePropertyValue $null
         }
 
-        # THE WRAPPER ITSELF, with a deadline of 5 s, in children of this host. 'rules': what the installers rely on -- the
-        # block reads the caller's variables and functions, hands back its last line and leaves the caller's own variables
-        # alone, a failure comes out as it would inline, and a stopped block ends where it stands, its catch and the rest of
-        # its loop unrun. 'stalled-body': the real web cmdlet, with the bound the installers give it, reading a body that
-        # stops after 20000 bytes -- on Windows PowerShell 5.1 a pipeline stop does not interrupt that read, so this is the
-        # case that needs the request aborted. ($did is one object, changed by the block and read by the caller.)
+        # THE WRAPPER ITSELF, with a short deadline, in children of this host. 'rules' (5 s): what the installers rely on --
+        # the block reads the caller's variables and functions, hands back its last line and leaves the caller's own variables
+        # alone, a failure comes out as it would inline, a stopped block ends where it stands, its catch and the rest of its
+        # loop unrun, and the message names what the block was trying last. 'stalled-body' (15 s, so that a busy test process
+        # still serves it in time): the real web cmdlet, with the bound the installers give it, reading a body that stops after
+        # 20000 bytes -- on Windows PowerShell 5.1 a pipeline stop does not interrupt that read, so this is the case that needs
+        # the request aborted. ($did is one object, changed by the block and read by the caller.)
         $ctlRoot = New-Er4Root -Tag 'f7ct'
         $ctlScript = Join-Path $ctlRoot 'deadline-control.ps1'
         Set-Content -LiteralPath $ctlScript -Encoding ascii -Value @(
@@ -1376,7 +1380,9 @@ Describe 'FU7 deadline: the whole acquisition ends 120 s after its first request
             '$o = ''ended by itself''',
             'try {',
             '    if ($Mode -eq ''rules'') {',
-            '        Invoke-WithinAcquisitionDeadline -DeadlineMs 5000 -Action {',
+            '        $trying = @{ Now = ''the first thing'' }',
+            '        Invoke-WithinAcquisitionDeadline -DeadlineMs 5000 -Trying $trying -Action {',
+            '        $trying.Now = ''the second thing''',
             '        for ($i = 1; $i -le 3; $i++) { try { Start-Sleep -Seconds 60; break } catch { $did.caught++ } }',
             '        $did.after = 1',
             '        }',
@@ -1384,7 +1390,7 @@ Describe 'FU7 deadline: the whole acquisition ends 120 s after its first request
             '        $PSDefaultParameterValues = Get-AcquisitionStallDefaults -Defaults $PSDefaultParameterValues',
             '        $note = Enable-AcquisitionReadBound',
             '        if ($note) { throw (''read bound not in place: '' + $note) }',
-            '        Invoke-WithinAcquisitionDeadline -DeadlineMs 5000 -Action {',
+            '        Invoke-WithinAcquisitionDeadline -DeadlineMs 15000 -Action {',
             '        try { Invoke-WebRequest -Uri $Url -OutFile $OutFile -UseBasicParsing } catch { $did.caught++ }',
             '        $did.after = 1',
             '        }',
@@ -1403,6 +1409,7 @@ Describe 'FU7 deadline: the whole acquisition ends 120 s after its first request
         foreach ($k in $script:Fu7Cases) {
             $to = 'http://127.0.0.1:' + $k.Ep.Port
             if ($k.Via -eq 'Proxy') { $k.A = Start-Fu7Installer -Component $k.Component -DataRoot $k.Root -Proxy $to }
+            elseif ($k.Via -eq 'Mirror') { $k.A = Start-Fu7Installer -Component $k.Component -DataRoot $k.Root -Server ($to + '/x') -Mirror -Bundle }
             else { $k.A = Start-Fu7Installer -Component $k.Component -DataRoot $k.Root -Server ($to + '/x') }
         }
         # Serve every endpoint; start each waiter once its A's first request has arrived. Done when every waiter (an A, where
@@ -1448,18 +1455,18 @@ Describe 'FU7 deadline: the whole acquisition ends 120 s after its first request
         ($null -ne $k.B) | Should -BeTrue -Because 'the waiter must have started while the first installer held the lock'
         $k.B.Killed | Should -BeFalse
         $k.B.ExitCode | Should -Be 0 -Because ('the waiter must not reach its 180 s lock bound (at the base it does); stderr: ' + $k.B.StdErr)
-        $k.Ep.Accepted | Should -BeGreaterOrEqual 2 -Because 'the second attempt must have been in flight at the deadline'
+        $k.Ep.Accepted | Should -Be 2 -Because 'the second attempt must have been in flight at the deadline, and nothing may be tried after it'
         $k.A.Killed | Should -BeFalse -Because 'the first installer must end by itself'
         $k.A.ExitCode | Should -Be 1 -Because 'it ends in the existing exit 1'
         $k.A.StdErr | Should -Match 'ensure-pssa: failed to vendor PSScriptAnalyzer '
         $first = Get-Fu7GapSec -Lines $k.Log -From '^vendoring PSScriptAnalyzer ' -To '^verified \.nupkg download attempt 1 of 3 failed: '
         $first | Should -BeGreaterOrEqual ($script:Fu7BoundSec - 1) -Because 'the first attempt keeps its own bound'
         $first | Should -BeLessOrEqual ($script:Fu7BoundSec + $script:Fu7MarginSec)
-        $whole = Get-Fu7GapSec -Lines $k.Log -From '^vendoring PSScriptAnalyzer ' -To '^verified \.nupkg method failed \(download/expand\): acquisition did not finish within 120 s of its first request'
+        $whole = Get-Fu7GapSec -Lines $k.Log -From '^vendoring PSScriptAnalyzer ' -To '^verified \.nupkg method failed \(download/expand\): acquisition did not finish within 120 s of its first request; it was stopped while trying the direct download, '
         $whole | Should -BeGreaterOrEqual ($script:Fu7DeadlineSec - 1) -Because 'the acquisition is stopped at the deadline, not before'
         $whole | Should -BeLessOrEqual ($script:Fu7DeadlineSec + $script:Fu7MarginSec) -Because 'and not after it'
         $log = (@($k.Log) | ForEach-Object { $_.Text }) -join "`n"
-        $log | Should -Not -Match 'attempt [23] of 3 failed' -Because 'the stop ends the retry loop where it stands'
+        $log | Should -Not -Match 'attempt 3 of 3 failed' -Because 'the stop ends the retry loop'
         $log | Should -Not -Match 'trying the gallery fallback' -Because 'no further source is tried after the deadline'
         Get-Er4Count -Text $log -Pattern 'waited \d+ ms for install lock' | Should -Be 1
         Get-Er4Count -Text $log -Pattern 'vendored at .*\(source: bundle\)' | Should -Be 1
@@ -1467,8 +1474,8 @@ Describe 'FU7 deadline: the whole acquisition ends 120 s after its first request
     }
 
     It 'a <Component> download that keeps receiving but never finishes is stopped at the deadline, fails its existing loud way and releases the lock; the waiter installs' -ForEach @(
-        @{ Component = 'pses'; Name = 'pses-trickle'; Start = '^Bootstrapping PSES '; Stop = '^PSES bootstrap FAILED: acquisition did not finish within 120 s of its first request'; Err = 'ensure-pses: PSES bootstrap failed for .*acquisition did not finish within 120 s'; Done = 'PSES bootstrap complete \(source: bundle\)' },
-        @{ Component = 'pssa'; Name = 'pssa-trickle'; Start = '^vendoring PSScriptAnalyzer '; Stop = '^verified \.nupkg method failed \(download/expand\): acquisition did not finish within 120 s of its first request'; Err = 'ensure-pssa: failed to vendor PSScriptAnalyzer '; Done = 'vendored at .*\(source: bundle\)' }
+        @{ Component = 'pses'; Name = 'pses-trickle'; Start = '^Bootstrapping PSES '; Stop = '^PSES bootstrap FAILED: acquisition did not finish within 120 s of its first request; it was stopped while trying the direct download, '; Err = 'ensure-pses: PSES bootstrap failed for .*stopped while trying the direct download'; Done = 'PSES bootstrap complete \(source: bundle\)' },
+        @{ Component = 'pssa'; Name = 'pssa-trickle'; Start = '^vendoring PSScriptAnalyzer '; Stop = '^verified \.nupkg method failed \(download/expand\): acquisition did not finish within 120 s of its first request; it was stopped while trying the direct download, '; Err = 'ensure-pssa: failed to vendor PSScriptAnalyzer '; Done = 'vendored at .*\(source: bundle\)' }
     ) {
         $k = @($script:Fu7Cases | Where-Object { $_.Name -eq $Name })[0]
         ($null -ne $k.B) | Should -BeTrue -Because 'the waiter must have started while the first installer held the lock'
@@ -1489,13 +1496,29 @@ Describe 'FU7 deadline: the whole acquisition ends 120 s after its first request
         @(Get-Er4InstallProblem -Component $Component -DataRoot $k.Root) | Should -BeNullOrEmpty
     }
 
+    It 'a mirror that keeps receiving but never finishes is stopped at the deadline too, and the failure says that the mirror was being tried; the bundle behind it is not tried' {
+        # Review F4 of dispatch 000322: the stop ends the mirror fetch inside Resolve-PinnedArtifactSource, whose notes are lost
+        # with it, so the message itself must name the source. That no further source is tried is ruling FU7-R1's letter.
+        $k = @($script:Fu7Cases | Where-Object { $_.Name -eq 'pses-mirror' })[0]
+        $k.A.Killed | Should -BeFalse -Because 'the installer must end by itself (at the base it does not)'
+        $k.A.ExitCode | Should -Be 1
+        $k.Ep.Accepted | Should -Be 1 -Because 'the mirror is asked once'
+        $k.Ep.Sent | Should -BeGreaterOrEqual 3 -Because 'the mirror must have kept sending, a piece every 35 s'
+        $k.A.StdErr | Should -Match 'ensure-pses: PSES bootstrap failed for .*stopped while trying the mirror or bundle'
+        $whole = Get-Fu7GapSec -Lines $k.Log -From '^Bootstrapping PSES ' -To '^PSES bootstrap FAILED: acquisition did not finish within 120 s of its first request; it was stopped while trying the mirror or bundle, '
+        $whole | Should -BeGreaterOrEqual ($script:Fu7DeadlineSec - 1)
+        $whole | Should -BeLessOrEqual ($script:Fu7DeadlineSec + $script:Fu7MarginSec)
+        ((@($k.Log) | ForEach-Object { $_.Text }) -join "`n") | Should -Not -Match 'resolved from bundle'
+        @(Get-Er4InstalledAnything -Component 'pses' -DataRoot $k.Root) | Should -BeNullOrEmpty -Because 'nothing was installed and no partial archive is left'
+    }
+
     It 'what the installers rely on: the wrapped block reads its caller and hands back its last line, fails as it would inline, and ends where it stands when it is stopped' {
         $c = @($script:Fu7Controls | Where-Object { $_.Name -eq 'rules' })[0]
         $c.Run.Killed | Should -BeFalse
         $f = $c.Run.StdOut.Trim().Split('|')
         $f.Count | Should -Be 5 -Because ('the library under test must have the deadline: ' + $c.Run.StdOut + $c.Run.StdErr)
         $f[4] | Should -BeExactly 'handed back inside; read the caller variable and function; the caller keeps outside; a failure as inline'
-        $f[1] | Should -Match '^TimeoutException: acquisition did not finish within 5 s of its first request'
+        $f[1] | Should -BeExactly 'TimeoutException: acquisition did not finish within 5 s of its first request; it was stopped while trying the second thing, and no further attempt or source was tried'
         [long]$f[2] | Should -BeGreaterOrEqual 4900 -Because 'not before the deadline'
         [long]$f[2] | Should -BeLessOrEqual 25000 -Because 'the 60 s sleep is interrupted'
         $f[3] | Should -BeExactly 'caught 0, after 0' -Because 'the block''s own catch, its loop and the rest of it do not run'
@@ -1507,9 +1530,9 @@ Describe 'FU7 deadline: the whole acquisition ends 120 s after its first request
         $f = $c.Run.StdOut.Trim().Split('|')
         $f.Count | Should -Be 5 -Because ('the library under test must have the deadline: ' + $c.Run.StdOut + $c.Run.StdErr)
         $c.Ep.Sent | Should -Be 1 -Because 'the body must have stopped after its first piece'
-        $f[1] | Should -Match '^TimeoutException: acquisition did not finish within 5 s of its first request'
-        [long]$f[2] | Should -BeGreaterOrEqual 4900 -Because 'not before the deadline'
-        [long]$f[2] | Should -BeLessOrEqual 25000 -Because 'the stalled read would last 60 s by itself'
+        $f[1] | Should -BeExactly 'TimeoutException: acquisition did not finish within 15 s of its first request; it was stopped, and no further attempt or source was tried'
+        [long]$f[2] | Should -BeGreaterOrEqual 14900 -Because 'not before the deadline'
+        [long]$f[2] | Should -BeLessOrEqual 40000 -Because 'the stalled read would last 60 s by itself'
         $f[3] | Should -BeExactly 'caught 0, after 0'
     }
 

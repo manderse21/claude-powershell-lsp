@@ -4185,12 +4185,15 @@ function Invoke-WithinAcquisitionStallBound {
 # must stay within the 180 s wait (Get-InstallLockWaitMs). Raising the deadline, or adding work after
 # acquisition, spends that room.
 #
-# WHAT IT COSTS, by the ruling: a download that keeps receiving but needs more than 120 s is now cut off
-# (before, it finished, however long it held the lock), and when the direct PSScriptAnalyzer download is
-# silent on every attempt, the deadline falls in the second one, so its third and the gallery fallback
-# are not reached. WHAT IT LEAVES: the deadline is one run's. Where the sources of several installers on
-# one data root all stay silent, each may hold the lock for its own 120 s, and a third one can still
-# reach its 180 s. Nothing changes in what is tried, in which order, or in what is verified.
+# WHAT IT COSTS, by the ruling (measured, dispatch 000322 and its review). A download that keeps receiving
+# but needs more than 120 s is now cut off, in every session; before, it finished, and an installer waiting
+# for it failed only when the whole hold outlasted its 180 s. When the direct PSScriptAnalyzer download is
+# silent on every attempt, the deadline falls in the second one, so its third and the gallery fallback are
+# never reached: where only that fallback works, an install that used to succeed after 186 s no longer
+# does. And a bundle behind a mirror that drips is not tried. WHAT IT LEAVES: the deadline is one run's.
+# Where the sources of several installers on one data root all stay silent, each may hold the lock for its
+# own 120 s, and a third one can still reach its 180 s. The order of the sources and what is verified
+# before use do not change.
 
 function Get-AcquisitionDeadlineMs {
     # THE deadline on the whole acquisition of one installer run: 120 seconds from its first request
@@ -4202,7 +4205,9 @@ function Invoke-WithinAcquisitionDeadline {
     # Run $Action -- one installer run's whole acquisition, its lines left byte-identical inside the block --
     # and stop it $DeadlineMs after it started, whatever it is doing then. Returns what the block hands back.
     # The stop is thrown as a TimeoutException naming the deadline, which the installer's existing catch
-    # takes like any failed download; any other failure of the block is rethrown as raised.
+    # takes like any failed download; any other failure of the block is rethrown as raised. $Trying is for
+    # that message: a table whose Now the block keeps at the source it is trying, so that the failure names
+    # it (a slow mirror and a slow download are different things to fix).
     #
     # THE BLOCK HAS A SCOPE OF ITS OWN. It reads the installer's variables and functions, and what it assigns
     # stays inside it, so its last line hands back what the installer reads after it. The locals below are
@@ -4225,6 +4230,7 @@ function Invoke-WithinAcquisitionDeadline {
     # before the deadline.
     param(
         [Parameter(Mandatory = $true)][scriptblock]$Action,
+        [AllowNull()][hashtable]$Trying = $null,
         [int]$DeadlineMs = 0
     )
     if ($DeadlineMs -le 0) { $DeadlineMs = Get-AcquisitionDeadlineMs }
@@ -4264,8 +4270,11 @@ function Invoke-WithinAcquisitionDeadline {
     $deadlineErrors = @($deadlineNested.Streams.Error)
     $deadlineNested.Dispose()
     if ($deadlineState.Fired -and -not $deadlineCompleted) {
+        $deadlineWhile = ''
+        if ($null -ne $Trying) { $deadlineWhile = ' while trying ' + [string]$Trying['Now'] }
         throw (New-Object -TypeName System.TimeoutException -ArgumentList ('acquisition did not finish within ' +
-                [int]($DeadlineMs / 1000) + ' s of its first request; it was stopped, and no further attempt or source was tried'))
+                [int]($DeadlineMs / 1000) + ' s of its first request; it was stopped' + $deadlineWhile +
+                ', and no further attempt or source was tried'))
     }
     if ($null -ne $deadlineFailure) {
         while ($deadlineFailure -is [System.Management.Automation.MethodInvocationException] -and

@@ -120,8 +120,10 @@ try {
     # doing, and fails into the loud failure at the end of this script like a failed download; the exit
     # there lets the lock go, inside another installer's 180 s wait. Each request keeps its own bound,
     # above. The lines inside the block keep their bytes and indentation. It has a scope of its own, so its
-    # last line hands back what the rest of this script reads (see scripts/lib/lsp-common.ps1).
-    $acquired = Invoke-WithinAcquisitionDeadline -Action {
+    # last line hands back what the rest of this script reads; $trying names the source for the failure's
+    # message (see scripts/lib/lsp-common.ps1).
+    $trying = @{ Now = 'the mirror or bundle' }
+    $acquired = Invoke-WithinAcquisitionDeadline -Trying $trying -Action {
     # SOURCE LAYERING (dispatch 000244): mirror -> bundle -> this script's own download. The
     # FIRST layer that yields the archive wins, and the pin check on the very next lines then
     # runs on it byte-for-byte identically regardless of which layer that was -- the resolver
@@ -135,6 +137,7 @@ try {
     # the network or the disk, and the download below runs exactly as it did pre-000244.
     $artifactName = Get-PinnedArtifactFileName -Component 'pses' -Version $PsesTag
     $sourced = Resolve-PinnedArtifactSource -FileName $artifactName -Destination $tmpZip
+    $trying.Now = 'the direct download'
     foreach ($note in $sourced.Notes) { Write-Log ('artifact-source: ' + $note) }
     $sourceLayer = 'download'
     if ($sourced.Resolved) {

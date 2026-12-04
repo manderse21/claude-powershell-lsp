@@ -198,10 +198,13 @@ try {
     # fallback -- and it has 120 s from its first request. At the deadline it is stopped, whatever it is
     # doing, and fails into the catch at the end of this method like a failed download: no further attempt
     # or source, then the existing loud failure, whose exit lets the lock go inside another installer's
-    # 180 s wait. Each request keeps its own bound, above. The lines inside the block keep their bytes and
-    # indentation. It has a scope of its own, so its last line hands back what the rest of this method reads
-    # (see scripts/lib/lsp-common.ps1).
-    $acquired = Invoke-WithinAcquisitionDeadline -Action {
+    # 180 s wait. So a download that is silent on every attempt uses the time up in its second one and never
+    # falls through to the gallery fallback. Each request keeps its own bound, above. The lines inside the
+    # block keep their bytes and indentation. It has a scope of its own, so its last line hands back what the
+    # rest of this method reads; $trying names the source for the failure's message (see
+    # scripts/lib/lsp-common.ps1).
+    $trying = @{ Now = 'the mirror or bundle' }
+    $acquired = Invoke-WithinAcquisitionDeadline -Trying $trying -Action {
     # SOURCE LAYERING (dispatch 000244): mirror -> bundle -> [the existing 000049 cache ->
     # download]. This EXTENDS the 000049 pattern rather than replacing it: the cache and its
     # bounded retry keep their exact behavior and simply become the innermost layer, reached
@@ -213,6 +216,7 @@ try {
     # gate below), and the pin stays the ONLY trust root.
     $artifactName = Get-PinnedArtifactFileName -Component 'pssa' -Version $PssaVersion
     $sourced = Resolve-PinnedArtifactSource -FileName $artifactName -Destination $nupkg
+    $trying.Now = 'the direct download'
     foreach ($note in $sourced.Notes) { Write-Log ('artifact-source: ' + $note) }
     if ($sourced.Resolved) {
         $sourceLayer = $sourced.Layer
@@ -275,6 +279,7 @@ try {
             # which stops it once this process has received no byte for 60 s and throws; the catch at
             # the end of this method takes that like any failed fallback. The two lines inside the block
             # keep their bytes and indentation.
+            $trying.Now = 'the gallery fallback'
             $stallNote = Initialize-AcquisitionNetTypes
             if (-not [string]::IsNullOrEmpty($stallNote)) { Write-Log ('gallery fallback runs without its stall bound: ' + $stallNote) }
             Invoke-WithinAcquisitionStallBound -Action {
