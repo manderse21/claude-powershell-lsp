@@ -65,8 +65,8 @@ unloaded host; each late answer is now released by the document's next change. T
 exited. And leg ER4's orchestrated installer pairs (dispatch 000316): the second installer's start-up raced what was
 left of the first one's work, about two seconds in all for PSES; a driver around the unchanged installers now holds
 the first one's extraction until the second is waiting for the lock. Each of the four still fails when the defect it
-was written for is put back; run against the installers from before the install lock, both pairs failed on all twelve
-runs (six per host) by the damage the two installers do each other. Left as they were: the Benchmark's warm-path
+was written for is put back; run against the installers from before the install lock, both pairs failed every time,
+twelve runs on each host, by the damage the two installers do each other. Left as they were: the Benchmark's warm-path
 tests, which poll 80 times, 100 ms apart, for their daemon to be ready once its SessionStart hook has returned --
 every fix would give that daemon more time, so it is put to the owner (ruling FU6-R2) -- and the honor tests of
 dispatch 000018, which fail when the host enters Modern Standby while their daemon starts PSES (ruling FU4-RC4).

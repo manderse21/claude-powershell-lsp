@@ -122,12 +122,13 @@ BeforeAll {
         #     The FIRST installer writes 'first-extracted' and stays there until the test writes 'go': still
         #     extracting, and still holding the lock if it took one, for as long as the test wants. (A test run
         #     that died leaves it 5 minutes.)
-        #     The SECOND gets there only where no lock held it back. It writes 'second-extracted' and stays until
-        #     the first has begun to fill the final directory, 60 s at most, so that the two meet there and do not
-        #     miss each other by chance. With the installers from before the lock (654f824) the outcome then failed
-        #     every time it was run, PSES's mostly over the download and the extraction directory, whose names were
-        #     fixed then. Today's stage under names of their own, so a broken lock can leave the outcome clean; the
-        #     checks that the second one waited fail all the same.
+        #     The SECOND gets there only where no lock held it back. It writes 'second-extracted' and stays until the
+        #     first one's module file is in the final directory, 60 s at most. What it does next is to clear that
+        #     directory, and so it takes the module away from a PSScriptAnalyzer installer that has yet to import it.
+        #     With the installers from before the lock (654f824) the outcome then failed every time it was run;
+        #     PSES's two mostly fail earlier, over the download and the extraction directory, whose names were fixed
+        #     then. Today's stage under names of their own, so a broken lock can leave the outcome clean; the checks
+        #     that the second one waited fail all the same.
         #   Test-Path, for the second: the real one, which writes 'second-waiting' the SECOND time the installer asks
         #     about its lock file. Enter-InstallLock asks before each attempt to open it, so a second question means
         #     the first attempt found the lock held: the installer is waiting for it.
@@ -140,14 +141,14 @@ BeforeAll {
         $driver = Join-Path $dir 'pair-driver.ps1'
         if (Test-Path -LiteralPath $driver) { return $driver }
         Set-Content -LiteralPath $driver -Encoding ascii -Value @'
-param([string]$PairRole, [string]$PairInstaller, [string]$PairDir, [string]$PairLockName, [string]$PairFinalDir)
+param([string]$PairRole, [string]$PairInstaller, [string]$PairDir, [string]$PairLockName, [string]$PairFinalFile)
 function Expand-Archive {
     param([string]$LiteralPath, [string]$DestinationPath, [switch]$Force)
     Microsoft.PowerShell.Archive\Expand-Archive @PSBoundParameters
     $pairClock = [System.Diagnostics.Stopwatch]::StartNew()
     if ($PairRole -eq 'second') {
         [System.IO.File]::WriteAllText((Join-Path $PairDir 'second-extracted'), $PairRole)
-        while (-not [System.IO.Directory]::Exists($PairFinalDir) -and $pairClock.ElapsedMilliseconds -lt 60000) { [System.Threading.Thread]::Sleep(5) }
+        while (-not [System.IO.File]::Exists($PairFinalFile) -and $pairClock.ElapsedMilliseconds -lt 60000) { [System.Threading.Thread]::Sleep(5) }
         return
     }
     [System.IO.File]::WriteAllText((Join-Path $PairDir 'first-extracted'), $PairRole)
@@ -191,10 +192,10 @@ exit $global:LASTEXITCODE
         $installer = Join-Path $ScriptsDir ('ensure-' + $Component + '.ps1')
         $run = @($installer)
         if ($Pair) {
-            $final = Join-Path $DataRoot 'PowerShellEditorServices'
-            if ($Component -eq 'pssa') { $final = Join-Path $DataRoot ('modules/PSScriptAnalyzer/' + $script:PssaVer) }
+            $final = Join-Path $DataRoot 'PowerShellEditorServices/PowerShellEditorServices/Start-EditorServices.ps1'
+            if ($Component -eq 'pssa') { $final = Join-Path $DataRoot ('modules/PSScriptAnalyzer/' + $script:PssaVer + '/PSScriptAnalyzer.psd1') }
             $run = @((New-Er4PairDriver -DataRoot $DataRoot), '-PairRole', $Pair, '-PairInstaller', $installer,
-                '-PairDir', (Get-Er4PairDir -DataRoot $DataRoot), '-PairLockName', ($Component + '-install.lock'), '-PairFinalDir', $final)
+                '-PairDir', (Get-Er4PairDir -DataRoot $DataRoot), '-PairLockName', ($Component + '-install.lock'), '-PairFinalFile', $final)
         }
         Add-ProcessArguments $psi (@('-NoLogo', '-NoProfile', '-ExecutionPolicy', 'Bypass', '-File') + $run)
         foreach ($n in @('POWERSHELL_LSP_ARTIFACT_MIRROR_BASE', 'POWERSHELL_LSP_PSSA_CACHE')) {
