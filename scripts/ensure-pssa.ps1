@@ -183,8 +183,8 @@ try {
     # it has waited 60 s for its response, or 60 s for the next byte of its body, and then takes the
     # path this script already has for its failure: a mirror miss falls through to the next layer, a
     # failed attempt to the next attempt and then to the gallery fallback, which is bounded where it
-    # runs. Three stalled attempts and their retry sleeps take 186 s, longer than another installer's
-    # 180 s lock wait (review F2 of dispatch 000320; the retries are unchanged). The request lines are
+    # runs. Three stalled attempts and their retry sleeps are 186 s, longer than another installer's
+    # 180 s lock wait (review F2 of dispatch 000320): the deadline below comes first. The request lines are
     # unchanged: the bound reaches them as default parameter values, and on Windows PowerShell 5.1 as
     # a per-read timeout set where each request is created (see scripts/lib/lsp-common.ps1). A line is
     # logged only when the body reads cannot be bounded (5.1 without the creator, or PowerShell 7.0 to
@@ -193,6 +193,15 @@ try {
     $stallNote = Enable-AcquisitionReadBound
     if (-not [string]::IsNullOrEmpty($stallNote)) { Write-Log ('acquisition stall bound: ' + $stallNote) }
 
+    # ACQUISITION DEADLINE (dispatch 000322, owner ruling FU7-R1). The block below is this run's whole
+    # acquisition -- mirror, bundle, cache, the download's three attempts and their sleeps, the gallery
+    # fallback -- and it has 120 s from its first request. At the deadline it is stopped, whatever it is
+    # doing, and fails into the catch at the end of this method like a failed download: no further attempt
+    # or source, then the existing loud failure, whose exit lets the lock go inside another installer's
+    # 180 s wait. Each request keeps its own bound, above. The lines inside the block keep their bytes and
+    # indentation. It has a scope of its own, so its last line hands back what the rest of this method reads
+    # (see scripts/lib/lsp-common.ps1).
+    $acquired = Invoke-WithinAcquisitionDeadline -Action {
     # SOURCE LAYERING (dispatch 000244): mirror -> bundle -> [the existing 000049 cache ->
     # download]. This EXTENDS the 000049 pattern rather than replacing it: the cache and its
     # bounded retry keep their exact behavior and simply become the innermost layer, reached
@@ -282,6 +291,10 @@ try {
             Write-Log ('gallery fallback staged ' + $galleryNupkg.Name + '; the pin is still verified before use.')
         }
     }
+    [pscustomobject]@{ SourceLayer = $sourceLayer; CachedNupkg = $cachedNupkg }
+    }
+    $sourceLayer = $acquired.SourceLayer
+    $cachedNupkg = $acquired.CachedNupkg
 
     # VERIFY: the pin gate runs on the .nupkg REGARDLESS of source (cache hit OR fresh download),
     # byte-for-byte identically (invariant 1). A poisoned/stale CACHE entry fails here exactly like a

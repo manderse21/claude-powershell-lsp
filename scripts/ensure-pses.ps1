@@ -115,6 +115,13 @@ try {
     $stallNote = Enable-AcquisitionReadBound
     if (-not [string]::IsNullOrEmpty($stallNote)) { try { Write-Log ('acquisition stall bound: ' + $stallNote) } catch { } }
 
+    # ACQUISITION DEADLINE (dispatch 000322, owner ruling FU7-R1). The block below is this run's whole
+    # acquisition, and it has 120 s from its first request. At the deadline it is stopped, whatever it is
+    # doing, and fails into the loud failure at the end of this script like a failed download; the exit
+    # there lets the lock go, inside another installer's 180 s wait. Each request keeps its own bound,
+    # above. The lines inside the block keep their bytes and indentation. It has a scope of its own, so its
+    # last line hands back what the rest of this script reads (see scripts/lib/lsp-common.ps1).
+    $acquired = Invoke-WithinAcquisitionDeadline -Action {
     # SOURCE LAYERING (dispatch 000244): mirror -> bundle -> this script's own download. The
     # FIRST layer that yields the archive wins, and the pin check on the very next lines then
     # runs on it byte-for-byte identically regardless of which layer that was -- the resolver
@@ -138,6 +145,9 @@ try {
         [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
         Invoke-WebRequest -Uri $url -OutFile $tmpZip -UseBasicParsing
     }
+    [pscustomobject]@{ SourceLayer = $sourceLayer }
+    }
+    $sourceLayer = $acquired.SourceLayer
 
     # WS2 (dispatch 000046, Gap B L2): FAIL CLOSED on a hash mismatch. Verify the downloaded
     # archive against the pinned SHA-256 BEFORE extracting or swapping. A mismatch means the

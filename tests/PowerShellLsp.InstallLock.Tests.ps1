@@ -649,11 +649,12 @@ Describe 'ER4 lock-control: with the marker present the lock is never created or
 # first one's request has reached its endpoint -- so it starts while the first holds the lock. Every
 # case and control runs at once, so the file pays the 60 s bound about twice, not once per case.
 #
-# WHAT THE FALLBACK CASE DOES NOT SHOW. It stalls only the download's FIRST attempt (the next two are
-# answered 502 at once), so the first installer releases the lock after about two bounds. When all three
-# attempts stall, they and the retry sleeps take 186 s, longer than the waiter's 180 s, and the waiter
-# still fails -- review F2 of dispatch 000320, measured there and left to the owner (the retries and the
-# lock wait are unchanged by this leg).
+# THE FALLBACK CASE, SINCE DISPATCH 000322. It stalls the download's FIRST attempt (the next two are
+# answered 502 at once) and then the fallback: 60 s, 6 s of retry sleeps and 60 s more. Ruling FU7-R1 of
+# that dispatch ends a run's whole acquisition 120 s after its first request, so the fallback is now
+# stopped by that deadline, some 6 s before its own bound, and the case's last three assertions say so.
+# What they showed before -- the fallback stopped by its own bound -- is shown by the FU7 Describe below,
+# where every attempt is refused at once; so is the case this one leaves out, every attempt stalled.
 #
 # RED AT THE BASE: this file, copied into the base tree and run there, fails the four lock cases (the
 # first installer never returns; the second fails at its 180 s) and the two stalled-read cases (no
@@ -1029,7 +1030,7 @@ Describe 'FU4 stall-bound: a request that receives nothing for 60 s fails its ow
         @(Get-Er4InstallProblem -Component 'pses' -DataRoot $k.Root) | Should -BeNullOrEmpty
     }
 
-    It 'the stalled PSScriptAnalyzer download times out at the bound, its gallery fallback is stopped at the bound, the existing loud failure follows and releases the lock; the waiter installs' {
+    It 'the stalled PSScriptAnalyzer download times out at the bound, its gallery fallback is stopped at the deadline, the existing loud failure follows and releases the lock; the waiter installs' {
         $k = @($script:Fu4Cases | Where-Object { $_.Name -eq 'pssa-fallback' })[0]
         $k.Ep.PluginConnects | Should -BeGreaterOrEqual 1 -Because 'the download''s first attempt must have reached the scripted proxy'
         $k.A.Killed | Should -BeFalse -Because 'the stalled installer must end by itself (at the base it never does)'
@@ -1040,9 +1041,9 @@ Describe 'FU4 stall-bound: a request that receives nothing for 60 s fails its ow
         $first | Should -BeGreaterOrEqual ($script:Fu4BoundSec - 1) -Because 'the first attempt waits the bound'
         $first | Should -BeLessOrEqual ($script:Fu4BoundSec + $script:Fu4MarginSec)
         $k.Ep.NuGetConnects | Should -BeGreaterOrEqual 1 -Because 'the gallery fallback must have reached the scripted proxy'
-        $fallback = Get-Fu4GapSec -Lines $k.Log -From 'trying the gallery fallback' -To '^verified \.nupkg method failed \(download/expand\): no byte received for 60 s'
-        $fallback | Should -BeGreaterOrEqual ($script:Fu4BoundSec - 1) -Because 'the fallback is stopped at the bound, not before'
-        $fallback | Should -BeLessOrEqual ($script:Fu4BoundSec + $script:Fu4MarginSec)
+        $whole = Get-Fu4GapSec -Lines $k.Log -From '^vendoring PSScriptAnalyzer ' -To '^verified \.nupkg method failed \(download/expand\): acquisition did not finish within 120 s of its first request'
+        $whole | Should -BeGreaterOrEqual 119 -Because 'the fallback is stopped at the deadline of the whole acquisition, not before'
+        $whole | Should -BeLessOrEqual (120 + $script:Fu4MarginSec)
         $k.B.Killed | Should -BeFalse
         $k.B.ExitCode | Should -Be 0 -Because ('the waiter installs once the lock is released; stderr: ' + $k.B.StdErr)
         $log = (@($k.Log) | ForEach-Object { $_.Text }) -join "`n"
@@ -1094,5 +1095,455 @@ Describe 'FU4 stall-bound: a request that receives nothing for 60 s fails its ow
         $lines.Count | Should -Be $Expect.Count -Because ('the log is exactly the bundle install''s: ' + ($lines -join ' | '))
         for ($i = 0; $i -lt $Expect.Count; $i++) { $lines[$i] | Should -Match $Expect[$i] }
         @(Get-Er4InstallProblem -Component $Component -DataRoot $root) | Should -BeNullOrEmpty
+    }
+}
+
+# ------------------------------------------------------------------------------------------------------
+# FU7 -- one deadline for the whole acquisition, inside the lock's wait (dispatch 000322; review F2 of
+# dispatch 000320; owner rulings FU7-R1 and FU7-R2). Above, each request ends by itself. A run of them did
+# not end in time: with every PSScriptAnalyzer request stalled the first installer held the lock for 250 s
+# and the one waiting for it failed at its 180 s -- as it did behind a download that kept receiving too
+# slowly, which had no limit at all. The whole acquisition of one installer run now has 120 s from its first
+# request; then it is stopped and the installer takes its existing failure path, which lets the lock go.
+#
+# HOW. As above: loopback endpoints in THIS process, the shipped installers as real child processes, the
+# second one started the moment the first one's request arrives, and everything at once, so the file pays
+# the 120 s once. Two arrangements are new. A PROXY THAT REFUSES the download's CONNECTs and holds
+# Save-Package's takes the installer to its gallery fallback within seconds. And a PLAIN HTTP SERVER stands
+# in for the download's host, so that a body can arrive in pieces at chosen times (the installers' own hosts
+# answer over TLS only): a driver runs the installer, unchanged, with '&', and defines a function for the web
+# cmdlet -- a function beats a cmdlet of the same name -- that makes the installer's own request with the real
+# cmdlet, but to that server, and without its progress display, which on Windows PowerShell 5.1 makes reading
+# these bytes take as long as the host is slow. Everything else, the default parameter values included, is the
+# installer's.
+#
+# RED AT THE BASE: this file, copied into the base tree (57a4c92) and run there, fails the cases the
+# deadline exists for (every request stalled; a download that keeps receiving too slowly, per component)
+# and the ones that ask the library for it. The three CONTROLs pass there too.
+# ------------------------------------------------------------------------------------------------------
+
+Describe 'FU7 deadline: the whole acquisition ends 120 s after its first request, and the installer waiting on the lock proceeds (dispatch 000322)' {
+    BeforeAll {
+        # The numbers, spelled here rather than read from the library, so this file runs -- and fails for the
+        # right reason -- in the base tree, which has no deadline. The margin is what a loaded host may add.
+        $script:Fu7DeadlineSec = 120
+        $script:Fu7BoundSec = 60
+        $script:Fu7MarginSec = 20
+        $script:Fu7Endpoints = New-Object System.Collections.ArrayList
+        $script:Fu7Held = New-Object System.Collections.ArrayList
+        $script:Fu7Bodies = New-Object System.Collections.ArrayList
+        $script:Fu7Clock = [System.Diagnostics.Stopwatch]::StartNew()
+
+        function script:New-Fu7Endpoint {
+            # hold: a proxy that accepts every connection and never answers. refuse: a proxy that answers the
+            # download's CONNECT (the installer's own User-Agent) 502 at once and holds Save-Package's. body: an
+            # HTTP server that answers every request with $Pieces, each due $GapMs after the one before it was due;
+            # -Endless repeats the last piece for as long as the client stays, and never completes the body.
+            param([ValidateSet('hold', 'refuse', 'body')][string]$Kind, [object[]]$Pieces = @(), [int]$GapMs = 0, [switch]$Endless)
+            $l = [System.Net.Sockets.TcpListener]::new([System.Net.IPAddress]::Loopback, 0)
+            $l.Start(64)
+            $ep = [pscustomobject]@{
+                Kind = $Kind; Listener = $l; Port = ([System.Net.IPEndPoint]$l.LocalEndpoint).Port
+                Accepted = 0; Refused = 0; NuGetConnects = 0; Sent = 0; Pieces = $Pieces; GapMs = $GapMs; Endless = [bool]$Endless
+            }
+            [void]$script:Fu7Endpoints.Add($ep)
+            return $ep
+        }
+
+        function script:Read-Fu7Head {
+            # The request head a client sends first (an HTTP request or a CONNECT), or '' after 3 s.
+            param($Client)
+            $Client.ReceiveTimeout = 3000
+            $head = ''
+            try {
+                $s = $Client.GetStream()
+                $buf = New-Object byte[] 4096
+                while ($head.IndexOf("`r`n`r`n") -lt 0) {
+                    $n = $s.Read($buf, 0, $buf.Length)
+                    if ($n -le 0) { break }
+                    $head += [System.Text.Encoding]::ASCII.GetString($buf, 0, $n)
+                }
+            } catch { $head = $head + '' }
+            return $head
+        }
+
+        function script:Update-Fu7Endpoint {
+            # Accept what is pending, and send each body's next piece when it is due. A piece is written without
+            # waiting for the client to take it, so a client that reads slowly holds up no other endpoint.
+            param($Ep)
+            while ($Ep.Listener.Pending()) {
+                $c = $Ep.Listener.AcceptTcpClient()
+                $Ep.Accepted++
+                [void]$script:Fu7Held.Add($c)
+                if ($Ep.Kind -eq 'hold') { continue }
+                $head = Read-Fu7Head -Client $c
+                if ($Ep.Kind -eq 'refuse') {
+                    if ($head -match 'User-Agent: [^\r\n]*NuGet') { $Ep.NuGetConnects++; continue }
+                    $Ep.Refused++
+                    $no = [System.Text.Encoding]::ASCII.GetBytes("HTTP/1.1 502 Bad Gateway`r`nContent-Length: 0`r`nConnection: close`r`n`r`n")
+                    try { $c.GetStream().Write($no, 0, $no.Length) } catch { $head = '' }
+                    $c.Close()
+                    continue
+                }
+                $length = 100000000L
+                if (-not $Ep.Endless) { $length = 0L; foreach ($p in $Ep.Pieces) { $length += $p.Length } }
+                $ok = [System.Text.Encoding]::ASCII.GetBytes("HTTP/1.1 200 OK`r`nContent-Type: application/octet-stream`r`nContent-Length: $length`r`nConnection: close`r`n`r`n")
+                [void]$script:Fu7Bodies.Add([pscustomobject]@{ Client = $c; Ep = $Ep; Index = 0; Start = $script:Fu7Clock.ElapsedMilliseconds; Write = $c.GetStream().WriteAsync($ok, 0, $ok.Length); Open = $true })
+            }
+            foreach ($b in @($script:Fu7Bodies)) {
+                if ($b.Ep.Port -ne $Ep.Port -or -not $b.Open -or -not $b.Write.IsCompleted) { continue }
+                if ($b.Write.IsFaulted) { $b.Open = $false; continue }
+                if (-not $Ep.Endless -and $b.Index -ge $Ep.Pieces.Count) { $b.Client.Close(); $b.Open = $false; continue }
+                if ($script:Fu7Clock.ElapsedMilliseconds -lt ($b.Start + $b.Index * $Ep.GapMs)) { continue }
+                [byte[]]$piece = $Ep.Pieces[[Math]::Min($b.Index, $Ep.Pieces.Count - 1)]
+                try { $b.Write = $b.Client.GetStream().WriteAsync($piece, 0, $piece.Length); $Ep.Sent++ } catch { $b.Open = $false }
+                $b.Index++
+            }
+        }
+
+        function script:Start-Fu7Child {
+            # One child of this host, running $Script with its arguments. -ProxyFor51 first sets Windows PowerShell
+            # 5.1's process-wide default proxy and then runs the file unchanged. Every artifact-source and proxy
+            # variable of this process is removed; -Environment adds the child's own.
+            param([string]$Script, [string[]]$ScriptArgs = @(), [hashtable]$Environment = @{}, [string]$ProxyFor51 = '', [string]$TempDir)
+            $psi = New-Object System.Diagnostics.ProcessStartInfo
+            $psi.FileName = $script:HostExe
+            $psi.UseShellExecute = $false
+            $psi.RedirectStandardOutput = $true
+            $psi.RedirectStandardError = $true
+            $psi.CreateNoWindow = $true
+            if (-not [string]::IsNullOrEmpty($ProxyFor51)) {
+                $cmd = "[System.Net.WebRequest]::DefaultWebProxy = New-Object System.Net.WebProxy('" + $ProxyFor51 +
+                    "'); & '" + $Script.Replace("'", "''") + "'; exit `$LASTEXITCODE"
+                Add-ProcessArguments $psi @('-NoLogo', '-NoProfile', '-ExecutionPolicy', 'Bypass', '-EncodedCommand',
+                    [Convert]::ToBase64String([System.Text.Encoding]::Unicode.GetBytes($cmd)))
+            } else {
+                Add-ProcessArguments $psi (@('-NoLogo', '-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', $Script) + $ScriptArgs)
+            }
+            foreach ($n in @('POWERSHELL_LSP_ARTIFACT_MIRROR_BASE', 'POWERSHELL_LSP_ARTIFACT_BUNDLE_DIR', 'POWERSHELL_LSP_PSSA_CACHE',
+                    'HTTPS_PROXY', 'HTTP_PROXY', 'ALL_PROXY', 'NO_PROXY', 'https_proxy', 'http_proxy', 'all_proxy', 'no_proxy')) {
+                if ($psi.EnvironmentVariables.ContainsKey($n)) { $psi.EnvironmentVariables.Remove($n) }
+            }
+            $psi.EnvironmentVariables['POWERSHELL_TELEMETRY_OPTOUT'] = '1'
+            foreach ($k in @($Environment.Keys)) { $psi.EnvironmentVariables[$k] = [string]$Environment[$k] }
+            New-Item -ItemType Directory -Force -Path $TempDir | Out-Null
+            foreach ($n in @('TEMP', 'TMP', 'TMPDIR')) { $psi.EnvironmentVariables[$n] = $TempDir }
+            # The start time is kept here: Linux and macOS cannot report an exited child's.
+            $started = [datetime]::Now
+            $p = [System.Diagnostics.Process]::Start($psi)
+            [void]$script:Er4Children.Add($p)
+            return [pscustomobject]@{ Process = $p; Started = $started; Out = $p.StandardOutput.ReadToEndAsync(); Err = $p.StandardError.ReadToEndAsync()
+                ExitCode = -999; ElapsedMs = -1L; Killed = $false; StdOut = ''; StdErr = '' }
+        }
+
+        function script:Start-Fu7Installer {
+            # A shipped installer against $DataRoot. -Bundle: the offline bundle is its only source. -Proxy: its requests
+            # go through a loopback proxy. -Server: its download goes to a loopback HTTP server, under the driver.
+            param([string]$Component, [string]$DataRoot, [switch]$Bundle, [string]$Proxy = '', [string]$Server = '')
+            $envs = @{ CLAUDE_PLUGIN_DATA = $DataRoot }
+            if ($Bundle) { $envs['POWERSHELL_LSP_ARTIFACT_BUNDLE_DIR'] = $script:Er4Bundle }
+            $p51 = ''
+            if ($Proxy) {
+                if ($PSVersionTable.PSEdition -eq 'Core') { foreach ($n in @('HTTPS_PROXY', 'HTTP_PROXY', 'ALL_PROXY')) { $envs[$n] = $Proxy } }
+                else { $p51 = $Proxy }
+            }
+            $run = Join-Path $script:ScriptsDir ('ensure-' + $Component + '.ps1')
+            $runArgs = @()
+            if ($Server) { $runArgs = @('-Installer', $run, '-Server', $Server); $run = $script:Fu7Driver }
+            return (Start-Fu7Child -Script $run -ScriptArgs $runArgs -Environment $envs -ProxyFor51 $p51 `
+                    -TempDir (Join-Path $DataRoot ('tmp-' + [guid]::NewGuid().ToString('N').Substring(0, 6))))
+        }
+
+        function script:Complete-Fu7Child {
+            # Record a child that exited; stop one still running.
+            param($Run)
+            if ($null -eq $Run) { return }
+            if (-not $Run.Process.HasExited) {
+                $Run.Killed = $true
+                try { $Run.Process.Kill() } catch { $Run.Killed = $true }
+                [void]$Run.Process.WaitForExit(15000)
+                $Run.ElapsedMs = [long]([datetime]::Now - $Run.Started).TotalMilliseconds
+            } else {
+                $Run.ExitCode = $Run.Process.ExitCode
+                $Run.ElapsedMs = [long]($Run.Process.ExitTime - $Run.Started).TotalMilliseconds
+            }
+            [void]$Run.Out.Wait(5000)
+            [void]$Run.Err.Wait(5000)
+            $Run.StdOut = [string]$Run.Out.Result
+            $Run.StdErr = [string]$Run.Err.Result
+        }
+
+        function script:Get-Fu7LogLine {
+            # The installers' log of one data root as (Time, Text) records.
+            param([string]$Component, [string]$DataRoot)
+            $out = @()
+            foreach ($line in ((Get-Er4Log -Component $Component -DataRoot $DataRoot) -split "`r?`n")) {
+                $m = [regex]::Match($line, '^\[([^\]]+)\] (.*)$')
+                if ($m.Success) {
+                    $out += [pscustomobject]@{ Time = [DateTimeOffset]::Parse($m.Groups[1].Value, [System.Globalization.CultureInfo]::InvariantCulture); Text = $m.Groups[2].Value }
+                }
+            }
+            return , $out
+        }
+
+        function script:Get-Fu7GapSec {
+            # Seconds from the first line matching $From to the first line after it matching $To; -1 if either is absent.
+            param($Lines, [string]$From, [string]$To)
+            $start = $null
+            foreach ($l in @($Lines)) {
+                if ($null -eq $start) { if ($l.Text -match $From) { $start = $l.Time } }
+                elseif ($l.Text -match $To) { return [Math]::Round(($l.Time - $start).TotalSeconds, 1) }
+            }
+            return -1
+        }
+
+        $driverRoot = New-Er4Root -Tag 'f7dr'
+        $script:Fu7Driver = Join-Path $driverRoot 'download-driver.ps1'
+        Set-Content -LiteralPath $script:Fu7Driver -Encoding ascii -Value @(
+            'param([string]$Installer, [string]$Server)',
+            '# The installer''s own request line calls this; the real cmdlet makes the request, to the loopback server.',
+            'function Invoke-WebRequest {',
+            '    param([string]$Uri, [string]$OutFile, [switch]$UseBasicParsing, [string]$UserAgent)',
+            '    $ProgressPreference = ''SilentlyContinue''',
+            '    Microsoft.PowerShell.Utility\Invoke-WebRequest -Uri $Server -OutFile $OutFile -UseBasicParsing',
+            '}',
+            '$global:LASTEXITCODE = 0',
+            'try { & $Installer; $ok = $? } catch { [Console]::Error.WriteLine([string]$_); exit 1 }',
+            'if ($ok) { exit 0 }',
+            'exit $global:LASTEXITCODE')
+
+        # The two pinned artifacts in three pieces: all but the last 2000 bytes at once, 1000 after 45 s, the last 1000
+        # after 90 s.
+        $slow = @{}
+        foreach ($w in @(@{ C = 'pses'; V = $script:PsesTag }, @{ C = 'pssa'; V = $script:PssaVer })) {
+            $bytes = [System.IO.File]::ReadAllBytes((Join-Path $script:Er4Bundle (Get-PinnedArtifactFileName -Component $w.C -Version $w.V)))
+            $one = New-Object byte[] ($bytes.Length - 2000); [Array]::Copy($bytes, 0, $one, 0, $one.Length)
+            $two = New-Object byte[] 1000; [Array]::Copy($bytes, $one.Length, $two, 0, 1000)
+            $three = New-Object byte[] 1000; [Array]::Copy($bytes, $one.Length + 1000, $three, 0, 1000)
+            $slow[$w.C] = @($one, $two, $three)
+        }
+        $crumb = @(, (New-Object byte[] 1000))
+
+        # THE CASES. A is the installer whose acquisition is too slow (or, in the controls, not); B, where there is one,
+        # starts once A's first request has arrived -- A holds the lock then -- and has the offline bundle.
+        $script:Fu7Cases = @(
+            [pscustomobject]@{ Name = 'pssa-stalled'; Component = 'pssa'; Via = 'Proxy'; Waiter = $true; Ep = (New-Fu7Endpoint -Kind 'hold') },
+            [pscustomobject]@{ Name = 'pses-trickle'; Component = 'pses'; Via = 'Server'; Waiter = $true; Ep = (New-Fu7Endpoint -Kind 'body' -Pieces $crumb -GapMs 35000 -Endless) },
+            [pscustomobject]@{ Name = 'pssa-trickle'; Component = 'pssa'; Via = 'Server'; Waiter = $true; Ep = (New-Fu7Endpoint -Kind 'body' -Pieces $crumb -GapMs 35000 -Endless) },
+            [pscustomobject]@{ Name = 'pssa-fallback'; Component = 'pssa'; Via = 'Proxy'; Waiter = $true; Ep = (New-Fu7Endpoint -Kind 'refuse') },
+            [pscustomobject]@{ Name = 'pses-slow'; Component = 'pses'; Via = 'Server'; Waiter = $false; Ep = (New-Fu7Endpoint -Kind 'body' -Pieces $slow['pses'] -GapMs 45000) },
+            [pscustomobject]@{ Name = 'pssa-slow'; Component = 'pssa'; Via = 'Server'; Waiter = $false; Ep = (New-Fu7Endpoint -Kind 'body' -Pieces $slow['pssa'] -GapMs 45000) }
+        )
+        foreach ($k in $script:Fu7Cases) {
+            $k | Add-Member -NotePropertyName Root -NotePropertyValue (New-Er4Root -Tag ('f7' + $k.Component.Substring(2) + $k.Name.Substring(5, 2)))
+            $k | Add-Member -NotePropertyName A -NotePropertyValue $null
+            $k | Add-Member -NotePropertyName B -NotePropertyValue $null
+        }
+
+        # THE WRAPPER ITSELF, with a deadline of 5 s, in children of this host. 'rules': what the installers rely on -- the
+        # block reads the caller's variables and functions, hands back its last line and leaves the caller's own variables
+        # alone, a failure comes out as it would inline, and a stopped block ends where it stands, its catch and the rest of
+        # its loop unrun. 'stalled-body': the real web cmdlet, with the bound the installers give it, reading a body that
+        # stops after 20000 bytes -- on Windows PowerShell 5.1 a pipeline stop does not interrupt that read, so this is the
+        # case that needs the request aborted. ($did is one object, changed by the block and read by the caller.)
+        $ctlRoot = New-Er4Root -Tag 'f7ct'
+        $ctlScript = Join-Path $ctlRoot 'deadline-control.ps1'
+        Set-Content -LiteralPath $ctlScript -Encoding ascii -Value @(
+            'param([string]$Lib, [string]$Mode, [string]$Url = '''', [string]$OutFile = '''')',
+            'Set-StrictMode -Version Latest',
+            '$ErrorActionPreference = ''Stop''',
+            '$ProgressPreference = ''SilentlyContinue''',
+            '. $Lib',
+            'if ($null -eq (Get-Command Invoke-WithinAcquisitionDeadline -ErrorAction SilentlyContinue)) { ''RESULT|no deadline in this tree''; exit 0 }',
+            'function Get-FromCaller { return ''function'' }',
+            '$seen = ''''',
+            '$did = @{ caught = 0; after = 0 }',
+            'if ($Mode -eq ''rules'') {',
+            '    $layer = ''outside''',
+            '    $fromCaller = ''variable''',
+            '    $back = Invoke-WithinAcquisitionDeadline -DeadlineMs 60000 -Action {',
+            '    $layer = ''inside''',
+            '    [pscustomobject]@{ Layer = $layer; Read = $fromCaller + '' and '' + (Get-FromCaller) }',
+            '    }',
+            '    $seen = ''handed back '' + $back.Layer + ''; read the caller '' + $back.Read + ''; the caller keeps '' + $layer',
+            '    $inline = ''''',
+            '    try { Get-Item -LiteralPath (Join-Path $PSScriptRoot ''absent'') } catch { $inline = $_.Exception.GetType().Name + '': '' + $_.Exception.Message }',
+            '    $wrapped = ''''',
+            '    try { Invoke-WithinAcquisitionDeadline -DeadlineMs 60000 -Action { Get-Item -LiteralPath (Join-Path $PSScriptRoot ''absent'') } } catch { $wrapped = $_.Exception.GetType().Name + '': '' + $_.Exception.Message }',
+            '    $seen += ''; a failure '' + $(if ($inline -ceq $wrapped -and $inline) { ''as inline'' } else { ''differs: '' + $wrapped })',
+            '}',
+            '$sw = [System.Diagnostics.Stopwatch]::StartNew()',
+            '$o = ''ended by itself''',
+            'try {',
+            '    if ($Mode -eq ''rules'') {',
+            '        Invoke-WithinAcquisitionDeadline -DeadlineMs 5000 -Action {',
+            '        for ($i = 1; $i -le 3; $i++) { try { Start-Sleep -Seconds 60; break } catch { $did.caught++ } }',
+            '        $did.after = 1',
+            '        }',
+            '    } else {',
+            '        $PSDefaultParameterValues = Get-AcquisitionStallDefaults -Defaults $PSDefaultParameterValues',
+            '        $note = Enable-AcquisitionReadBound',
+            '        if ($note) { throw (''read bound not in place: '' + $note) }',
+            '        Invoke-WithinAcquisitionDeadline -DeadlineMs 5000 -Action {',
+            '        try { Invoke-WebRequest -Uri $Url -OutFile $OutFile -UseBasicParsing } catch { $did.caught++ }',
+            '        $did.after = 1',
+            '        }',
+            '    }',
+            '} catch { $o = $_.Exception.GetType().Name + '': '' + $_.Exception.Message }',
+            '''RESULT|'' + $o + ''|'' + $sw.ElapsedMilliseconds + ''|caught '' + $did.caught + '', after '' + $did.after + ''|'' + $seen'
+        )
+        $lib = Join-Path $script:ScriptsDir 'lib/lsp-common.ps1'
+        $stallEp = New-Fu7Endpoint -Kind 'body' -Pieces @((New-Object byte[] 20000), (New-Object byte[] 1000)) -GapMs 600000
+        $script:Fu7Controls = @(
+            [pscustomobject]@{ Name = 'rules'; Ep = $null; Run = (Start-Fu7Child -Script $ctlScript -ScriptArgs @('-Lib', $lib, '-Mode', 'rules') -TempDir (Join-Path $ctlRoot 'tmp-r')) },
+            [pscustomobject]@{ Name = 'stalled-body'; Ep = $stallEp; Run = (Start-Fu7Child -Script $ctlScript -TempDir (Join-Path $ctlRoot 'tmp-b') `
+                        -ScriptArgs @('-Lib', $lib, '-Mode', 'stalled-body', '-Url', ('http://127.0.0.1:' + $stallEp.Port + '/x'), '-OutFile', (Join-Path $ctlRoot 'body.bin'))) }
+        )
+
+        foreach ($k in $script:Fu7Cases) {
+            $to = 'http://127.0.0.1:' + $k.Ep.Port
+            if ($k.Via -eq 'Proxy') { $k.A = Start-Fu7Installer -Component $k.Component -DataRoot $k.Root -Proxy $to }
+            else { $k.A = Start-Fu7Installer -Component $k.Component -DataRoot $k.Root -Server ($to + '/x') }
+        }
+        # Serve every endpoint; start each waiter once its A's first request has arrived. Done when every waiter (an A, where
+        # there is none) and every control has ended, or after 300 s: at the base an A behind a trickle never ends.
+        while ($script:Fu7Clock.ElapsedMilliseconds -lt 300000) {
+            foreach ($ep in @($script:Fu7Endpoints)) { Update-Fu7Endpoint -Ep $ep }
+            $open = 0
+            foreach ($k in $script:Fu7Cases) {
+                if ($k.Waiter -and $null -eq $k.B -and $k.Ep.Accepted -ge 1) { $k.B = Start-Fu7Installer -Component $k.Component -DataRoot $k.Root -Bundle }
+                if ($null -ne $k.B) { if (-not $k.B.Process.HasExited) { $open++ } }
+                elseif (-not $k.A.Process.HasExited) { $open++ }
+            }
+            foreach ($c in $script:Fu7Controls) { if (-not $c.Run.Process.HasExited) { $open++ } }
+            if ($open -eq 0) { break }
+            Start-Sleep -Milliseconds 100
+        }
+        foreach ($k in $script:Fu7Cases) { Complete-Fu7Child -Run $k.A; Complete-Fu7Child -Run $k.B }
+        foreach ($c in $script:Fu7Controls) { Complete-Fu7Child -Run $c.Run }
+        foreach ($k in $script:Fu7Cases) {
+            $k | Add-Member -NotePropertyName Log -NotePropertyValue (Get-Fu7LogLine -Component $k.Component -DataRoot $k.Root)
+            $bl = ''
+            if ($k.Waiter) { $bl = '; B not started' }
+            if ($null -ne $k.B) { $bl = ('; B exit ' + $k.B.ExitCode + ' after ' + $k.B.ElapsedMs + ' ms' + $(if ($k.B.Killed) { ' (stopped)' } else { '' })) }
+            Write-Host ('FU7 ' + $k.Name + ': A exit ' + $k.A.ExitCode + ' after ' + $k.A.ElapsedMs + ' ms' + $(if ($k.A.Killed) { ' (stopped)' } else { '' }) + $bl +
+                '; endpoint accepted ' + $k.Ep.Accepted + ' (refused ' + $k.Ep.Refused + ', Save-Package ' + $k.Ep.NuGetConnects + '), pieces sent ' + $k.Ep.Sent)
+        }
+        foreach ($c in $script:Fu7Controls) { Write-Host ('FU7 ' + $c.Name + ': ' + ($c.Run.StdOut.Trim()) + $(if ($c.Run.Killed) { ' (stopped after ' + $c.Run.ElapsedMs + ' ms)' } else { '' })) }
+    }
+    AfterAll {
+        foreach ($c in @($script:Fu7Held)) { try { $c.Close() } catch { $c = $null } }
+        foreach ($ep in @($script:Fu7Endpoints)) { try { $ep.Listener.Stop() } catch { $ep = $null } }
+    }
+
+    It 'the deadline is 120 s, and leaves 60 s of another installer''s 180 s lock wait for what an install does after its acquisition' {
+        Get-AcquisitionDeadlineMs | Should -Be ($script:Fu7DeadlineSec * 1000)
+        # Ruling FU7-R2: the deadline, plus the longest hold measured after acquisition, plus 15 s, is within the wait. That
+        # hold was about 11 s in dispatch 000322 (Windows PowerShell 5.1). This pins the two constants against each other.
+        (Get-InstallLockWaitMs) - (Get-AcquisitionDeadlineMs) | Should -BeGreaterOrEqual 60000
+    }
+
+    It 'with every PSScriptAnalyzer request stalled, the first installer is stopped at the deadline, fails its existing loud way and releases the lock; the waiter installs' {
+        $k = @($script:Fu7Cases | Where-Object { $_.Name -eq 'pssa-stalled' })[0]
+        ($null -ne $k.B) | Should -BeTrue -Because 'the waiter must have started while the first installer held the lock'
+        $k.B.Killed | Should -BeFalse
+        $k.B.ExitCode | Should -Be 0 -Because ('the waiter must not reach its 180 s lock bound (at the base it does); stderr: ' + $k.B.StdErr)
+        $k.Ep.Accepted | Should -BeGreaterOrEqual 2 -Because 'the second attempt must have been in flight at the deadline'
+        $k.A.Killed | Should -BeFalse -Because 'the first installer must end by itself'
+        $k.A.ExitCode | Should -Be 1 -Because 'it ends in the existing exit 1'
+        $k.A.StdErr | Should -Match 'ensure-pssa: failed to vendor PSScriptAnalyzer '
+        $first = Get-Fu7GapSec -Lines $k.Log -From '^vendoring PSScriptAnalyzer ' -To '^verified \.nupkg download attempt 1 of 3 failed: '
+        $first | Should -BeGreaterOrEqual ($script:Fu7BoundSec - 1) -Because 'the first attempt keeps its own bound'
+        $first | Should -BeLessOrEqual ($script:Fu7BoundSec + $script:Fu7MarginSec)
+        $whole = Get-Fu7GapSec -Lines $k.Log -From '^vendoring PSScriptAnalyzer ' -To '^verified \.nupkg method failed \(download/expand\): acquisition did not finish within 120 s of its first request'
+        $whole | Should -BeGreaterOrEqual ($script:Fu7DeadlineSec - 1) -Because 'the acquisition is stopped at the deadline, not before'
+        $whole | Should -BeLessOrEqual ($script:Fu7DeadlineSec + $script:Fu7MarginSec) -Because 'and not after it'
+        $log = (@($k.Log) | ForEach-Object { $_.Text }) -join "`n"
+        $log | Should -Not -Match 'attempt [23] of 3 failed' -Because 'the stop ends the retry loop where it stands'
+        $log | Should -Not -Match 'trying the gallery fallback' -Because 'no further source is tried after the deadline'
+        Get-Er4Count -Text $log -Pattern 'waited \d+ ms for install lock' | Should -Be 1
+        Get-Er4Count -Text $log -Pattern 'vendored at .*\(source: bundle\)' | Should -Be 1
+        @(Get-Er4InstallProblem -Component 'pssa' -DataRoot $k.Root) | Should -BeNullOrEmpty
+    }
+
+    It 'a <Component> download that keeps receiving but never finishes is stopped at the deadline, fails its existing loud way and releases the lock; the waiter installs' -ForEach @(
+        @{ Component = 'pses'; Name = 'pses-trickle'; Start = '^Bootstrapping PSES '; Stop = '^PSES bootstrap FAILED: acquisition did not finish within 120 s of its first request'; Err = 'ensure-pses: PSES bootstrap failed for .*acquisition did not finish within 120 s'; Done = 'PSES bootstrap complete \(source: bundle\)' },
+        @{ Component = 'pssa'; Name = 'pssa-trickle'; Start = '^vendoring PSScriptAnalyzer '; Stop = '^verified \.nupkg method failed \(download/expand\): acquisition did not finish within 120 s of its first request'; Err = 'ensure-pssa: failed to vendor PSScriptAnalyzer '; Done = 'vendored at .*\(source: bundle\)' }
+    ) {
+        $k = @($script:Fu7Cases | Where-Object { $_.Name -eq $Name })[0]
+        ($null -ne $k.B) | Should -BeTrue -Because 'the waiter must have started while the first installer held the lock'
+        $k.B.Killed | Should -BeFalse
+        $k.B.ExitCode | Should -Be 0 -Because ('the waiter must not reach its 180 s lock bound (at the base it does); stderr: ' + $k.B.StdErr)
+        $k.Ep.Accepted | Should -Be 1 -Because 'it is one download, which its own stall bound never ends'
+        $k.Ep.Sent | Should -BeGreaterOrEqual 3 -Because 'the download must have kept receiving, a piece every 35 s'
+        $k.A.Killed | Should -BeFalse -Because 'the first installer must end by itself (at the base it does not)'
+        $k.A.ExitCode | Should -Be 1 -Because 'it ends in the existing exit 1'
+        $k.A.StdErr | Should -Match $Err
+        $whole = Get-Fu7GapSec -Lines $k.Log -From $Start -To $Stop
+        $whole | Should -BeGreaterOrEqual ($script:Fu7DeadlineSec - 1) -Because 'the acquisition is stopped at the deadline, not before'
+        $whole | Should -BeLessOrEqual ($script:Fu7DeadlineSec + $script:Fu7MarginSec) -Because 'and not after it'
+        $log = (@($k.Log) | ForEach-Object { $_.Text }) -join "`n"
+        $log | Should -Not -Match 'attempt \d of 3 failed' -Because 'the stop ends the download where it stands'
+        Get-Er4Count -Text $log -Pattern 'waited \d+ ms for install lock' | Should -Be 1
+        Get-Er4Count -Text $log -Pattern $Done | Should -Be 1
+        @(Get-Er4InstallProblem -Component $Component -DataRoot $k.Root) | Should -BeNullOrEmpty
+    }
+
+    It 'what the installers rely on: the wrapped block reads its caller and hands back its last line, fails as it would inline, and ends where it stands when it is stopped' {
+        $c = @($script:Fu7Controls | Where-Object { $_.Name -eq 'rules' })[0]
+        $c.Run.Killed | Should -BeFalse
+        $f = $c.Run.StdOut.Trim().Split('|')
+        $f.Count | Should -Be 5 -Because ('the library under test must have the deadline: ' + $c.Run.StdOut + $c.Run.StdErr)
+        $f[4] | Should -BeExactly 'handed back inside; read the caller variable and function; the caller keeps outside; a failure as inline'
+        $f[1] | Should -Match '^TimeoutException: acquisition did not finish within 5 s of its first request'
+        [long]$f[2] | Should -BeGreaterOrEqual 4900 -Because 'not before the deadline'
+        [long]$f[2] | Should -BeLessOrEqual 25000 -Because 'the 60 s sleep is interrupted'
+        $f[3] | Should -BeExactly 'caught 0, after 0' -Because 'the block''s own catch, its loop and the rest of it do not run'
+    }
+
+    It 'a body read that has stalled is cut at the deadline, not at its own 60 s bound (a pipeline stop alone does not reach it on Windows PowerShell 5.1)' {
+        $c = @($script:Fu7Controls | Where-Object { $_.Name -eq 'stalled-body' })[0]
+        $c.Run.Killed | Should -BeFalse
+        $f = $c.Run.StdOut.Trim().Split('|')
+        $f.Count | Should -Be 5 -Because ('the library under test must have the deadline: ' + $c.Run.StdOut + $c.Run.StdErr)
+        $c.Ep.Sent | Should -Be 1 -Because 'the body must have stopped after its first piece'
+        $f[1] | Should -Match '^TimeoutException: acquisition did not finish within 5 s of its first request'
+        [long]$f[2] | Should -BeGreaterOrEqual 4900 -Because 'not before the deadline'
+        [long]$f[2] | Should -BeLessOrEqual 25000 -Because 'the stalled read would last 60 s by itself'
+        $f[3] | Should -BeExactly 'caught 0, after 0'
+    }
+
+    It 'CONTROL: a slow <Component> download that keeps receiving and finishes within the deadline -- 90 s, 45 s between pieces -- is not cut off and installs' -ForEach @(
+        @{ Component = 'pses'; Name = 'pses-slow'; Start = '^Bootstrapping PSES '; Done = '^PSES bootstrap complete \(source: download\)\.$' },
+        @{ Component = 'pssa'; Name = 'pssa-slow'; Start = '^vendoring PSScriptAnalyzer '; Done = '^PSSA .* vendored at .*\(source: download\)$' }
+    ) {
+        $k = @($script:Fu7Cases | Where-Object { $_.Name -eq $Name })[0]
+        $k.Ep.Accepted | Should -Be 1 -Because 'one download, not retried'
+        $k.Ep.Sent | Should -Be 3
+        $k.A.Killed | Should -BeFalse
+        $k.A.ExitCode | Should -Be 0 -Because ('a download that finishes in time is never cut off; stderr: ' + $k.A.StdErr)
+        $k.A.StdOut | Should -BeNullOrEmpty -Because 'an installer says nothing on stdout'
+        $took = Get-Fu7GapSec -Lines $k.Log -From $Start -To $Done
+        $took | Should -BeGreaterOrEqual 89 -Because 'the download must have taken the 90 s of its schedule, or this control shows nothing'
+        ((@($k.Log) | ForEach-Object { $_.Text }) -join "`n") | Should -Not -Match 'failed|FAILED'
+        @(Get-Er4InstallProblem -Component $Component -DataRoot $k.Root) | Should -BeNullOrEmpty
+    }
+
+    It 'CONTROL: a gallery fallback that stalls is still stopped by its own 60 s bound when the deadline is further off; the waiter installs' {
+        # The assertions dispatch 000320 made of its fallback case, where the download's first attempt stalled too: with the
+        # deadline those two stalls no longer fit in one run (see that case, above), so here every attempt is refused at once.
+        $k = @($script:Fu7Cases | Where-Object { $_.Name -eq 'pssa-fallback' })[0]
+        $k.Ep.Refused | Should -BeGreaterOrEqual 3 -Because 'the download''s three attempts must have been refused'
+        $k.Ep.NuGetConnects | Should -BeGreaterOrEqual 1 -Because 'the gallery fallback must have reached the proxy'
+        $k.A.Killed | Should -BeFalse
+        $k.A.ExitCode | Should -Be 1 -Because 'a failed fallback ends in the existing exit 1'
+        $k.A.StdErr | Should -Match 'ensure-pssa: failed to vendor PSScriptAnalyzer '
+        $fallback = Get-Fu7GapSec -Lines $k.Log -From 'trying the gallery fallback' -To '^verified \.nupkg method failed \(download/expand\): no byte received for 60 s'
+        $fallback | Should -BeGreaterOrEqual ($script:Fu7BoundSec - 1) -Because 'the fallback is stopped at the bound, not before'
+        $fallback | Should -BeLessOrEqual ($script:Fu7BoundSec + $script:Fu7MarginSec)
+        ($null -ne $k.B) | Should -BeTrue
+        $k.B.Killed | Should -BeFalse
+        $k.B.ExitCode | Should -Be 0 -Because ('the waiter installs once the lock is released; stderr: ' + $k.B.StdErr)
+        @(Get-Er4InstallProblem -Component 'pssa' -DataRoot $k.Root) | Should -BeNullOrEmpty
     }
 }
