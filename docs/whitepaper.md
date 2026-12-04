@@ -312,7 +312,8 @@ acquisition path -- the internal HTTPS mirror, a pre-staged local bundle, the `.
 direct download -- each verified against the same pin by `Test-PinnedFileHash` before use; a mismatch
 on any layer fails closed and never falls through to another **[V]**. **No acquisition route is
 outside that pin.** When the verified PSScriptAnalyzer `.nupkg` download cannot complete (offline or
-proxied), the bootstrap reaches the same artifact over PackageManagement's transport with
+proxied; not when it connects and then stays silent, which uses up the 120 s one run's downloads may
+take), the bootstrap reaches the same artifact over PackageManagement's transport with
 `Save-Package`, stages the `.nupkg` it saves, and hands it to the *same* `Test-PinnedFileHash` gate
 -- which runs on the `.nupkg` regardless of which layer produced it **[V]**
 (`scripts/ensure-pssa.ps1`, "GALLERY FALLBACK, now a PINNED LAYER"). `/doctor` still reports the
