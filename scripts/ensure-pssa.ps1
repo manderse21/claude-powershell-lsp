@@ -216,7 +216,7 @@ try {
     # gate below), and the pin stays the ONLY trust root.
     $artifactName = Get-PinnedArtifactFileName -Component 'pssa' -Version $PssaVersion
     $sourced = Resolve-PinnedArtifactSource -FileName $artifactName -Destination $nupkg
-    $trying.Now = 'the direct download'
+    $trying.Now = 'the cache'
     foreach ($note in $sourced.Notes) { Write-Log ('artifact-source: ' + $note) }
     if ($sourced.Resolved) {
         $sourceLayer = $sourced.Layer
@@ -249,6 +249,7 @@ try {
     # gallery-fallback layer. Backoff: 2s, then 4s (last attempt does not sleep). The Gallery is
     # never contacted on a cache hit.
     if (-not $sourced.Resolved -and -not $fromCache) {
+        $trying.Now = 'the direct download'
         $sourceLayer = 'download'
         $downloaded = $false
         $lastDownloadError = ''

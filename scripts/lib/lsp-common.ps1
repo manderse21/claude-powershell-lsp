@@ -4189,11 +4189,11 @@ function Invoke-WithinAcquisitionStallBound {
 # but needs more than 120 s is now cut off, in every session; before, it finished, and an installer waiting
 # for it failed only when the whole hold outlasted its 180 s. When the direct PSScriptAnalyzer download is
 # silent on every attempt, the deadline falls in the second one, so its third and the gallery fallback are
-# never reached: where only that fallback works, an install that used to succeed after 186 s no longer
-# does. And a bundle behind a mirror that drips is not tried. WHAT IT LEAVES: the deadline is one run's.
-# Where the sources of several installers on one data root all stay silent, each may hold the lock for its
-# own 120 s, and a third one can still reach its 180 s. The order of the sources and what is verified
-# before use do not change.
+# never reached: where only that fallback works, an install that used to succeed after about 200 s no
+# longer does. And a bundle behind a mirror that drips is not tried. WHAT IT LEAVES: the deadline is one
+# run's. Where the sources of several installers on one data root all stay silent, each may hold the lock
+# for its own 120 s, and a third one can still reach its 180 s. The order of the sources and what is
+# verified before use do not change.
 
 function Get-AcquisitionDeadlineMs {
     # THE deadline on the whole acquisition of one installer run: 120 seconds from its first request
@@ -4212,7 +4212,8 @@ function Invoke-WithinAcquisitionDeadline {
     # THE BLOCK HAS A SCOPE OF ITS OWN. It reads the installer's variables and functions, and what it assigns
     # stays inside it, so its last line hands back what the installer reads after it. The locals below are
     # prefixed 'deadline': the block reads its caller's variables through this function's scope, and a local
-    # of the same name would shadow one of them.
+    # of the same name would shadow one of them. $Trying does so on purpose: it is the caller's own table,
+    # under the name the installers give it, so a block that sets $trying.Now must be given -Trying.
     #
     # HOW (measured on Windows PowerShell 5.1 and PowerShell 7.6, dispatch 000322). The block runs in a
     # nested pipeline of the CURRENT runspace, where every command and variable resolves as it would
@@ -4226,8 +4227,8 @@ function Invoke-WithinAcquisitionDeadline {
     #
     # WHAT IT CANNOT INTERRUPT is a call that answers neither: a body read on PowerShell 7.0 to 7.3, or on
     # 5.1 where the creator could not be registered (the installer logs both), and a file copy from a
-    # bundle or cache directory whose storage hangs. There the block ends when that call returns, as
-    # before the deadline.
+    # bundle or cache directory on storage that is slow or hangs. There the block ends only when that call
+    # returns, and then it has failed, even if the call brought the artifact.
     param(
         [Parameter(Mandatory = $true)][scriptblock]$Action,
         [AllowNull()][hashtable]$Trying = $null,
