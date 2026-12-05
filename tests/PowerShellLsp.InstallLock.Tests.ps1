@@ -1124,7 +1124,8 @@ Describe 'FU4 stall-bound: a request that receives nothing for 60 s fails its ow
 #
 # RED AT THE BASE: this file, copied into the base tree (57a4c92) and run there, fails the cases the
 # deadline exists for (every request stalled; a download that keeps receiving too slowly, per component; a
-# mirror that does) and the ones that ask the library for it. The three CONTROLs pass there too.
+# mirror that does) and the ones that ask the library for it. The CONTROLs pass there too (the one of a download cut after a
+# minute, on PowerShell 7 only, by way of the gallery fallback over the network, which the base reaches after three attempts).
 # ------------------------------------------------------------------------------------------------------
 
 Describe 'FU7 deadline: the whole acquisition ends 140 s after its first request, and the installer waiting on the lock proceeds (dispatch 000322)' {
@@ -1143,13 +1144,14 @@ Describe 'FU7 deadline: the whole acquisition ends 140 s after its first request
             # hold: a proxy that accepts every connection and never answers. refuse: a proxy that answers the
             # download's CONNECT (the installer's own User-Agent) 502 at once and holds Save-Package's. body: an
             # HTTP server that answers every request with $Pieces, each due $GapMs after the one before it was due;
-            # -Endless repeats the last piece for as long as the client stays, and never completes the body.
-            param([ValidateSet('hold', 'refuse', 'body')][string]$Kind, [object[]]$Pieces = @(), [int]$GapMs = 0, [switch]$Endless)
+            # -Endless repeats the last piece for as long as the client stays, and never completes the body; -Reset sends the
+            # pieces of a longer body and then ends the connection with a reset, the body unfinished.
+            param([ValidateSet('hold', 'refuse', 'body')][string]$Kind, [object[]]$Pieces = @(), [int]$GapMs = 0, [switch]$Endless, [switch]$Reset)
             $l = [System.Net.Sockets.TcpListener]::new([System.Net.IPAddress]::Loopback, 0)
             $l.Start(64)
             $ep = [pscustomobject]@{
                 Kind = $Kind; Listener = $l; Port = ([System.Net.IPEndPoint]$l.LocalEndpoint).Port
-                Accepted = 0; Refused = 0; NuGetConnects = 0; Sent = 0; Pieces = $Pieces; GapMs = $GapMs; Endless = [bool]$Endless
+                Accepted = 0; Refused = 0; NuGetConnects = 0; Sent = 0; Pieces = $Pieces; GapMs = $GapMs; Endless = [bool]$Endless; Reset = [bool]$Reset
             }
             [void]$script:Fu7Endpoints.Add($ep)
             return $ep
@@ -1191,14 +1193,17 @@ Describe 'FU7 deadline: the whole acquisition ends 140 s after its first request
                     continue
                 }
                 $length = 100000000L
-                if (-not $Ep.Endless) { $length = 0L; foreach ($p in $Ep.Pieces) { $length += $p.Length } }
+                if (-not $Ep.Endless -and -not $Ep.Reset) { $length = 0L; foreach ($p in $Ep.Pieces) { $length += $p.Length } }
                 $ok = [System.Text.Encoding]::ASCII.GetBytes("HTTP/1.1 200 OK`r`nContent-Type: application/octet-stream`r`nContent-Length: $length`r`nConnection: close`r`n`r`n")
                 [void]$script:Fu7Bodies.Add([pscustomobject]@{ Client = $c; Ep = $Ep; Index = 0; Start = $script:Fu7Clock.ElapsedMilliseconds; Write = $c.GetStream().WriteAsync($ok, 0, $ok.Length); Open = $true })
             }
             foreach ($b in @($script:Fu7Bodies)) {
                 if ($b.Ep.Port -ne $Ep.Port -or -not $b.Open -or -not $b.Write.IsCompleted) { continue }
                 if ($b.Write.IsFaulted) { $b.Open = $false; continue }
-                if (-not $Ep.Endless -and $b.Index -ge $Ep.Pieces.Count) { $b.Client.Close(); $b.Open = $false; continue }
+                if (-not $Ep.Endless -and $b.Index -ge $Ep.Pieces.Count) {
+                    if ($Ep.Reset) { $b.Client.LingerState = New-Object System.Net.Sockets.LingerOption($true, 0) }
+                    $b.Client.Close(); $b.Open = $false; continue
+                }
                 if ($script:Fu7Clock.ElapsedMilliseconds -lt ($b.Start + $b.Index * $Ep.GapMs)) { continue }
                 [byte[]]$piece = $Ep.Pieces[[Math]::Min($b.Index, $Ep.Pieces.Count - 1)]
                 try { $b.Write = $b.Client.GetStream().WriteAsync($piece, 0, $piece.Length); $Ep.Sent++ } catch { $b.Open = $false }
@@ -1331,6 +1336,7 @@ Describe 'FU7 deadline: the whole acquisition ends 140 s after its first request
             $slow[$w.C] = @($one, $two, $three)
         }
         $crumb = @(, (New-Object byte[] 1000))
+        $cut = @(foreach ($i in 1..14) { , (New-Object byte[] 1000) })
 
         # THE CASES. A is the installer whose acquisition is too slow (or, in the controls, not); B, where there is one,
         # starts once A's first request has arrived -- A holds the lock then -- and has the offline bundle.
@@ -1343,6 +1349,11 @@ Describe 'FU7 deadline: the whole acquisition ends 140 s after its first request
             [pscustomobject]@{ Name = 'pses-slow'; Component = 'pses'; Via = 'Server'; Waiter = $false; Ep = (New-Fu7Endpoint -Kind 'body' -Pieces $slow['pses'] -GapMs 45000) },
             [pscustomobject]@{ Name = 'pssa-slow'; Component = 'pssa'; Via = 'Server'; Waiter = $false; Ep = (New-Fu7Endpoint -Kind 'body' -Pieces $slow['pssa'] -GapMs 45000) }
         )
+        # A download that keeps receiving, a piece every 5 s, and is cut after 65 s: a late failure that is no timeout. Windows PowerShell
+        # 5.1's web cmdlet takes a body cut short for a finished one, so the case runs on PowerShell only.
+        if ($PSVersionTable.PSEdition -eq 'Core') {
+            $script:Fu7Cases += [pscustomobject]@{ Name = 'pssa-reset'; Component = 'pssa'; Via = 'Server'; Waiter = $false; Ep = (New-Fu7Endpoint -Kind 'body' -Pieces $cut -GapMs 5000 -Reset) }
+        }
         foreach ($k in $script:Fu7Cases) {
             $k | Add-Member -NotePropertyName Root -NotePropertyValue (New-Er4Root -Tag ('f7' + $k.Component.Substring(2) + $k.Name.Substring(5, 2)))
             $k | Add-Member -NotePropertyName A -NotePropertyValue $null
@@ -1359,7 +1370,9 @@ Describe 'FU7 deadline: the whole acquisition ends 140 s after its first request
         # so that the deadline falls 2 to 70 ms after that call, while it sets up its own watcher; the wrapped call sleeps and
         # its own bound is 10 s, so a run that takes 6 s or more has lost the stop (ruling FU7-RC2, option W), and a run after
         # which more runspaces are Opened than before it has left the wrapper's watcher undisposed. ($did is one object,
-        # changed by the block and read by the caller.)
+        # changed by the block and read by the caller.) 'timeouts' (5 s bounds): what option N relies on, the web cmdlet's
+        # failures against a server that never answers, a body that stops, a body cut by a reset, a 502 and a closed port, each
+        # put to Test-AcquisitionStallTimeout.
         $ctlRoot = New-Er4Root -Tag 'f7ct'
         $ctlScript = Join-Path $ctlRoot 'deadline-control.ps1'
         Set-Content -LiteralPath $ctlScript -Encoding ascii -Value @(
@@ -1385,6 +1398,21 @@ Describe 'FU7 deadline: the whole acquisition ends 140 s after its first request
             '    $wrapped = ''''',
             '    try { Invoke-WithinAcquisitionDeadline -DeadlineMs 60000 -Action { Get-Item -LiteralPath (Join-Path $PSScriptRoot ''absent'') } } catch { $wrapped = $_.Exception.GetType().Name + '': '' + $_.Exception.Message }',
             '    $seen += ''; a failure '' + $(if ($inline -ceq $wrapped -and $inline) { ''as inline'' } else { ''differs: '' + $wrapped })',
+            '}',
+            'if ($Mode -eq ''timeouts'') {',
+            '    $PSDefaultParameterValues = Get-AcquisitionStallDefaults -Defaults $PSDefaultParameterValues',
+            '    $PSDefaultParameterValues[''Invoke-WebRequest:TimeoutSec''] = 5',
+            '    $PSDefaultParameterValues[''Invoke-WebRequest:OperationTimeoutSeconds''] = 5',
+            '    if ($PSVersionTable.PSEdition -ne ''Core'') { [void](Initialize-AcquisitionNetTypes); [void][PowerShellLsp.Acquisition.ReadBoundWebRequestCreate]::Register(5000) }',
+            '    $said = @()',
+            '    foreach ($pair in $Url.Split('','')) {',
+            '        $name, $to = $pair.Split(''='', 2)',
+            '        $got = ''none''',
+            '        try { Invoke-WebRequest -Uri $to -OutFile $OutFile -UseBasicParsing } catch { $got = [string](Test-AcquisitionStallTimeout -Exception $_.Exception) }',
+            '        $said += ($name + ''='' + $got)',
+            '    }',
+            '    ''RESULT|timeouts|'' + ($said -join '';'')',
+            '    exit 0',
             '}',
             'if ($Mode -eq ''race'') {',
             '    $why = Initialize-AcquisitionNetTypes',
@@ -1432,9 +1460,21 @@ Describe 'FU7 deadline: the whole acquisition ends 140 s after its first request
         )
         $lib = Join-Path $script:ScriptsDir 'lib/lsp-common.ps1'
         $stallEp = New-Fu7Endpoint -Kind 'body' -Pieces @((New-Object byte[] 20000), (New-Object byte[] 1000)) -GapMs 600000
+        $gone = [System.Net.Sockets.TcpListener]::new([System.Net.IPAddress]::Loopback, 0)
+        $gone.Start(1)
+        $gonePort = ([System.Net.IPEndPoint]$gone.LocalEndpoint).Port
+        $gone.Stop()
+        $toUrls = @(
+            ('nohead=http://127.0.0.1:' + (New-Fu7Endpoint -Kind 'hold').Port + '/x'),
+            ('stall=http://127.0.0.1:' + (New-Fu7Endpoint -Kind 'body' -Pieces @((New-Object byte[] 1000), (New-Object byte[] 1000)) -GapMs 600000).Port + '/x'),
+            ('reset=http://127.0.0.1:' + (New-Fu7Endpoint -Kind 'body' -Pieces @((New-Object byte[] 1000), (New-Object byte[] 1000), (New-Object byte[] 1000)) -GapMs 1000 -Reset).Port + '/x'),
+            ('http502=http://127.0.0.1:' + (New-Fu7Endpoint -Kind 'refuse').Port + '/x'),
+            ('refused=http://127.0.0.1:' + $gonePort + '/x')) -join ','
         $script:Fu7Controls = @(
             [pscustomobject]@{ Name = 'rules'; Ep = $null; Run = (Start-Fu7Child -Script $ctlScript -ScriptArgs @('-Lib', $lib, '-Mode', 'rules') -TempDir (Join-Path $ctlRoot 'tmp-r')) },
             [pscustomobject]@{ Name = 'race'; Ep = $null; Run = (Start-Fu7Child -Script $ctlScript -ScriptArgs @('-Lib', $lib, '-Mode', 'race') -TempDir (Join-Path $ctlRoot 'tmp-w')) },
+            [pscustomobject]@{ Name = 'timeouts'; Ep = $null; Run = (Start-Fu7Child -Script $ctlScript -TempDir (Join-Path $ctlRoot 'tmp-t') `
+                        -ScriptArgs @('-Lib', $lib, '-Mode', 'timeouts', '-Url', $toUrls, '-OutFile', (Join-Path $ctlRoot 'to.bin'))) },
             [pscustomobject]@{ Name = 'stalled-body'; Ep = $stallEp; Run = (Start-Fu7Child -Script $ctlScript -TempDir (Join-Path $ctlRoot 'tmp-b') `
                         -ScriptArgs @('-Lib', $lib, '-Mode', 'stalled-body', '-Url', ('http://127.0.0.1:' + $stallEp.Port + '/x'), '-OutFile', (Join-Path $ctlRoot 'body.bin'))) }
         )
@@ -1591,6 +1631,32 @@ Describe 'FU7 deadline: the whole acquisition ends 140 s after its first request
         $f[2] | Should -Be '0' -Because ('no stop may be lost (the leads, in ms, of the runs that lost it: ' + $f[4] + ')')
         [long]$f[3] | Should -BeLessThan 6000 -Because 'every run, the longest included, ends well before the wrapped call''s own 10 s bound'
         $f[5] | Should -Be '0' -Because 'no run may leave a runspace of the wrapper open (its finally not run)'
+    }
+
+    It 'what option N relies on: a timeout that ends a request is told from other failures, by type -- a response that never comes and a body that stops are timeouts; a cut, an HTTP error and a refusal are not' {
+        # Ruling FU7-RC2's option N drops the retry of an attempt that used its whole stall bound, and only of it (review R1 of the
+        # leg's correction round: an attempt that ran for a minute and then failed another way was taken for one).
+        $c = @($script:Fu7Controls | Where-Object { $_.Name -eq 'timeouts' })[0]
+        $c.Run.Killed | Should -BeFalse
+        $f = $c.Run.StdOut.Trim().Split('|')
+        $f.Count | Should -Be 3 -Because ('the library under test must have the deadline and Test-AcquisitionStallTimeout: ' + $c.Run.StdOut + $c.Run.StdErr)
+        $said = @{}
+        foreach ($one in $f[2].Split(';')) { $kv = $one.Split('='); $said[$kv[0]] = $kv[1] }
+        $said['nohead'] | Should -Be 'True' -Because 'a response that never comes ends in a timeout'
+        $said['stall'] | Should -Be 'True' -Because 'a body read that waits out its bound ends in a timeout'
+        $said['reset'] | Should -Not -Be 'True' -Because 'a body cut by a reset is no timeout (Windows PowerShell 5.1 takes it for a finished body: none)'
+        $said['http502'] | Should -Be 'False'
+        $said['refused'] | Should -Be 'False'
+    }
+
+    It 'CONTROL: a direct PSScriptAnalyzer download that keeps receiving and is cut after a minute is tried again: only a timeout uses up the bound (PowerShell 7)' -Skip:($PSVersionTable.PSEdition -ne 'Core') {
+        # Windows PowerShell 5.1's web cmdlet takes a body cut short for a finished one, so no such failure reaches its retry loop.
+        $k = @($script:Fu7Cases | Where-Object { $_.Name -eq 'pssa-reset' })[0]
+        $k.A.Killed | Should -BeFalse -Because 'the installer must end by itself'
+        $first = Get-Fu7GapSec -Lines $k.Log -From '^vendoring PSScriptAnalyzer ' -To '^verified \.nupkg download attempt 1 of 3 failed: '
+        $first | Should -BeGreaterOrEqual ($script:Fu7BoundSec - 1) -Because 'the first attempt must have run for the bound, or the case shows nothing'
+        $k.Ep.Accepted | Should -BeGreaterOrEqual 2 -Because 'an attempt cut after a minute of receiving must be tried again'
+        ((@($k.Log) | ForEach-Object { $_.Text }) -join "`n") | Should -Match 'attempt 2 of 3 failed' -Because 'the second attempt must have been made, and cut in its turn'
     }
 
     It 'CONTROL: a slow <Component> download that keeps receiving and finishes within the deadline -- 90 s, 45 s between pieces -- is not cut off and installs' -ForEach @(

@@ -259,12 +259,13 @@ try {
         $downloaded = $false
         $lastDownloadError = ''
         # ONE EXCEPTION to the retries (dispatch 000322, owner ruling FU7-RC2, option N): an attempt that used
-        # its whole stall bound (Get-AcquisitionStallMs) is not tried again, and the gallery fallback comes
-        # next. The retries are for 000047's transient refusals, which come back at once; a route that stayed
-        # silent for the bound stays silent, and two more attempts and their sleeps would spend the deadline
-        # before the fallback is reached. Any quicker failure is retried as before. The log line after the
-        # loop still says "after 3 attempts" (that line is unchanged); the attempt lines before it say how
-        # many were made.
+        # its whole stall bound -- it ran for the bound (Get-AcquisitionStallMs) and a timeout ended it
+        # (Test-AcquisitionStallTimeout) -- is not tried again, and the gallery fallback comes next. The retries
+        # are for 000047's transient refusals, which come back at once; a route that stayed silent for the bound
+        # stays silent, and two more attempts and their sleeps would spend the deadline before the fallback is
+        # reached. Any other failure, a quicker one or one that ends late another way (a connection cut after a
+        # minute of receiving), is retried as before. The log line after the loop still says "after 3 attempts"
+        # (that line is unchanged); the attempt lines before it say how many were made.
         for ($attempt = 1; $attempt -le 3; $attempt++) {
             $attemptClock = [System.Diagnostics.Stopwatch]::StartNew()
             try {
@@ -274,7 +275,7 @@ try {
             } catch {
                 $lastDownloadError = $_.Exception.Message
                 Write-Log ('verified .nupkg download attempt ' + $attempt + ' of 3 failed: ' + $lastDownloadError)
-                if ($attemptClock.ElapsedMilliseconds -ge ((Get-AcquisitionStallMs) - 1000)) { break }
+                if ($attemptClock.ElapsedMilliseconds -ge ((Get-AcquisitionStallMs) - 1000) -and (Test-AcquisitionStallTimeout -Exception $_.Exception)) { break }
                 if ($attempt -lt 3) { Start-Sleep -Seconds ($attempt * 2) }
             }
         }
