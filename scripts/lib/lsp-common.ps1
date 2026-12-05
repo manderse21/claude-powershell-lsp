@@ -4143,13 +4143,14 @@ function Invoke-WithinAcquisitionStallBound {
             }
         }).AddArgument($stallNested).AddArgument($stallCounter).AddArgument($stallState).AddArgument($StallMs).AddArgument($PollMs)
     $stallHandle = $stallWatch.BeginInvoke()
-    # Hand this pipeline to an acquisition deadline that this call runs inside, if there is one (dispatch 000322,
-    # ruling FU7-RC2, option W): a stop that falls while the lines above set up the watcher reaches it too.
-    $stallOuter = Get-Variable -Name deadlineState -ValueOnly -ErrorAction SilentlyContinue
-    if ($null -ne $stallOuter) { $stallOuter.Inner = $stallNested }
     $stallFailure = $null
     $stallOut = $null
     try {
+        # Hand this pipeline to an acquisition deadline that this call runs inside, if there is one (dispatch 000322,
+        # ruling FU7-RC2, option W): a stop that falls while the lines above set up the watcher reaches it too, and one
+        # that takes effect here still runs the finally below, which disposes the watcher.
+        $stallOuter = Get-Variable -Name deadlineState -ValueOnly -ErrorAction SilentlyContinue
+        if ($null -ne $stallOuter) { $stallOuter.Inner = $stallNested }
         $stallOut = $stallNested.Invoke()
     } catch {
         $stallFailure = $_.Exception

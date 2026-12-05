@@ -1357,8 +1357,9 @@ Describe 'FU7 deadline: the whole acquisition ends 140 s after its first request
         # 20000 bytes -- on Windows PowerShell 5.1 a pipeline stop does not interrupt that read, so this is the case that needs
         # the request aborted. 'race' (0.4 s, 24 times): a block that calls Invoke-WithinAcquisitionStallBound 330 to 398 ms in,
         # so that the deadline falls 2 to 70 ms after that call, while it sets up its own watcher; the wrapped call sleeps and
-        # its own bound is 10 s, so a run that takes 6 s or more has lost the stop (ruling FU7-RC2, option W). ($did is one
-        # object, changed by the block and read by the caller.)
+        # its own bound is 10 s, so a run that takes 6 s or more has lost the stop (ruling FU7-RC2, option W), and a run after
+        # which more runspaces are Opened than before it has left the wrapper's watcher undisposed. ($did is one object,
+        # changed by the block and read by the caller.)
         $ctlRoot = New-Er4Root -Tag 'f7ct'
         $ctlScript = Join-Path $ctlRoot 'deadline-control.ps1'
         Set-Content -LiteralPath $ctlScript -Encoding ascii -Value @(
@@ -1389,8 +1390,10 @@ Describe 'FU7 deadline: the whole acquisition ends 140 s after its first request
             '    $why = Initialize-AcquisitionNetTypes',
             '    $lost = @()',
             '    $longest = 0L',
+            '    $leaked = 0',
             '    for ($i = 0; $i -lt 24; $i++) {',
             '        $lead = 330 + [int][Math]::Floor($i * 68 / 23)',
+            '        $open = @(Get-Runspace | Where-Object { $_.RunspaceStateInfo.State -eq ''Opened'' }).Count',
             '        $one = [System.Diagnostics.Stopwatch]::StartNew()',
             '        try {',
             '            $null = Invoke-WithinAcquisitionDeadline -DeadlineMs 400 -Action {',
@@ -1398,9 +1401,11 @@ Describe 'FU7 deadline: the whole acquisition ends 140 s after its first request
             '            Invoke-WithinAcquisitionStallBound -StallMs 10000 -Action { Start-Sleep -Seconds 60 }',
             '            }',
             '        } catch { $did.caught++ }',
-            '        if ($one.ElapsedMilliseconds -ge 6000) { $lost += $lead } elseif ($one.ElapsedMilliseconds -gt $longest) { $longest = $one.ElapsedMilliseconds }',
+            '        if ($one.ElapsedMilliseconds -ge 6000) { $lost += $lead }',
+            '        if ($one.ElapsedMilliseconds -gt $longest) { $longest = $one.ElapsedMilliseconds }',
+            '        if (@(Get-Runspace | Where-Object { $_.RunspaceStateInfo.State -eq ''Opened'' }).Count -gt $open) { $leaked++ }',
             '    }',
-            '    ''RESULT|race|'' + $lost.Count + ''|'' + $longest + ''|'' + ($lost -join '' '') + ''|'' + $why',
+            '    ''RESULT|race|'' + $lost.Count + ''|'' + $longest + ''|'' + ($lost -join '' '') + ''|'' + $leaked + ''|'' + $why',
             '    exit 0',
             '}',
             '$sw = [System.Diagnostics.Stopwatch]::StartNew()',
@@ -1573,17 +1578,19 @@ Describe 'FU7 deadline: the whole acquisition ends 140 s after its first request
         $f[3] | Should -BeExactly 'caught 0, after 0'
     }
 
-    It 'a stop that falls while the gallery fallback''s wrapper sets up its own watcher still stops what that wrapper runs -- 24 runs, each deadline falling 2 to 70 ms after the wrapper is called' {
+    It 'a stop that falls while the gallery fallback''s wrapper sets up its own watcher still stops what that wrapper runs, and leaves none of its runspaces open -- 24 runs, each deadline falling 2 to 70 ms after the wrapper is called' {
         # Ruling FU7-RC2, option W: Invoke-WithinAcquisitionStallBound hands its pipeline to the deadline's watcher. Without the
         # handover the stop missed that pipeline in about a third of such runs (the successor run's review of dispatch 000322,
-        # F2), which then ran on to the wrapped call's own bound.
+        # F2), which then ran on to the wrapped call's own bound; with the handover made before the wrapper's try, a stop that took
+        # effect at it skipped the finally that disposes the wrapper's watcher (this dispatch's correction round, 9 and 4 of 24).
         $c = @($script:Fu7Controls | Where-Object { $_.Name -eq 'race' })[0]
         $c.Run.Killed | Should -BeFalse
         $f = $c.Run.StdOut.Trim().Split('|')
-        $f.Count | Should -Be 6 -Because ('the library under test must have the deadline: ' + $c.Run.StdOut + $c.Run.StdErr)
-        $f[5] | Should -BeNullOrEmpty -Because 'the stall bound''s types must have been built, or the wrapper runs its block inline and this shows nothing'
+        $f.Count | Should -Be 7 -Because ('the library under test must have the deadline: ' + $c.Run.StdOut + $c.Run.StdErr)
+        $f[6] | Should -BeNullOrEmpty -Because 'the stall bound''s types must have been built, or the wrapper runs its block inline and this shows nothing'
         $f[2] | Should -Be '0' -Because ('no stop may be lost (the leads, in ms, of the runs that lost it: ' + $f[4] + ')')
-        [long]$f[3] | Should -BeLessThan 6000 -Because 'every run is stopped soon after its deadline'
+        [long]$f[3] | Should -BeLessThan 6000 -Because 'every run, the longest included, ends well before the wrapped call''s own 10 s bound'
+        $f[5] | Should -Be '0' -Because 'no run may leave a runspace of the wrapper open (its finally not run)'
     }
 
     It 'CONTROL: a slow <Component> download that keeps receiving and finishes within the deadline -- 90 s, 45 s between pieces -- is not cut off and installs' -ForEach @(
