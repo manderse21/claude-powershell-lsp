@@ -1446,7 +1446,7 @@ Describe 'FU7 deadline: the whole acquisition ends 120 s after its first request
     It 'the deadline is 120 s, and leaves 60 s of another installer''s 180 s lock wait for what an install does after its acquisition' {
         Get-AcquisitionDeadlineMs | Should -Be ($script:Fu7DeadlineSec * 1000)
         # Ruling FU7-R2: the deadline, plus the longest hold measured after acquisition, plus 15 s, is within the wait. That
-        # hold was about 11 s in dispatch 000322 (Windows PowerShell 5.1). This pins the two constants against each other.
+        # hold was 37 s in dispatch 000322 (Windows PowerShell 5.1, on a busy machine). This pins the two constants against each other.
         (Get-InstallLockWaitMs) - (Get-AcquisitionDeadlineMs) | Should -BeGreaterOrEqual 60000
     }
 

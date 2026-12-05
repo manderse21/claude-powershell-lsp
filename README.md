@@ -359,11 +359,12 @@ Pester suite -- including the full warm-daemon integration suite -- green on a f
 **Windows `pwsh` 7**, **Windows PowerShell 5.1**, **Ubuntu `pwsh`**, and **macOS `pwsh`**.
 
 **The supported PowerShell 7 floor is 7.4.6**: the pinned PSScriptAnalyzer 1.25.0 refuses to load on
-PowerShell 7 below 7.4.6. On PowerShell 7.0 to 7.3, while the plugin downloads its two components, a
-body read keeps no bound (on the supported versions it fails after 60 s without a byte), and on 7.0 the
-gallery fallback runs unwatched (its .NET has no byte counter); the installer logs both. The 120 s that
-one run's downloads may take end both all the same, except a body read on 7.0: there a download that
-stops half way is waited for, with the install lock held. No such host was measured.
+PowerShell 7 below 7.4.6, so its installer, run there, fails in every session. On PowerShell 7.0 to 7.3,
+while the plugin downloads its two components, a body read keeps no bound (on the supported versions it
+fails after 60 s without a byte), and on 7.0 the gallery fallback runs unwatched (its .NET has no byte
+counter); the installer logs both. The 120 s that one run's downloads may take end both all the same,
+except a body read on 7.0: there a download that stops half way is waited for, with the install lock
+held. No such host was measured.
 
 Full text -- what each leg proves and how the scripts stay cross-platform -- is in
 [docs/platform-support.md](docs/platform-support.md).

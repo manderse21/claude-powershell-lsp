@@ -4181,13 +4181,15 @@ function Invoke-WithinAcquisitionStallBound {
 # the process ending lets the lock go. Each request keeps its own bound; whichever comes first ends it.
 #
 # THE NUMBERS (ruling FU7-R2): the deadline, plus the longest hold measured after acquisition ends (pin
-# check, extraction, swap, marker: about 11 s on Windows PowerShell 5.1, 5 s on PowerShell 7), plus 15 s,
-# must stay within the 180 s wait (Get-InstallLockWaitMs). Raising the deadline, or adding work after
-# acquisition, spends that room.
+# check, extraction, swap, marker: 37 s on Windows PowerShell 5.1, 9 s on PowerShell 7, on a machine that
+# other programs kept busy), plus 15 s, must stay within the 180 s wait (Get-InstallLockWaitMs). They come
+# to 172 s: raising the deadline, or adding work after acquisition, spends the 8 s that are left.
 #
 # WHAT IT COSTS, by the ruling (measured, dispatch 000322 and its review). A download that keeps receiving
 # but needs more than 120 s is now cut off, in every session; before, it finished, and an installer waiting
-# for it failed only when the whole hold outlasted its 180 s. When the direct PSScriptAnalyzer download is
+# for it failed only when the whole hold outlasted its 180 s. On Windows PowerShell 5.1 that takes no slow
+# link: the web cmdlet's progress display is nearly all of a download's time there, and on that busy machine
+# the PSES archive took 60 to 156 s at full link speed. When the direct PSScriptAnalyzer download is
 # silent on every attempt, the deadline falls in the second one, so its third and the gallery fallback are
 # never reached: where only that fallback works, an install that used to succeed after about 200 s no
 # longer does. And a bundle behind a mirror that drips is not tried. WHAT IT LEAVES: the deadline is one
@@ -4203,7 +4205,8 @@ function Get-AcquisitionDeadlineMs {
 
 function Invoke-WithinAcquisitionDeadline {
     # Run $Action -- one installer run's whole acquisition, its lines left byte-identical inside the block --
-    # and stop it $DeadlineMs after it started, whatever it is doing then. Returns what the block hands back.
+    # and stop it $DeadlineMs after it started, where it stands then (WHAT IT CANNOT INTERRUPT, below, says
+    # where that comes late). Returns what the block hands back.
     # The stop is thrown as a TimeoutException naming the deadline, which the installer's existing catch
     # takes like any failed download; any other failure of the block is rethrown as raised. $Trying is for
     # that message: a table whose Now the block keeps at the source it is trying, so that the failure names
@@ -4218,7 +4221,7 @@ function Invoke-WithinAcquisitionDeadline {
     # HOW (measured on Windows PowerShell 5.1 and PowerShell 7.6, dispatch 000322). The block runs in a
     # nested pipeline of the CURRENT runspace, where every command and variable resolves as it would
     # inline, and a watcher on a runspace of its own stops that pipeline at the deadline, together with
-    # one nested inside it (the gallery fallback's, in Invoke-WithinAcquisitionStallBound). A stopped
+    # one already running inside it (the gallery fallback's, in Invoke-WithinAcquisitionStallBound). A stopped
     # block ends where it stands: no catch of its own runs, so no further attempt or source is tried. The
     # stop interrupts the wait for a response, Save-Package and a retry sleep on both hosts, and a read of
     # a response body on PowerShell 7.6. Windows PowerShell 5.1's web cmdlet stays in a body read until the
@@ -4226,12 +4229,22 @@ function Invoke-WithinAcquisitionDeadline {
     # read-bound creator has made (Enable-AcquisitionReadBound).
     #
     # WHAT IT CANNOT INTERRUPT is a call that answers neither: a body read on PowerShell 7.0, or on 5.1
-    # where the creator could not be registered (the installer logs that such a read keeps no bound), and
-    # a file copy from a bundle or cache directory on storage that is slow or hangs. There the block ends
-    # only when that call returns, and then it has failed, even if the call brought the artifact. On
-    # PowerShell 7.1 to 7.3, which have no bound on one read either, the stop does reach it: the web cmdlet
-    # waits for its copy to the file on a token that a stop cancels, where 7.0 makes a read that takes none.
-    # That is read from PowerShell's source (StreamHelper.cs, v7.0.0 to v7.3.12); no such host was measured.
+    # where the creator could not be registered (the installer logs why), and a file copy from a bundle or
+    # cache directory on storage that is slow or hangs. There the block ends only when that call returns,
+    # and then it has failed, even if the call brought the artifact. On PowerShell 7.1 to 7.3, which have no
+    # bound on one read either, the stop does reach it: the web cmdlet waits for its copy to the file on a
+    # token that a stop cancels, where 7.0 makes a read that takes none. That is read from PowerShell's
+    # source (StreamHelper.cs, v7.0.0 to v7.3.12); no such host was measured. Nor does the stop reach a
+    # pipeline that is started after it: if the deadline falls while Invoke-WithinAcquisitionStallBound sets
+    # up the gallery fallback (some 50 ms, once a run, while it opens its watcher's runspace), Save-Package
+    # runs on to its own 60 s bound, or for as long as it keeps receiving (the successor run's review of
+    # dispatch 000322, F2: with a 400 ms deadline 26 and 23 of 69 stops in that window were lost on 5.1 and
+    # 7.6, and none of 60 with a web request in its place; put to the owner).
+    #
+    # TWO EDGES that no block meets today (the same review, F8): an error that does not stop the block
+    # (-ErrorAction Continue) is written again after it, which under the installers' Stop preference throws
+    # and loses what the block handed back; and a .NET method's failure comes out as its own exception, not
+    # wrapped in the MethodInvocationException that it would be inline.
     param(
         [Parameter(Mandatory = $true)][scriptblock]$Action,
         [AllowNull()][hashtable]$Trying = $null,
