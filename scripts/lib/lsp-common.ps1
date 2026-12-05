@@ -4189,10 +4189,11 @@ function Invoke-WithinAcquisitionStallBound {
 # extraction's, which the deadline and the lock's wait would otherwise have to hold.
 #
 # THE NUMBERS (ruling FU7-R2): the deadline, plus the longest hold measured after acquisition ends (pin
-# check, extraction, swap, marker: 18 s on Windows PowerShell 5.1 with the progress display off, measured
-# on a scratch copy by the successor run of dispatch 000322; 10 s on PowerShell 7), plus 15 s, must stay
-# within the 180 s wait (Get-InstallLockWaitMs). They come to 173 s: raising the deadline, or adding work
-# after acquisition, spends the 7 s that are left.
+# check, extraction, swap, marker: 12.55 s on Windows PowerShell 5.1 and 9.09 s on PowerShell 7, with the
+# progress display off -- the longest of five downloads and five offline-bundle installs of each installer
+# per host, at correction round 1 of dispatch 000322, on a machine 92 % busy on average), plus 15 s, must
+# stay within the 180 s wait (Get-InstallLockWaitMs). They come to 167.55 s: raising the deadline, or adding
+# work after acquisition, spends the 12 s that are left.
 #
 # WHAT IT COSTS, by the rulings (measured, dispatch 000322 and its review). A download that keeps receiving
 # but needs more than 140 s is now cut off, in every session; before, it finished, and an installer waiting

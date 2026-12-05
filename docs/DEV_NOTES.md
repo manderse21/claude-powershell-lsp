@@ -142,9 +142,10 @@ From dispatch 000316 (ER4); each is guarded through real processes on both Windo
   5.1 that counter counts the process's file I/O too, appends included: never write or read a file inside
   the wrapped block, or the bound stops firing there. PowerShell 7.0's .NET has no byte counter, so there
   the fallback runs without this bound and the installer logs it. A new acquisition call must take one of these.
-  Bounded requests still add up: three stalled PSScriptAnalyzer attempts and their retry sleeps are 186 s,
-  past another installer's 180 s lock wait (review F2). The deadline below is for that.
-- **One installer run's whole acquisition has a deadline, 120 s from its first request** (dispatch 000322, owner rulings FU7-R1 and FU7-R2; `Get-AcquisitionDeadlineMs`): both installers run theirs inside `Invoke-WithinAcquisitionDeadline`, which at the deadline stops the block where it stands (its own `catch` does not run) and, because a pipeline stop does not interrupt a body read on Windows PowerShell 5.1, aborts the request there; the installer then fails as it already does. Put every new source or request inside that block, with `$trying.Now` naming it for the failure's message, and the pin check, the extraction and the swap after it; the block has a scope of its own, so what is read after it goes into the object its last line hands back. Keep the deadline, plus the longest hold measured after acquisition (37 s on 5.1, 10 s on PowerShell 7, on a busy machine), plus 15 s, under the lock's 180 s. The CHANGELOG entry says what the deadline costs (a download that needs longer; the gallery fallback behind a silent download) and what it cannot stop (a body read on PowerShell 7.0; a copy from a share that is slow or hangs; a gallery fallback whose watcher is still being set up as the deadline falls).
+  Bounded requests still add up: three stalled PSScriptAnalyzer attempts and their retry sleeps took 186 s,
+  past another installer's 180 s lock wait (review F2). Since dispatch 000322 an attempt that used its whole
+  bound is not tried again, and the deadline below bounds the whole.
+- **One installer run's whole acquisition has a deadline, 140 s from its first request** (dispatch 000322, owner rulings FU7-R1 and FU7-R2, FU7-R1 as amended by FU7-RC2; `Get-AcquisitionDeadlineMs`): both installers run theirs inside `Invoke-WithinAcquisitionDeadline`, which at the deadline stops the block where it stands (its own `catch` does not run) and, because a pipeline stop does not interrupt a body read on Windows PowerShell 5.1, aborts the request there; the installer then fails as it already does. Put every new source or request inside that block, with `$trying.Now` naming it for the failure's message, and the pin check, the extraction and the swap after it; the block has a scope of its own, so what is read after it goes into the object its last line hands back. `Invoke-WithinAcquisitionStallBound` hands its own pipeline to the deadline's watcher through `$deadlineState`, so keep that name. Keep the deadline, plus the longest hold measured after acquisition (12.55 s on 5.1, 9.09 s on PowerShell 7, with the installers' progress display off), plus 15 s, under the lock's 180 s, and keep `$ProgressPreference = 'SilentlyContinue'` in both installers: on 5.1 the display was most of a download's and an extraction's time. The CHANGELOG entry says what the deadline costs (a download that needs longer; a run whose only source is a local copy that needs longer, accepted by ruling FU7-RC3) and what it cannot stop (a body read on PowerShell 7.0; a copy from a share that is slow or hangs).
 - **The daemon reads one request line within 5,000 ms and 1 MiB** (`Read-BoundedRequestLine`). A client
   that is refused is disconnected at once; measured on both Windows hosts, `Disconnect()` ends the
   abandoned overlapped read with zero bytes in about 15 ms and the same pipe instance then serves the
@@ -183,9 +184,9 @@ the real known-good artifact **before** use; a mismatch is refused (the session 
 `unavailable`, editing keeps working). Two things to know:
 
 - **A hash mismatch never falls back and never retries** -- it fails closed. Only a
-  *download failure* (offline/proxy) falls back, and only within the run's 120 s, which a route that
-  stays silent uses up first (PSScriptAnalyzer: direct `.nupkg` download
-  first, then the same `.nupkg` over PackageManagement) -- and **both** feed the one
+  *download failure* (offline/proxy) falls back, and only within the run's 140 s (PSScriptAnalyzer: direct
+  `.nupkg` download first -- an attempt that stayed silent for its whole 60 s is not tried again -- then
+  the same `.nupkg` over PackageManagement) -- and **both** feed the one
   `Test-PinnedFileHash` gate, so the fallback fails closed exactly as the primary does.
 - **The PowerShell Gallery / CDN throws transient 403s on hosted CI** (dispatch 000047).
   The fix already in place is an explicit User-Agent, a bounded 3-try retry on the
