@@ -1,6 +1,9 @@
 #Requires -Version 5.1
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
+# No progress display (dispatch 000322, owner ruling FU7-RC2, option P): no one sees an installer's, and on
+# Windows PowerShell 5.1 drawing it took most of a download's time and most of an extraction's.
+$ProgressPreference = 'SilentlyContinue'
 
 # Shared helpers -- Test-PinnedFileHash for the WS2 download-integrity check (dispatch 000046).
 # Load-silent, defines-only; dot-sourced the same way ensure-pssa.ps1 already does.

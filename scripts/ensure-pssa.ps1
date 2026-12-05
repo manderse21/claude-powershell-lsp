@@ -1,6 +1,9 @@
 #Requires -Version 5.1
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
+# No progress display (dispatch 000322, owner ruling FU7-RC2, option P): no one sees an installer's, and on
+# Windows PowerShell 5.1 drawing it took most of a download's time and most of an extraction's.
+$ProgressPreference = 'SilentlyContinue'
 
 # ensure-pssa.ps1 -- idempotent vendor of a PINNED PSScriptAnalyzer (PSSA) into
 # CLAUDE_PLUGIN_DATA/modules. PSES emits only parser errors without PSSA on its

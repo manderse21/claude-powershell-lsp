@@ -4179,17 +4179,19 @@ function Invoke-WithinAcquisitionStallBound {
 # WHOLE acquisition -- every source, every request, the sleeps between them -- one deadline, 120 s from
 # its first request. At the deadline it is stopped and fails the way that installer already fails, and
 # the process ending lets the lock go. Each request keeps its own bound; whichever comes first ends it.
+# Both installers also draw no progress display (ruling FU7-RC2, option P): on Windows PowerShell 5.1
+# drawing it was most of a download's time and most of an extraction's, which the deadline and the
+# lock's wait would otherwise have to hold.
 #
 # THE NUMBERS (ruling FU7-R2): the deadline, plus the longest hold measured after acquisition ends (pin
-# check, extraction, swap, marker: 37 s on Windows PowerShell 5.1, 10 s on PowerShell 7, on a machine whose
-# processors were 85 % busy on average), plus 15 s, must stay within the 180 s wait (Get-InstallLockWaitMs).
-# They come to 172 s: raising the deadline, or adding work after acquisition, spends the 8 s that are left.
+# check, extraction, swap, marker: 18 s on Windows PowerShell 5.1 with the progress display off, measured
+# on a scratch copy by the successor run of dispatch 000322; 10 s on PowerShell 7), plus 15 s, must stay
+# within the 180 s wait (Get-InstallLockWaitMs). They come to 153 s: raising the deadline, or adding work
+# after acquisition, spends the 27 s that are left.
 #
 # WHAT IT COSTS, by the ruling (measured, dispatch 000322 and its review). A download that keeps receiving
 # but needs more than 120 s is now cut off, in every session; before, it finished, and an installer waiting
-# for it failed only when the whole hold outlasted its 180 s. On Windows PowerShell 5.1 that takes no slow
-# link: the web cmdlet's progress display is nearly all of a download's time there, and on that busy machine
-# the PSES archive took 60 to 156 s at full link speed. When the direct PSScriptAnalyzer download is
+# for it failed only when the whole hold outlasted its 180 s. When the direct PSScriptAnalyzer download is
 # silent on every attempt, the deadline falls in the second one, so its third and the gallery fallback are
 # never reached: where only that fallback works, an install that used to succeed after about 200 s no
 # longer does. And a bundle behind a mirror that drips is not tried. WHAT IT LEAVES: the deadline is one
