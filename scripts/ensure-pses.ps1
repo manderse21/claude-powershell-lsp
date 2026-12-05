@@ -1,6 +1,9 @@
 #Requires -Version 5.1
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
+# No progress display (dispatch 000322, owner ruling FU7-RC2, option P): no one sees an installer's, and on
+# Windows PowerShell 5.1 drawing it took most of a download's time and most of an extraction's.
+$ProgressPreference = 'SilentlyContinue'
 
 # Shared helpers -- Test-PinnedFileHash for the WS2 download-integrity check (dispatch 000046).
 # Load-silent, defines-only; dot-sourced the same way ensure-pssa.ps1 already does.
@@ -115,6 +118,15 @@ try {
     $stallNote = Enable-AcquisitionReadBound
     if (-not [string]::IsNullOrEmpty($stallNote)) { try { Write-Log ('acquisition stall bound: ' + $stallNote) } catch { } }
 
+    # ACQUISITION DEADLINE (dispatch 000322, owner ruling FU7-R1, amended by FU7-RC2). The block below is
+    # this run's whole acquisition, and it has 140 s from its first request. At the deadline it is stopped
+    # where it stands (scripts/lib/lsp-common.ps1 lists what a stop cannot reach) and fails into the loud
+    # failure at the end of this script like a failed download; the exit there lets the lock go, inside
+    # another installer's 180 s wait. Each request keeps its own bound, above. The lines inside the block
+    # keep their bytes and indentation. It has a scope of its own, so its last line hands back what the rest
+    # of this script reads; $trying names the source for the failure's message (see scripts/lib/lsp-common.ps1).
+    $trying = @{ Now = 'the mirror or bundle' }
+    $acquired = Invoke-WithinAcquisitionDeadline -Trying $trying -Action {
     # SOURCE LAYERING (dispatch 000244): mirror -> bundle -> this script's own download. The
     # FIRST layer that yields the archive wins, and the pin check on the very next lines then
     # runs on it byte-for-byte identically regardless of which layer that was -- the resolver
@@ -128,6 +140,7 @@ try {
     # the network or the disk, and the download below runs exactly as it did pre-000244.
     $artifactName = Get-PinnedArtifactFileName -Component 'pses' -Version $PsesTag
     $sourced = Resolve-PinnedArtifactSource -FileName $artifactName -Destination $tmpZip
+    $trying.Now = 'the direct download'
     foreach ($note in $sourced.Notes) { Write-Log ('artifact-source: ' + $note) }
     $sourceLayer = 'download'
     if ($sourced.Resolved) {
@@ -138,6 +151,9 @@ try {
         [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
         Invoke-WebRequest -Uri $url -OutFile $tmpZip -UseBasicParsing
     }
+    [pscustomobject]@{ SourceLayer = $sourceLayer }
+    }
+    $sourceLayer = $acquired.SourceLayer
 
     # WS2 (dispatch 000046, Gap B L2): FAIL CLOSED on a hash mismatch. Verify the downloaded
     # archive against the pinned SHA-256 BEFORE extracting or swapping. A mismatch means the

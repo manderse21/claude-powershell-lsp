@@ -33,7 +33,7 @@ process per session means each edit pays a fast pipe round-trip instead of a col
 ![demo: Claude writes an unapproved-verb function, the diagnostic appears inline, Claude fixes it next turn](docs/media/demo.gif)
 
 **Install and verify in about five minutes** -- install to a real caught diagnostic, including the
-first-session bootstrap you cannot skip. Requires `pwsh` (PowerShell 7+) on your PATH
+first-session bootstrap you cannot skip. Requires `pwsh` (PowerShell 7.4.6 or later) on your PATH
 (`winget install Microsoft.PowerShell` if it is missing); then:
 
 ```text
@@ -149,8 +149,9 @@ only the presentation differs.
 
 Checked in order by the [Quick start](#quick-start) below.
 
-- [ ] **PowerShell 7+ (`pwsh`) on your PATH.** As of 1.1.1 the plugin's hooks launch under
-  `pwsh`; Windows PowerShell 5.1 alone cannot bootstrap them. Check with `pwsh -v`.
+- [ ] **PowerShell 7.4.6 or later (`pwsh`) on your PATH.** As of 1.1.1 the plugin's hooks launch under
+  `pwsh`; Windows PowerShell 5.1 alone cannot bootstrap them. Check with `pwsh -v`. Why 7.4.6, and what
+  happens on PowerShell 7.0 to 7.3: [Platform support](#platform-support).
 - [ ] **Internet access on the first enabled session -- or a configured offline source.** PSES and
   PSScriptAnalyzer are downloaded on first use, not vendored (see
   [Pinned versions](#pinned-versions)). The download is idempotent and marker-gated. On a machine
@@ -221,7 +222,7 @@ setting a knob, which is why there is no fourth mechanism.
 | Key                | Default  | Meaning                                                                              |
 |--------------------|----------|--------------------------------------------------------------------------------------|
 | `profile`          | `safe`   | The preset chooser above: `safe` = Compatibility, `recommended` = Recommended, `strict` = Comprehensive. **A knob you set explicitly always wins over the profile.** See [profile](docs/configuration.md#profile) |
-| `ps_host`          | `pwsh`   | PSES host executable: `pwsh` (PowerShell 7+, recommended/tested) or `powershell` (Win 5.1) |
+| `ps_host`          | `pwsh`   | PSES host executable: `pwsh` (PowerShell 7.4.6+, recommended/tested) or `powershell` (Win 5.1) |
 | `severityThreshold`| `Hint`   | Least-severe level to report: `Error` > `Warning` > `Information` > `Hint`            |
 | `ruleInclude`      | _(empty)_| Comma-separated PSScriptAnalyzer rule codes to report exclusively; empty = all        |
 | `ruleExclude`      | _(empty)_| Comma-separated rule codes to suppress (e.g. `PSAvoidUsingWriteHost`)                  |
@@ -356,6 +357,14 @@ As of 1.1.1 the **hooks require `pwsh` (PowerShell 7)**. Windows PowerShell 5.1 
 the **PSES child host** (set `ps_host` to `powershell`), not as the hook interpreter. CI runs the
 Pester suite -- including the full warm-daemon integration suite -- green on a four-leg matrix:
 **Windows `pwsh` 7**, **Windows PowerShell 5.1**, **Ubuntu `pwsh`**, and **macOS `pwsh`**.
+
+**The supported PowerShell 7 floor is 7.4.6**: the pinned PSScriptAnalyzer 1.25.0 refuses to load on
+PowerShell 7 below 7.4.6, so its installer, run there, fails in every session. On PowerShell 7.0 to 7.3,
+while the plugin downloads its two components, a body read keeps no bound (on the supported versions it
+fails after 60 s without a byte), and on 7.0 the gallery fallback runs unwatched (its .NET has no byte
+counter); the installer logs both. The 140 s that one run's downloads may take end both all the same,
+except a body read on 7.0: there a download that stops half way is waited for, with the install lock
+held. No such host was measured.
 
 Full text -- what each leg proves and how the scripts stay cross-platform -- is in
 [docs/platform-support.md](docs/platform-support.md).

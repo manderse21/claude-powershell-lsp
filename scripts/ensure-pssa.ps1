@@ -1,6 +1,9 @@
 #Requires -Version 5.1
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
+# No progress display (dispatch 000322, owner ruling FU7-RC2, option P): no one sees an installer's, and on
+# Windows PowerShell 5.1 drawing it took most of a download's time and most of an extraction's.
+$ProgressPreference = 'SilentlyContinue'
 
 # ensure-pssa.ps1 -- idempotent vendor of a PINNED PSScriptAnalyzer (PSSA) into
 # CLAUDE_PLUGIN_DATA/modules. PSES emits only parser errors without PSSA on its
@@ -183,8 +186,10 @@ try {
     # it has waited 60 s for its response, or 60 s for the next byte of its body, and then takes the
     # path this script already has for its failure: a mirror miss falls through to the next layer, a
     # failed attempt to the next attempt and then to the gallery fallback, which is bounded where it
-    # runs. Three stalled attempts and their retry sleeps take 186 s, longer than another installer's
-    # 180 s lock wait (review F2 of dispatch 000320; the retries are unchanged). The request lines are
+    # runs, except that an attempt which used its whole bound is not tried again (dispatch 000322,
+    # ruling FU7-RC2): the fallback comes next. Three stalled attempts and their retry sleeps took
+    # 186 s, longer than another installer's 180 s lock wait (review F2 of dispatch 000320), and the
+    # deadline below now bounds the whole acquisition as well. The request lines are
     # unchanged: the bound reaches them as default parameter values, and on Windows PowerShell 5.1 as
     # a per-read timeout set where each request is created (see scripts/lib/lsp-common.ps1). A line is
     # logged only when the body reads cannot be bounded (5.1 without the creator, or PowerShell 7.0 to
@@ -193,6 +198,18 @@ try {
     $stallNote = Enable-AcquisitionReadBound
     if (-not [string]::IsNullOrEmpty($stallNote)) { Write-Log ('acquisition stall bound: ' + $stallNote) }
 
+    # ACQUISITION DEADLINE (dispatch 000322, owner ruling FU7-R1, amended by FU7-RC2). The block below is
+    # this run's whole acquisition -- mirror, bundle, cache, the download's three attempts and their sleeps,
+    # the gallery fallback -- and it has 140 s from its first request. At the deadline it is stopped where it
+    # stands (scripts/lib/lsp-common.ps1 lists what a stop cannot reach) and fails into the catch at the end
+    # of this method like a failed download: no further attempt or source, then the existing loud failure,
+    # whose exit lets the lock go inside another installer's 180 s wait. A download attempt that stays
+    # silent for its whole bound is not tried again (below), so behind it the gallery fallback is reached,
+    # with what is left of the 140 s. Each request keeps its own bound, above. The lines inside the block
+    # keep their bytes and indentation. It has a scope of its own, so its last line hands back what the rest
+    # of this method reads; $trying names the source for the failure's message (see scripts/lib/lsp-common.ps1).
+    $trying = @{ Now = 'the mirror or bundle' }
+    $acquired = Invoke-WithinAcquisitionDeadline -Trying $trying -Action {
     # SOURCE LAYERING (dispatch 000244): mirror -> bundle -> [the existing 000049 cache ->
     # download]. This EXTENDS the 000049 pattern rather than replacing it: the cache and its
     # bounded retry keep their exact behavior and simply become the innermost layer, reached
@@ -204,6 +221,7 @@ try {
     # gate below), and the pin stays the ONLY trust root.
     $artifactName = Get-PinnedArtifactFileName -Component 'pssa' -Version $PssaVersion
     $sourced = Resolve-PinnedArtifactSource -FileName $artifactName -Destination $nupkg
+    $trying.Now = 'the cache'
     foreach ($note in $sourced.Notes) { Write-Log ('artifact-source: ' + $note) }
     if ($sourced.Resolved) {
         $sourceLayer = $sourced.Layer
@@ -236,10 +254,21 @@ try {
     # gallery-fallback layer. Backoff: 2s, then 4s (last attempt does not sleep). The Gallery is
     # never contacted on a cache hit.
     if (-not $sourced.Resolved -and -not $fromCache) {
+        $trying.Now = 'the direct download'
         $sourceLayer = 'download'
         $downloaded = $false
         $lastDownloadError = ''
+        # ONE EXCEPTION to the retries (dispatch 000322, owner ruling FU7-RC2, option N): an attempt that used
+        # its whole stall bound -- it ran for the bound (Get-AcquisitionStallMs) and a timeout ended it
+        # (Test-AcquisitionStallTimeout) -- is not tried again, and the gallery fallback comes next. The retries
+        # are for 000047's transient refusals, which come back at once; a route that stayed silent for the bound
+        # stays silent, and two more attempts and their sleeps would spend the deadline before the fallback is
+        # reached. Any other failure, a quicker one or one that ends late another way (on PowerShell 7 a
+        # connection cut after a minute of receiving; Windows PowerShell 5.1 takes such a cut for a finished
+        # download, which the pin check then refuses), is retried as before. The log line after the loop still
+        # says "after 3 attempts" (that line is unchanged); the attempt lines before it say how many were made.
         for ($attempt = 1; $attempt -le 3; $attempt++) {
+            $attemptClock = [System.Diagnostics.Stopwatch]::StartNew()
             try {
                 Invoke-WebRequest -Uri $url -OutFile $nupkg -UseBasicParsing -UserAgent $PssaUserAgent
                 $downloaded = $true
@@ -247,6 +276,7 @@ try {
             } catch {
                 $lastDownloadError = $_.Exception.Message
                 Write-Log ('verified .nupkg download attempt ' + $attempt + ' of 3 failed: ' + $lastDownloadError)
+                if ($attemptClock.ElapsedMilliseconds -ge ((Get-AcquisitionStallMs) - 1000) -and (Test-AcquisitionStallTimeout -Exception $_.Exception)) { break }
                 if ($attempt -lt 3) { Start-Sleep -Seconds ($attempt * 2) }
             }
         }
@@ -266,6 +296,7 @@ try {
             # which stops it once this process has received no byte for 60 s and throws; the catch at
             # the end of this method takes that like any failed fallback. The two lines inside the block
             # keep their bytes and indentation.
+            $trying.Now = 'the gallery fallback'
             $stallNote = Initialize-AcquisitionNetTypes
             if (-not [string]::IsNullOrEmpty($stallNote)) { Write-Log ('gallery fallback runs without its stall bound: ' + $stallNote) }
             Invoke-WithinAcquisitionStallBound -Action {
@@ -282,6 +313,10 @@ try {
             Write-Log ('gallery fallback staged ' + $galleryNupkg.Name + '; the pin is still verified before use.')
         }
     }
+    [pscustomobject]@{ SourceLayer = $sourceLayer; CachedNupkg = $cachedNupkg }
+    }
+    $sourceLayer = $acquired.SourceLayer
+    $cachedNupkg = $acquired.CachedNupkg
 
     # VERIFY: the pin gate runs on the .nupkg REGARDLESS of source (cache hit OR fresh download),
     # byte-for-byte identically (invariant 1). A poisoned/stale CACHE entry fails here exactly like a
