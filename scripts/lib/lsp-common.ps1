@@ -4181,9 +4181,9 @@ function Invoke-WithinAcquisitionStallBound {
 # the process ending lets the lock go. Each request keeps its own bound; whichever comes first ends it.
 #
 # THE NUMBERS (ruling FU7-R2): the deadline, plus the longest hold measured after acquisition ends (pin
-# check, extraction, swap, marker: 37 s on Windows PowerShell 5.1, 9 s on PowerShell 7, on a machine that
-# other programs kept busy), plus 15 s, must stay within the 180 s wait (Get-InstallLockWaitMs). They come
-# to 172 s: raising the deadline, or adding work after acquisition, spends the 8 s that are left.
+# check, extraction, swap, marker: 37 s on Windows PowerShell 5.1, 9 s on PowerShell 7, on a machine whose
+# processors were 86 % busy on average), plus 15 s, must stay within the 180 s wait (Get-InstallLockWaitMs).
+# They come to 172 s: raising the deadline, or adding work after acquisition, spends the 8 s that are left.
 #
 # WHAT IT COSTS, by the ruling (measured, dispatch 000322 and its review). A download that keeps receiving
 # but needs more than 120 s is now cut off, in every session; before, it finished, and an installer waiting
@@ -4238,8 +4238,9 @@ function Invoke-WithinAcquisitionDeadline {
     # pipeline that is started after it: if the deadline falls while Invoke-WithinAcquisitionStallBound sets
     # up the gallery fallback (some 50 ms, once a run, while it opens its watcher's runspace), Save-Package
     # runs on to its own 60 s bound, or for as long as it keeps receiving (the successor run's review of
-    # dispatch 000322, F2: with a 400 ms deadline 26 and 23 of 69 stops in that window were lost on 5.1 and
-    # 7.6, and none of 60 with a web request in its place; put to the owner).
+    # dispatch 000322, F2: of 69 runs per host whose 400 ms deadline fell 2 to 70 ms after that wrapper was
+    # called, 26 on 5.1 and 23 on 7.6 lost the stop, and none of 60 with a web request in its place; put to
+    # the owner).
     #
     # TWO EDGES that no block meets today (the same review, F8): an error that does not stop the block
     # (-ErrorAction Continue) is written again after it, which under the installers' Stop preference throws
