@@ -3914,7 +3914,8 @@ function Remove-InstallStagingLeftover {
 #     HttpWebRequest.ReadWriteTimeout, so a read waits .NET Framework's 300 s, and a pipeline stop
 #     does not interrupt a read in progress. Enable-AcquisitionReadBound registers a WebRequest creator
 #     for the http and https schemes in the installer's process that sets ReadWriteTimeout to the bound
-#     on each request it creates; everything else about the request is the default creator's.
+#     on each request it creates; everything else about the request is the default creator's. It also
+#     remembers the requests it made, so that the acquisition deadline (below) can abort one.
 #   * Save-Package has no timeout or stall setting, and no progress to read: its .nupkg is written
 #     whole or in a few large pieces, so a download whose pauses never reach 40 s left its file
 #     unchanged for 95 to 121 s. Invoke-WithinAcquisitionStallBound runs it in a nested pipeline of
@@ -3928,12 +3929,10 @@ function Remove-InstallStagingLeftover {
 #     block, say -- restarts the clock and keeps the bound from firing on 5.1. Nothing does today: in a
 #     stalled Save-Package the counters stayed flat for the whole bound (measured).
 #
-# What the bound does NOT do (review F2 of dispatch 000320, measured): a waiter's lock wait (180 s) is
-# shorter than three stalled PSScriptAnalyzer download attempts (3 x 60 s plus the 2 s and 4 s retry
-# sleeps, 186 s), so when that download stalls persistently the installer waiting on the lock still
-# fails, as before the bound; the hold now ends by itself (about 190 s, 249 s with a stalled
-# fallback, five bounds with a stalled mirror too). The retries and the lock wait are frozen by the
-# charter; changing either is the owner's ruling.
+# What the bound does NOT do (review F2 of dispatch 000320, measured): bound the run as a whole. Three
+# stalled PSScriptAnalyzer download attempts and their 2 s and 4 s retry sleeps are 186 s, longer than
+# the 180 s another installer waits for the lock, and a download that keeps receiving has no limit at
+# all. The acquisition deadline below is for that.
 
 function Get-AcquisitionStallMs {
     # THE stall bound on one acquisition request: 60 seconds without a byte received (owner ruling
@@ -3964,11 +3963,13 @@ function Get-AcquisitionNetSource {
     if ($Edition -eq 'Desktop') {
         return @'
 using System;
+using System.Collections.Generic;
 using System.Net;
 using System.Runtime.InteropServices;
 namespace PowerShellLsp.Acquisition {
     public sealed class ReadBoundWebRequestCreate : IWebRequestCreate {
         private static readonly object Gate = new object();
+        private static readonly List<HttpWebRequest> Made = new List<HttpWebRequest>();
         private static bool registered;
         private readonly int readMs;
         public ReadBoundWebRequestCreate(int readMs) { this.readMs = readMs; }
@@ -3976,7 +3977,13 @@ namespace PowerShellLsp.Acquisition {
             WebRequest request = WebRequest.CreateDefault(uri);
             HttpWebRequest http = request as HttpWebRequest;
             if (http != null) { http.ReadWriteTimeout = this.readMs; }
+            if (http != null) { lock (Gate) { Made.Add(http); } }
             return request;
+        }
+        public static void AbortRequests() {
+            HttpWebRequest[] made;
+            lock (Gate) { made = Made.ToArray(); }
+            foreach (HttpWebRequest request in made) { try { request.Abort(); } catch (Exception) { } }
         }
         public static bool Register(int readMs) {
             lock (Gate) {
@@ -4162,6 +4169,121 @@ function Invoke-WithinAcquisitionStallBound {
     }
     foreach ($stallError in $stallErrors) { Write-Error -ErrorRecord $stallError }
     return $stallOut
+}
+
+# --- acquisition deadline (dispatch 000322, leg FU7) -------------------------
+# The bound above ends one request; nothing ended the run of them. With every PSScriptAnalyzer source
+# silent, one installer held its lock for about 250 s (310 s with a silent mirror before them), and an
+# installer waiting for that lock failed at its 180 s, naming it (review F2 of dispatch 000320,
+# measured again at this dispatch's base on both hosts). Owner ruling FU7-R1 gives ONE installer run's
+# WHOLE acquisition -- every source, every request, the sleeps between them -- one deadline, 120 s from
+# its first request. At the deadline it is stopped and fails the way that installer already fails, and
+# the process ending lets the lock go. Each request keeps its own bound; whichever comes first ends it.
+#
+# THE NUMBERS (ruling FU7-R2): the deadline, plus the longest hold measured after acquisition ends (pin
+# check, extraction, swap, marker: about 11 s on Windows PowerShell 5.1, 5 s on PowerShell 7), plus 15 s,
+# must stay within the 180 s wait (Get-InstallLockWaitMs). Raising the deadline, or adding work after
+# acquisition, spends that room.
+#
+# WHAT IT COSTS, by the ruling (measured, dispatch 000322 and its review). A download that keeps receiving
+# but needs more than 120 s is now cut off, in every session; before, it finished, and an installer waiting
+# for it failed only when the whole hold outlasted its 180 s. When the direct PSScriptAnalyzer download is
+# silent on every attempt, the deadline falls in the second one, so its third and the gallery fallback are
+# never reached: where only that fallback works, an install that used to succeed after about 200 s no
+# longer does. And a bundle behind a mirror that drips is not tried. WHAT IT LEAVES: the deadline is one
+# run's. Where the sources of several installers on one data root all stay silent, each may hold the lock
+# for its own 120 s, and a third one can still reach its 180 s. The order of the sources and what is
+# verified before use do not change.
+
+function Get-AcquisitionDeadlineMs {
+    # THE deadline on the whole acquisition of one installer run: 120 seconds from its first request
+    # (owner ruling FU7-R1). A constant, not a knob, like Get-InstallLockWaitMs.
+    return 120000
+}
+
+function Invoke-WithinAcquisitionDeadline {
+    # Run $Action -- one installer run's whole acquisition, its lines left byte-identical inside the block --
+    # and stop it $DeadlineMs after it started, whatever it is doing then. Returns what the block hands back.
+    # The stop is thrown as a TimeoutException naming the deadline, which the installer's existing catch
+    # takes like any failed download; any other failure of the block is rethrown as raised. $Trying is for
+    # that message: a table whose Now the block keeps at the source it is trying, so that the failure names
+    # it (a slow mirror and a slow download are different things to fix).
+    #
+    # THE BLOCK HAS A SCOPE OF ITS OWN. It reads the installer's variables and functions, and what it assigns
+    # stays inside it, so its last line hands back what the installer reads after it. The locals below are
+    # prefixed 'deadline': the block reads its caller's variables through this function's scope, and a local
+    # of the same name would shadow one of them. $Trying does so on purpose: it is the caller's own table,
+    # under the name the installers give it, so a block that sets $trying.Now must be given -Trying.
+    #
+    # HOW (measured on Windows PowerShell 5.1 and PowerShell 7.6, dispatch 000322). The block runs in a
+    # nested pipeline of the CURRENT runspace, where every command and variable resolves as it would
+    # inline, and a watcher on a runspace of its own stops that pipeline at the deadline, together with
+    # one nested inside it (the gallery fallback's, in Invoke-WithinAcquisitionStallBound). A stopped
+    # block ends where it stands: no catch of its own runs, so no further attempt or source is tried. The
+    # stop interrupts the wait for a response, Save-Package and a retry sleep on both hosts, and a read of
+    # a response body on PowerShell 7.6. Windows PowerShell 5.1's web cmdlet stays in a body read until the
+    # read returns, so while the stop has not gone through, the watcher also aborts the requests the
+    # read-bound creator has made (Enable-AcquisitionReadBound).
+    #
+    # WHAT IT CANNOT INTERRUPT is a call that answers neither: a body read on PowerShell 7.0 to 7.3, or on
+    # 5.1 where the creator could not be registered (the installer logs both), and a file copy from a
+    # bundle or cache directory on storage that is slow or hangs. There the block ends only when that call
+    # returns, and then it has failed, even if the call brought the artifact.
+    param(
+        [Parameter(Mandatory = $true)][scriptblock]$Action,
+        [AllowNull()][hashtable]$Trying = $null,
+        [int]$DeadlineMs = 0
+    )
+    if ($DeadlineMs -le 0) { $DeadlineMs = Get-AcquisitionDeadlineMs }
+    $deadlineState = [hashtable]::Synchronized(@{ Fired = $false })
+    $deadlineDone = New-Object -TypeName System.Threading.ManualResetEventSlim -ArgumentList $false
+    $deadlineAbort = 'PowerShellLsp.Acquisition.ReadBoundWebRequestCreate' -as [type]
+    $deadlineNested = [PowerShell]::Create([System.Management.Automation.RunspaceMode]::CurrentRunspace)
+    [void]$deadlineNested.AddScript('param($deadlineAction) & $deadlineAction').AddArgument($Action)
+    $deadlineWatchRs = [runspacefactory]::CreateRunspace()
+    $deadlineWatchRs.Open()
+    $deadlineWatch = [PowerShell]::Create()
+    $deadlineWatch.Runspace = $deadlineWatchRs
+    [void]$deadlineWatch.AddScript({
+            param($Nested, $State, $Done, $DeadlineMs, $Abort)
+            if ($Done.Wait([int]$DeadlineMs)) { return }
+            $State.Fired = $true
+            $stopping = $Nested.BeginStop($null, $null)
+            while (-not $stopping.AsyncWaitHandle.WaitOne(250)) {
+                if ($null -ne $Abort) { $Abort::AbortRequests() }
+            }
+        }).AddArgument($deadlineNested).AddArgument($deadlineState).AddArgument($deadlineDone).AddArgument($DeadlineMs).AddArgument($deadlineAbort)
+    $deadlineHandle = $deadlineWatch.BeginInvoke()
+    $deadlineFailure = $null
+    $deadlineOut = $null
+    try {
+        $deadlineOut = $deadlineNested.Invoke()
+    } catch {
+        $deadlineFailure = $_.Exception
+    } finally {
+        $deadlineDone.Set()
+        try { [void]$deadlineWatch.EndInvoke($deadlineHandle) } catch { }
+        $deadlineWatch.Dispose()
+        $deadlineWatchRs.Dispose()
+        $deadlineDone.Dispose()
+    }
+    $deadlineCompleted = ($deadlineNested.InvocationStateInfo.State -eq [System.Management.Automation.PSInvocationState]::Completed)
+    $deadlineErrors = @($deadlineNested.Streams.Error)
+    $deadlineNested.Dispose()
+    if ($deadlineState.Fired -and -not $deadlineCompleted) {
+        $deadlineWhile = ''
+        if ($null -ne $Trying) { $deadlineWhile = ' while trying ' + [string]$Trying['Now'] }
+        throw (New-Object -TypeName System.TimeoutException -ArgumentList ('acquisition did not finish within ' +
+                [int]($DeadlineMs / 1000) + ' s of its first request; it was stopped' + $deadlineWhile +
+                ', and no further attempt or source was tried'))
+    }
+    if ($null -ne $deadlineFailure) {
+        while ($deadlineFailure -is [System.Management.Automation.MethodInvocationException] -and
+            $null -ne $deadlineFailure.InnerException) { $deadlineFailure = $deadlineFailure.InnerException }
+        throw $deadlineFailure
+    }
+    foreach ($deadlineError in $deadlineErrors) { Write-Error -ErrorRecord $deadlineError }
+    return $deadlineOut
 }
 
 function ConvertTo-ProcessArgumentString {

@@ -30,6 +30,52 @@ A pin bump that changes observable diagnostics behavior ships as a MINOR; a pure
 security/patch re-pin with no behavior change ships as a PATCH.
 
 ## [Unreleased]
+PATCH: **An installer waiting for the install lock no longer fails behind another one whose downloads stall: all that
+one installer run downloads now has one deadline, 120 seconds from its first request** (dispatch 000322, leg FU7 --
+review finding F2 of leg FU4, dispatch 000320, by ruling FU4-RC1, option (c); owner rulings FU7-R1 to FU7-R4). This is
+the case that the entry of leg FU4, below, leaves for the owner. That leg ended each stalled request after 60 s, but an
+installer makes its requests one after another: with every PSScriptAnalyzer source silent the first installer held the
+lock for about 250 s, or 310 s with a silent mirror in front, and the one waiting for it failed at 181 s with exit 1,
+naming the lock (measured again at the base on Windows PowerShell 5.1 and PowerShell 7). A download that kept
+receiving, however slowly, had no limit at all. Both installers now run their whole acquisition -- mirror, bundle,
+cache, every attempt of the download and the sleeps between them, the gallery fallback -- under one deadline, 120 s
+from the first request (FU7-R1). At the deadline it is stopped where it stands, no further attempt or source is tried,
+and the installer fails the way it already did: its log names the deadline and the source it was trying, its stderr
+line and exit 1 are the existing ones, and the lock goes with the process. With the same arrangement the first
+installer now ends after about 122 s, and the waiter, having waited about 119 s, installs, on both hosts. Each request
+keeps its own 60 s bound; whichever comes first ends it. The acquisition runs in a nested pipeline of the installer's
+own runspace, which a watcher stops. On both hosts the stop reaches the wait for a response, Save-Package and a retry
+sleep, and on PowerShell 7.6 a read of a response body; Windows PowerShell 5.1's web cmdlet stays in a body read until
+that read returns, so there the watcher also aborts the request, which the WebRequest creator of leg FU4 now remembers.
+What answers to neither still ends only by itself and holds the lock until then: a body read on PowerShell 7.0 to 7.3,
+and a file copy from a bundle or cache directory on storage that is slow or hangs; a copy that comes to its end after
+the deadline has failed too, where the run used to install. The deadline fits inside the lock's 180 s wait (FU7-R2):
+the longest a normal install held the lock after its acquisition was about 11 s on Windows PowerShell 5.1 and 5 s on
+PowerShell 7 (five runs of each installer per host, at the base and with this change), and 120, 11 and 15 s are 146 s.
+**What it costs**, by the ruling, and measured. A download that needs more than 120 s fails however steadily it
+receives, and fails again in every session; before, it finished, and so did an installer waiting for it whenever the
+lock was free again within its 180 s, that is behind a download of up to about 170 s. The 20.5 MB PSES archive needs at
+least 171 kB/s and the 14.7 MB PSScriptAnalyzer package 122 kB/s, and more where a silent mirror or a stalled attempt
+came first. On Windows PowerShell 5.1 either takes 15 to 35 s on a fast link, nearly all of it the web cmdlet's
+progress display, which on a starved machine can use the 120 s up by itself. A nearer mirror is a way out of a slow
+link, the offline bundle on local storage of both. When the direct PSScriptAnalyzer download connects and stays silent
+on every attempt, the deadline falls in the second one, so the gallery fallback is never reached: where only that route
+works, an install that succeeded after about 200 s no longer does. A bundle behind a mirror that keeps sending too
+slowly is not tried either. And the deadline is one run's: where the sources of several installers on one data root all
+stay silent, each may hold the lock for 120 s, and a third one can still reach its 180 s. Pins, hashes, URLs, source
+layers, retries and their order are unchanged line for line, as are the lock, its wait and the 60 s bound.
+`tests/PowerShellLsp.InstallLock.Tests.ps1` gains one Describe beside FU4's (`-FullNameFilter '*FU7 deadline*'`, 10
+cases): every PSScriptAnalyzer request stalled; a download of each component, and a mirror, that keeps receiving but
+never finishes; what the installers rely on in the wrapper; a stalled body read; the two numbers; and three controls,
+which pass at the base too -- a download of each component that takes 90 s is not cut off and installs, and a stalled
+gallery fallback is still stopped by its own bound. One of FU4's ten cases had to change: it stalls the download's
+first attempt and then the fallback, 126 s in all, which no longer fits in one run, so it now expects the deadline;
+what it showed of the fallback's own bound, the last of those controls shows. **`README.md` states the supported
+PowerShell 7 floor, 7.4.6** (FU7-R3, from ruling FU4-RC3): the pinned PSScriptAnalyzer 1.25.0 refuses to load below it;
+on PowerShell 7.0 to 7.3 a body read keeps no bound, and on 7.0 the gallery fallback has the deadline but not its own
+60 s bound; the installer logs both. Documentation only. `docs/DEV_NOTES.md` says where the gallery fallback is no
+longer reached. No knob, status token, CLI flag or exit code is added.
+
 PATCH: **Four timing-sensitive tests no longer depend on how fast the host is; two more are left as they were, with
 their causes recorded** (dispatch 000321, leg FU6; owner rulings FU6-R1 to FU6-R3; the follow-up that ruling FU4-RC6
 of dispatch 000320 asked for). Tests and their fixtures only: nothing under `scripts/` changes, and no assertion,
