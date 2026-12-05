@@ -263,9 +263,10 @@ try {
         # (Test-AcquisitionStallTimeout) -- is not tried again, and the gallery fallback comes next. The retries
         # are for 000047's transient refusals, which come back at once; a route that stayed silent for the bound
         # stays silent, and two more attempts and their sleeps would spend the deadline before the fallback is
-        # reached. Any other failure, a quicker one or one that ends late another way (a connection cut after a
-        # minute of receiving), is retried as before. The log line after the loop still says "after 3 attempts"
-        # (that line is unchanged); the attempt lines before it say how many were made.
+        # reached. Any other failure, a quicker one or one that ends late another way (on PowerShell 7 a
+        # connection cut after a minute of receiving; Windows PowerShell 5.1 takes such a cut for a finished
+        # download, which the pin check then refuses), is retried as before. The log line after the loop still
+        # says "after 3 attempts" (that line is unchanged); the attempt lines before it say how many were made.
         for ($attempt = 1; $attempt -le 3; $attempt++) {
             $attemptClock = [System.Diagnostics.Stopwatch]::StartNew()
             try {

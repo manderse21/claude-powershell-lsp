@@ -4210,9 +4210,10 @@ function Test-AcquisitionStallTimeout {
     # Did a web request fail because a timeout ended it -- the way FU4's stall bound ends one? (Dispatch 000322, owner ruling FU7-RC2,
     # option N: ensure-pssa.ps1 does not try the direct download again after an attempt that used its whole bound, and only then.)
     # $true when the exception, or one it wraps, is a TimeoutException (PowerShell 7.1 and later: the wait for a response, under a
-    # TaskCanceledException, and a read of the body, under an AggregateException) or a WebException whose Status is Timeout (Windows
-    # PowerShell 5.1, both waits); $false for any other failure: a refusal, an HTTP error, a connection that ends early. Measured on both
-    # hosts in the leg's correction round. By type, never by message, which is localized. On PowerShell 7.0 (.NET Core 3.1) a timeout
+    # TaskCanceledException; from 7.4 on also a read of the body, which has a bound only there, under an AggregateException) or a
+    # WebException whose Status is Timeout (Windows PowerShell 5.1, both waits); $false for any other failure: a refusal, an HTTP error, a
+    # connection that ends early. Measured on Windows PowerShell 5.1 and PowerShell 7.6 in the leg's correction round. By type, never by
+    # message, which is localized. On PowerShell 7.0 (.NET Core 3.1) a timeout
     # wraps no TimeoutException, so this says $false there and the retries stay as they were (no such host measured).
     param([AllowNull()][System.Exception]$Exception)
     $pending = New-Object System.Collections.Queue

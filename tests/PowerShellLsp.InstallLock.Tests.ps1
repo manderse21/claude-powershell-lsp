@@ -1336,7 +1336,7 @@ Describe 'FU7 deadline: the whole acquisition ends 140 s after its first request
             $slow[$w.C] = @($one, $two, $three)
         }
         $crumb = @(, (New-Object byte[] 1000))
-        $cut = @(foreach ($i in 1..14) { , (New-Object byte[] 1000) })
+        $cut = @(foreach ($i in 1..13) { , (New-Object byte[] 1000) })
 
         # THE CASES. A is the installer whose acquisition is too slow (or, in the controls, not); B, where there is one,
         # starts once A's first request has arrived -- A holds the lock then -- and has the offline bundle.
@@ -1349,7 +1349,8 @@ Describe 'FU7 deadline: the whole acquisition ends 140 s after its first request
             [pscustomobject]@{ Name = 'pses-slow'; Component = 'pses'; Via = 'Server'; Waiter = $false; Ep = (New-Fu7Endpoint -Kind 'body' -Pieces $slow['pses'] -GapMs 45000) },
             [pscustomobject]@{ Name = 'pssa-slow'; Component = 'pssa'; Via = 'Server'; Waiter = $false; Ep = (New-Fu7Endpoint -Kind 'body' -Pieces $slow['pssa'] -GapMs 45000) }
         )
-        # A download that keeps receiving, a piece every 5 s, and is cut after 65 s: a late failure that is no timeout. Windows PowerShell
+        # A download that keeps receiving, a piece every 5 s, and is cut after 60 s: a late failure that is no timeout, while the attempt
+        # has run for its bound (so its second attempt fails some 15 s before the deadline, which stops the third). Windows PowerShell
         # 5.1's web cmdlet takes a body cut short for a finished one, so the case runs on PowerShell only.
         if ($PSVersionTable.PSEdition -eq 'Core') {
             $script:Fu7Cases += [pscustomobject]@{ Name = 'pssa-reset'; Component = 'pssa'; Via = 'Server'; Waiter = $false; Ep = (New-Fu7Endpoint -Kind 'body' -Pieces $cut -GapMs 5000 -Reset) }
