@@ -4181,8 +4181,8 @@ function Invoke-WithinAcquisitionStallBound {
 # the process ending lets the lock go. Each request keeps its own bound; whichever comes first ends it.
 #
 # THE NUMBERS (ruling FU7-R2): the deadline, plus the longest hold measured after acquisition ends (pin
-# check, extraction, swap, marker: 37 s on Windows PowerShell 5.1, 9 s on PowerShell 7, on a machine whose
-# processors were 86 % busy on average), plus 15 s, must stay within the 180 s wait (Get-InstallLockWaitMs).
+# check, extraction, swap, marker: 37 s on Windows PowerShell 5.1, 10 s on PowerShell 7, on a machine whose
+# processors were 85 % busy on average), plus 15 s, must stay within the 180 s wait (Get-InstallLockWaitMs).
 # They come to 172 s: raising the deadline, or adding work after acquisition, spends the 8 s that are left.
 #
 # WHAT IT COSTS, by the ruling (measured, dispatch 000322 and its review). A download that keeps receiving
