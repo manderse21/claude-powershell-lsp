@@ -196,13 +196,13 @@ try {
     $stallNote = Enable-AcquisitionReadBound
     if (-not [string]::IsNullOrEmpty($stallNote)) { Write-Log ('acquisition stall bound: ' + $stallNote) }
 
-    # ACQUISITION DEADLINE (dispatch 000322, owner ruling FU7-R1). The block below is this run's whole
-    # acquisition -- mirror, bundle, cache, the download's three attempts and their sleeps, the gallery
-    # fallback -- and it has 120 s from its first request. At the deadline it is stopped where it stands
-    # (scripts/lib/lsp-common.ps1 lists what a stop cannot reach) and fails into the catch at the end of
-    # this method like a failed download: no further attempt or source, then the existing loud failure,
+    # ACQUISITION DEADLINE (dispatch 000322, owner ruling FU7-R1, amended by FU7-RC2). The block below is
+    # this run's whole acquisition -- mirror, bundle, cache, the download's three attempts and their sleeps,
+    # the gallery fallback -- and it has 140 s from its first request. At the deadline it is stopped where it
+    # stands (scripts/lib/lsp-common.ps1 lists what a stop cannot reach) and fails into the catch at the end
+    # of this method like a failed download: no further attempt or source, then the existing loud failure,
     # whose exit lets the lock go inside another installer's 180 s wait. So a download that is silent on
-    # every attempt uses the time up in its second one and never falls through to the gallery fallback.
+    # every attempt uses the time up in its third one and never falls through to the gallery fallback.
     # Each request keeps its own bound, above. The lines inside the block keep their bytes and indentation.
     # It has a scope of its own, so its last line hands back what the rest of this method reads; $trying
     # names the source for the failure's message (see scripts/lib/lsp-common.ps1).

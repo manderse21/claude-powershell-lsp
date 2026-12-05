@@ -4175,34 +4175,34 @@ function Invoke-WithinAcquisitionStallBound {
 # The bound above ends one request; nothing ended the run of them. With every PSScriptAnalyzer source
 # silent, one installer held its lock for about 250 s (310 s with a silent mirror before them), and an
 # installer waiting for that lock failed at its 180 s, naming it (review F2 of dispatch 000320,
-# measured again at this dispatch's base on both hosts). Owner ruling FU7-R1 gives ONE installer run's
-# WHOLE acquisition -- every source, every request, the sleeps between them -- one deadline, 120 s from
-# its first request. At the deadline it is stopped and fails the way that installer already fails, and
-# the process ending lets the lock go. Each request keeps its own bound; whichever comes first ends it.
-# Both installers also draw no progress display (ruling FU7-RC2, option P): on Windows PowerShell 5.1
-# drawing it was most of a download's time and most of an extraction's, which the deadline and the
-# lock's wait would otherwise have to hold.
+# measured again at this dispatch's base on both hosts). Owner ruling FU7-R1, as amended by ruling
+# FU7-RC2, gives ONE installer run's WHOLE acquisition -- every source, every request, the sleeps between
+# them -- one deadline, 140 s from its first request (FU7-R1 had 120 s). At the deadline it is stopped and
+# fails the way that installer already fails, and the process ending lets the lock go. Each request keeps
+# its own bound; whichever comes first ends it. Both installers also draw no progress display (ruling
+# FU7-RC2, option P): on Windows PowerShell 5.1 drawing it was most of a download's time and most of an
+# extraction's, which the deadline and the lock's wait would otherwise have to hold.
 #
 # THE NUMBERS (ruling FU7-R2): the deadline, plus the longest hold measured after acquisition ends (pin
 # check, extraction, swap, marker: 18 s on Windows PowerShell 5.1 with the progress display off, measured
 # on a scratch copy by the successor run of dispatch 000322; 10 s on PowerShell 7), plus 15 s, must stay
-# within the 180 s wait (Get-InstallLockWaitMs). They come to 153 s: raising the deadline, or adding work
-# after acquisition, spends the 27 s that are left.
+# within the 180 s wait (Get-InstallLockWaitMs). They come to 173 s: raising the deadline, or adding work
+# after acquisition, spends the 7 s that are left.
 #
-# WHAT IT COSTS, by the ruling (measured, dispatch 000322 and its review). A download that keeps receiving
-# but needs more than 120 s is now cut off, in every session; before, it finished, and an installer waiting
+# WHAT IT COSTS, by the rulings (measured, dispatch 000322 and its review). A download that keeps receiving
+# but needs more than 140 s is now cut off, in every session; before, it finished, and an installer waiting
 # for it failed only when the whole hold outlasted its 180 s. When the direct PSScriptAnalyzer download is
-# silent on every attempt, the deadline falls in the second one, so its third and the gallery fallback are
-# never reached: where only that fallback works, an install that used to succeed after about 200 s no
-# longer does. And a bundle behind a mirror that drips is not tried. WHAT IT LEAVES: the deadline is one
-# run's. Where the sources of several installers on one data root all stay silent, each may hold the lock
-# for its own 120 s, and a third one can still reach its 180 s. The order of the sources and what is
-# verified before use do not change.
+# silent on every attempt, the deadline falls in the third one, so the gallery fallback is never reached:
+# where only that fallback works, an install that used to succeed after about 200 s no longer does. And a
+# bundle behind a mirror that drips is not tried. WHAT IT LEAVES: the deadline is one run's. Where the
+# sources of several installers on one data root all stay silent, each may hold the lock for its own 140 s,
+# and a third one can still reach its 180 s. The order of the sources and what is verified before use do
+# not change.
 
 function Get-AcquisitionDeadlineMs {
-    # THE deadline on the whole acquisition of one installer run: 120 seconds from its first request
-    # (owner ruling FU7-R1). A constant, not a knob, like Get-InstallLockWaitMs.
-    return 120000
+    # THE deadline on the whole acquisition of one installer run: 140 seconds from its first request
+    # (owner ruling FU7-R1, amended by FU7-RC2). A constant, not a knob, like Get-InstallLockWaitMs.
+    return 140000
 }
 
 function Invoke-WithinAcquisitionDeadline {

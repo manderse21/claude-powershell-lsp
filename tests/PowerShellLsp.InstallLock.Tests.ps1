@@ -649,12 +649,11 @@ Describe 'ER4 lock-control: with the marker present the lock is never created or
 # first one's request has reached its endpoint -- so it starts while the first holds the lock. Every
 # case and control runs at once, so the file pays the 60 s bound about twice, not once per case.
 #
-# THE FALLBACK CASE, SINCE DISPATCH 000322. It stalls the download's FIRST attempt (the next two are
-# answered 502 at once) and then the fallback: 60 s, 6 s of retry sleeps and 60 s more. Ruling FU7-R1 of
-# that dispatch ends a run's whole acquisition 120 s after its first request, so the fallback is now
-# stopped by that deadline, some 6 s before its own bound, and the case's last three assertions say so.
-# What they showed before -- the fallback stopped by its own bound -- is shown by the FU7 Describe below,
-# where every attempt is refused at once; so is the case this one leaves out, every attempt stalled.
+# WHAT THE FALLBACK CASE DOES NOT SHOW. It stalls only the download's FIRST attempt (the next two are
+# answered 502 at once), so the first installer releases the lock after about two bounds. When all three
+# attempts stall, they and the retry sleeps take 186 s, longer than the waiter's 180 s, and the waiter
+# still fails -- review F2 of dispatch 000320, measured there and left to the owner (the retries and the
+# lock wait are unchanged by this leg).
 #
 # RED AT THE BASE: this file, copied into the base tree and run there, fails the four lock cases (the
 # first installer never returns; the second fails at its 180 s) and the two stalled-read cases (no
@@ -1030,7 +1029,7 @@ Describe 'FU4 stall-bound: a request that receives nothing for 60 s fails its ow
         @(Get-Er4InstallProblem -Component 'pses' -DataRoot $k.Root) | Should -BeNullOrEmpty
     }
 
-    It 'the stalled PSScriptAnalyzer download times out at the bound, its gallery fallback is stopped at the deadline, the existing loud failure follows and releases the lock; the waiter installs' {
+    It 'the stalled PSScriptAnalyzer download times out at the bound, its gallery fallback is stopped at the bound, the existing loud failure follows and releases the lock; the waiter installs' {
         $k = @($script:Fu4Cases | Where-Object { $_.Name -eq 'pssa-fallback' })[0]
         $k.Ep.PluginConnects | Should -BeGreaterOrEqual 1 -Because 'the download''s first attempt must have reached the scripted proxy'
         $k.A.Killed | Should -BeFalse -Because 'the stalled installer must end by itself (at the base it never does)'
@@ -1041,9 +1040,9 @@ Describe 'FU4 stall-bound: a request that receives nothing for 60 s fails its ow
         $first | Should -BeGreaterOrEqual ($script:Fu4BoundSec - 1) -Because 'the first attempt waits the bound'
         $first | Should -BeLessOrEqual ($script:Fu4BoundSec + $script:Fu4MarginSec)
         $k.Ep.NuGetConnects | Should -BeGreaterOrEqual 1 -Because 'the gallery fallback must have reached the scripted proxy'
-        $whole = Get-Fu4GapSec -Lines $k.Log -From '^vendoring PSScriptAnalyzer ' -To '^verified \.nupkg method failed \(download/expand\): acquisition did not finish within 120 s of its first request; it was stopped while trying the gallery fallback, '
-        $whole | Should -BeGreaterOrEqual 119 -Because 'the fallback is stopped at the deadline of the whole acquisition, not before'
-        $whole | Should -BeLessOrEqual (120 + $script:Fu4MarginSec)
+        $fallback = Get-Fu4GapSec -Lines $k.Log -From 'trying the gallery fallback' -To '^verified \.nupkg method failed \(download/expand\): no byte received for 60 s'
+        $fallback | Should -BeGreaterOrEqual ($script:Fu4BoundSec - 1) -Because 'the fallback is stopped at the bound, not before'
+        $fallback | Should -BeLessOrEqual ($script:Fu4BoundSec + $script:Fu4MarginSec)
         $k.B.Killed | Should -BeFalse
         $k.B.ExitCode | Should -Be 0 -Because ('the waiter installs once the lock is released; stderr: ' + $k.B.StdErr)
         $log = (@($k.Log) | ForEach-Object { $_.Text }) -join "`n"
@@ -1100,15 +1099,16 @@ Describe 'FU4 stall-bound: a request that receives nothing for 60 s fails its ow
 
 # ------------------------------------------------------------------------------------------------------
 # FU7 -- one deadline for the whole acquisition, inside the lock's wait (dispatch 000322; review F2 of
-# dispatch 000320; owner rulings FU7-R1 and FU7-R2). Above, each request ends by itself. A run of them did
-# not end in time: with every PSScriptAnalyzer request stalled the first installer held the lock for 250 s
-# and the one waiting for it failed at its 180 s -- as it did behind a download that kept receiving too
-# slowly, which had no limit at all. The whole acquisition of one installer run now has 120 s from its first
-# request; then it is stopped and the installer takes its existing failure path, which lets the lock go.
+# dispatch 000320; owner rulings FU7-R1 and FU7-R2, and FU7-RC2, which amended FU7-R1's 120 s to 140 s).
+# Above, each request ends by itself. A run of them did not end in time: with every PSScriptAnalyzer request
+# stalled the first installer held the lock for 250 s and the one waiting for it failed at its 180 s -- as it
+# did behind a download that kept receiving too slowly, which had no limit at all. The whole acquisition of
+# one installer run now has 140 s from its first request; then it is stopped and the installer takes its
+# existing failure path, which lets the lock go.
 #
 # HOW. As above: loopback endpoints in THIS process, the shipped installers as real child processes, the
 # second one started the moment the first one's request arrives, and everything at once, so the file pays
-# the 120 s once. Two arrangements are new. A PROXY THAT REFUSES the download's CONNECTs and holds
+# the 140 s once. Two arrangements are new. A PROXY THAT REFUSES the download's CONNECTs and holds
 # Save-Package's takes the installer to its gallery fallback within seconds. And a PLAIN HTTP SERVER stands
 # in for the download's host, so that a body can arrive in pieces at chosen times (the installers' own hosts
 # answer over TLS only): a driver runs the installer, unchanged, with '&', and defines a function for the web
@@ -1117,16 +1117,20 @@ Describe 'FU4 stall-bound: a request that receives nothing for 60 s fails its ow
 # these bytes take as long as the host is slow. Everything else, the default parameter values included, is the
 # installer's.
 #
+# FU4'S FALLBACK CASE, above, is as dispatch 000320 left it, byte for byte (ruling FU7-RC2): with the deadline
+# at 140 s its two stalls and their sleeps fit in one run again. Its header's last paragraph tells of the time
+# before this deadline: when every attempt stalls, the waiter now installs (the first case below).
+#
 # RED AT THE BASE: this file, copied into the base tree (57a4c92) and run there, fails the cases the
 # deadline exists for (every request stalled; a download that keeps receiving too slowly, per component; a
 # mirror that does) and the ones that ask the library for it. The three CONTROLs pass there too.
 # ------------------------------------------------------------------------------------------------------
 
-Describe 'FU7 deadline: the whole acquisition ends 120 s after its first request, and the installer waiting on the lock proceeds (dispatch 000322)' {
+Describe 'FU7 deadline: the whole acquisition ends 140 s after its first request, and the installer waiting on the lock proceeds (dispatch 000322)' {
     BeforeAll {
         # The numbers, spelled here rather than read from the library, so this file runs -- and fails for the
         # right reason -- in the base tree, which has no deadline. The margin is what a loaded host may add.
-        $script:Fu7DeadlineSec = 120
+        $script:Fu7DeadlineSec = 140
         $script:Fu7BoundSec = 60
         $script:Fu7MarginSec = 20
         $script:Fu7Endpoints = New-Object System.Collections.ArrayList
@@ -1443,12 +1447,12 @@ Describe 'FU7 deadline: the whole acquisition ends 120 s after its first request
         foreach ($ep in @($script:Fu7Endpoints)) { try { $ep.Listener.Stop() } catch { $ep = $null } }
     }
 
-    It 'the deadline is 120 s, and leaves 60 s of another installer''s 180 s lock wait for what an install does after its acquisition' {
+    It 'the deadline is 140 s, and leaves 40 s of another installer''s 180 s lock wait for what an install does after its acquisition' {
         Get-AcquisitionDeadlineMs | Should -Be ($script:Fu7DeadlineSec * 1000)
         # Ruling FU7-R2: the deadline, plus the longest hold measured after acquisition, plus 15 s, is within the wait. With the
         # installers' progress display off (ruling FU7-RC2, option P) that hold was 18 s in dispatch 000322 (Windows PowerShell
         # 5.1, on a busy machine, measured on a scratch copy). This pins the two constants against each other.
-        (Get-InstallLockWaitMs) - (Get-AcquisitionDeadlineMs) | Should -BeGreaterOrEqual 60000
+        (Get-InstallLockWaitMs) - (Get-AcquisitionDeadlineMs) | Should -BeGreaterOrEqual 40000
     }
 
     It 'with every PSScriptAnalyzer request stalled, the first installer is stopped at the deadline, fails its existing loud way and releases the lock; the waiter installs' {
@@ -1456,14 +1460,14 @@ Describe 'FU7 deadline: the whole acquisition ends 120 s after its first request
         ($null -ne $k.B) | Should -BeTrue -Because 'the waiter must have started while the first installer held the lock'
         $k.B.Killed | Should -BeFalse
         $k.B.ExitCode | Should -Be 0 -Because ('the waiter must not reach its 180 s lock bound (at the base it does); stderr: ' + $k.B.StdErr)
-        $k.Ep.Accepted | Should -Be 2 -Because 'the second attempt must have been in flight at the deadline, and nothing may be tried after it'
+        $k.Ep.Accepted | Should -Be 3 -Because 'the third attempt must have been in flight at the deadline, and nothing may be tried after it'
         $k.A.Killed | Should -BeFalse -Because 'the first installer must end by itself'
         $k.A.ExitCode | Should -Be 1 -Because 'it ends in the existing exit 1'
         $k.A.StdErr | Should -Match 'ensure-pssa: failed to vendor PSScriptAnalyzer '
         $first = Get-Fu7GapSec -Lines $k.Log -From '^vendoring PSScriptAnalyzer ' -To '^verified \.nupkg download attempt 1 of 3 failed: '
         $first | Should -BeGreaterOrEqual ($script:Fu7BoundSec - 1) -Because 'the first attempt keeps its own bound'
         $first | Should -BeLessOrEqual ($script:Fu7BoundSec + $script:Fu7MarginSec)
-        $whole = Get-Fu7GapSec -Lines $k.Log -From '^vendoring PSScriptAnalyzer ' -To '^verified \.nupkg method failed \(download/expand\): acquisition did not finish within 120 s of its first request; it was stopped while trying the direct download, '
+        $whole = Get-Fu7GapSec -Lines $k.Log -From '^vendoring PSScriptAnalyzer ' -To '^verified \.nupkg method failed \(download/expand\): acquisition did not finish within 140 s of its first request; it was stopped while trying the direct download, '
         $whole | Should -BeGreaterOrEqual ($script:Fu7DeadlineSec - 1) -Because 'the acquisition is stopped at the deadline, not before'
         $whole | Should -BeLessOrEqual ($script:Fu7DeadlineSec + $script:Fu7MarginSec) -Because 'and not after it'
         $log = (@($k.Log) | ForEach-Object { $_.Text }) -join "`n"
@@ -1475,8 +1479,8 @@ Describe 'FU7 deadline: the whole acquisition ends 120 s after its first request
     }
 
     It 'a <Component> download that keeps receiving but never finishes is stopped at the deadline, fails its existing loud way and releases the lock; the waiter installs' -ForEach @(
-        @{ Component = 'pses'; Name = 'pses-trickle'; Start = '^Bootstrapping PSES '; Stop = '^PSES bootstrap FAILED: acquisition did not finish within 120 s of its first request; it was stopped while trying the direct download, '; Err = 'ensure-pses: PSES bootstrap failed for .*stopped while trying the direct download'; Done = 'PSES bootstrap complete \(source: bundle\)' },
-        @{ Component = 'pssa'; Name = 'pssa-trickle'; Start = '^vendoring PSScriptAnalyzer '; Stop = '^verified \.nupkg method failed \(download/expand\): acquisition did not finish within 120 s of its first request; it was stopped while trying the direct download, '; Err = 'ensure-pssa: failed to vendor PSScriptAnalyzer '; Done = 'vendored at .*\(source: bundle\)' }
+        @{ Component = 'pses'; Name = 'pses-trickle'; Start = '^Bootstrapping PSES '; Stop = '^PSES bootstrap FAILED: acquisition did not finish within 140 s of its first request; it was stopped while trying the direct download, '; Err = 'ensure-pses: PSES bootstrap failed for .*stopped while trying the direct download'; Done = 'PSES bootstrap complete \(source: bundle\)' },
+        @{ Component = 'pssa'; Name = 'pssa-trickle'; Start = '^vendoring PSScriptAnalyzer '; Stop = '^verified \.nupkg method failed \(download/expand\): acquisition did not finish within 140 s of its first request; it was stopped while trying the direct download, '; Err = 'ensure-pssa: failed to vendor PSScriptAnalyzer '; Done = 'vendored at .*\(source: bundle\)' }
     ) {
         $k = @($script:Fu7Cases | Where-Object { $_.Name -eq $Name })[0]
         ($null -ne $k.B) | Should -BeTrue -Because 'the waiter must have started while the first installer held the lock'
@@ -1506,7 +1510,7 @@ Describe 'FU7 deadline: the whole acquisition ends 120 s after its first request
         $k.Ep.Accepted | Should -Be 1 -Because 'the mirror is asked once'
         $k.Ep.Sent | Should -BeGreaterOrEqual 3 -Because 'the mirror must have kept sending, a piece every 35 s'
         $k.A.StdErr | Should -Match 'ensure-pses: PSES bootstrap failed for .*stopped while trying the mirror or bundle'
-        $whole = Get-Fu7GapSec -Lines $k.Log -From '^Bootstrapping PSES ' -To '^PSES bootstrap FAILED: acquisition did not finish within 120 s of its first request; it was stopped while trying the mirror or bundle, '
+        $whole = Get-Fu7GapSec -Lines $k.Log -From '^Bootstrapping PSES ' -To '^PSES bootstrap FAILED: acquisition did not finish within 140 s of its first request; it was stopped while trying the mirror or bundle, '
         $whole | Should -BeGreaterOrEqual ($script:Fu7DeadlineSec - 1)
         $whole | Should -BeLessOrEqual ($script:Fu7DeadlineSec + $script:Fu7MarginSec)
         ((@($k.Log) | ForEach-Object { $_.Text }) -join "`n") | Should -Not -Match 'resolved from bundle'
@@ -1554,8 +1558,8 @@ Describe 'FU7 deadline: the whole acquisition ends 120 s after its first request
     }
 
     It 'CONTROL: a gallery fallback that stalls is still stopped by its own 60 s bound when the deadline is further off; the waiter installs' {
-        # The assertions dispatch 000320 made of its fallback case, where the download's first attempt stalled too: with the
-        # deadline those two stalls no longer fit in one run (see that case, above), so here every attempt is refused at once.
+        # The assertions dispatch 000320 made of its fallback case, which stalls the download's first attempt too and, with the
+        # deadline at 140 s (ruling FU7-RC2), makes them again; here every attempt is refused at once, so the deadline is further off.
         $k = @($script:Fu7Cases | Where-Object { $_.Name -eq 'pssa-fallback' })[0]
         $k.Ep.Refused | Should -BeGreaterOrEqual 3 -Because 'the download''s three attempts must have been refused'
         $k.Ep.NuGetConnects | Should -BeGreaterOrEqual 1 -Because 'the gallery fallback must have reached the proxy'

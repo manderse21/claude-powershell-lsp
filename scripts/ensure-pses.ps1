@@ -118,13 +118,13 @@ try {
     $stallNote = Enable-AcquisitionReadBound
     if (-not [string]::IsNullOrEmpty($stallNote)) { try { Write-Log ('acquisition stall bound: ' + $stallNote) } catch { } }
 
-    # ACQUISITION DEADLINE (dispatch 000322, owner ruling FU7-R1). The block below is this run's whole
-    # acquisition, and it has 120 s from its first request. At the deadline it is stopped where it stands
-    # (scripts/lib/lsp-common.ps1 lists what a stop cannot reach) and fails into the loud failure at the end
-    # of this script like a failed download; the exit there lets the lock go, inside another installer's
-    # 180 s wait. Each request keeps its own bound, above. The lines inside the block keep their bytes and
-    # indentation. It has a scope of its own, so its last line hands back what the rest of this script
-    # reads; $trying names the source for the failure's message (see scripts/lib/lsp-common.ps1).
+    # ACQUISITION DEADLINE (dispatch 000322, owner ruling FU7-R1, amended by FU7-RC2). The block below is
+    # this run's whole acquisition, and it has 140 s from its first request. At the deadline it is stopped
+    # where it stands (scripts/lib/lsp-common.ps1 lists what a stop cannot reach) and fails into the loud
+    # failure at the end of this script like a failed download; the exit there lets the lock go, inside
+    # another installer's 180 s wait. Each request keeps its own bound, above. The lines inside the block
+    # keep their bytes and indentation. It has a scope of its own, so its last line hands back what the rest
+    # of this script reads; $trying names the source for the failure's message (see scripts/lib/lsp-common.ps1).
     $trying = @{ Now = 'the mirror or bundle' }
     $acquired = Invoke-WithinAcquisitionDeadline -Trying $trying -Action {
     # SOURCE LAYERING (dispatch 000244): mirror -> bundle -> this script's own download. The
