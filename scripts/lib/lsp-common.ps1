@@ -4076,9 +4076,9 @@ function Enable-AcquisitionReadBound {
     # THIS process (registration cannot be undone, which suits an installer process). PowerShell 7.4 and
     # later: nothing to do, OperationTimeoutSeconds bounds the reads. PowerShell 7.0 to 7.3: the read is
     # left unbounded, and this says so for the log. That is a choice (review F13 of dispatch 000320):
-    # there is no per-read setting, per the 7.4 release notes a stop did not interrupt a hung read before
-    # 7.4, and the charter's child-process fork was not taken for hosts below what PSScriptAnalyzer
-    # 1.25.0 itself needs (7.4.6). No 7.0 to 7.3 host was measured.
+    # there is no per-read setting, on 7.0 a stop does not interrupt a read that hangs (from 7.1 on it
+    # does: see Invoke-WithinAcquisitionDeadline), and the charter's child-process fork was not taken for
+    # hosts below what PSScriptAnalyzer 1.25.0 itself needs (7.4.6). No 7.0 to 7.3 host was measured.
     # Returns '' when the reads are bounded, else why not.
     if ($PSVersionTable.PSEdition -eq 'Core') {
         $web = Get-Command -Name 'Invoke-WebRequest' -CommandType Cmdlet -ErrorAction SilentlyContinue
@@ -4225,10 +4225,13 @@ function Invoke-WithinAcquisitionDeadline {
     # read returns, so while the stop has not gone through, the watcher also aborts the requests the
     # read-bound creator has made (Enable-AcquisitionReadBound).
     #
-    # WHAT IT CANNOT INTERRUPT is a call that answers neither: a body read on PowerShell 7.0 to 7.3, or on
-    # 5.1 where the creator could not be registered (the installer logs both), and a file copy from a
-    # bundle or cache directory on storage that is slow or hangs. There the block ends only when that call
-    # returns, and then it has failed, even if the call brought the artifact.
+    # WHAT IT CANNOT INTERRUPT is a call that answers neither: a body read on PowerShell 7.0, or on 5.1
+    # where the creator could not be registered (the installer logs that such a read keeps no bound), and
+    # a file copy from a bundle or cache directory on storage that is slow or hangs. There the block ends
+    # only when that call returns, and then it has failed, even if the call brought the artifact. On
+    # PowerShell 7.1 to 7.3, which have no bound on one read either, the stop does reach it: the web cmdlet
+    # waits for its copy to the file on a token that a stop cancels, where 7.0 makes a read that takes none.
+    # That is read from PowerShell's source (StreamHelper.cs, v7.0.0 to v7.3.12); no such host was measured.
     param(
         [Parameter(Mandatory = $true)][scriptblock]$Action,
         [AllowNull()][hashtable]$Trying = $null,
