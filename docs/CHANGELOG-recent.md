@@ -67,18 +67,19 @@ with every source silent the first installer now ends after about 125 s at the f
 with a silent mirror in front, and the waiter installs, on both hosts; and behind a direct download that connects and
 stays silent, a working fallback is reached and installs (after about 77 s, where the deadline's first form, 120 s,
 failed after about 126 s and the base installed after 203 to 211 s). Any other failure is retried as before: a quicker
-one, such as the transient refusals the retries are for, or one that comes late another way, such as a connection cut
-after a minute of receiving. The log line before the fallback still says "after 3 attempts". **The installers draw no
-progress display** (option P, one line each): on Windows PowerShell 5.1 it was nearly all of a download's time -- ten
-normal PSES downloads took 60 to 156 s at full link speed on a busy machine, against 2 to 3.5 s in five with this change
--- and most of an extraction's. **The gallery fallback's wrapper hands its pipeline to the deadline's watcher** (option
-W), inside its own try, so that a stop there still disposes what it set up: a deadline that fell in the 50 ms or so in
-which that wrapper set up its own watcher missed the fallback, which then ran to its own 60 s bound or for as long as it
-kept receiving (26 and 23 of 69 such runs per host in the review, and 54 and 49 of 69 on the same machine under more
-load); now none of 69 do, on either host. The acquisition runs in a nested pipeline of the installer's own runspace,
-which a watcher stops. On both hosts the stop reaches the wait for a response, Save-Package and a retry sleep, and on
-PowerShell 7.6 a read of a response body; Windows PowerShell 5.1's web cmdlet stays in a body read until that read
-returns, so there the watcher also aborts the request, which the WebRequest creator of leg FU4 now remembers. What
+one, such as the transient refusals the retries are for, or one that comes late another way, such as, on PowerShell 7, a
+connection cut after a minute of receiving (Windows PowerShell 5.1 takes such a cut for a finished download, which the
+pin check then refuses, as before). The log line before the fallback still says "after 3 attempts". **The installers
+draw no progress display** (option P, one line each): on Windows PowerShell 5.1 it was nearly all of a download's time
+-- ten normal PSES downloads took 60 to 156 s at full link speed on a busy machine, against 2 to 3.5 s in five with this
+change -- and most of an extraction's. **The gallery fallback's wrapper hands its pipeline to the deadline's watcher**
+(option W), inside its own try, so that a stop there still disposes what it set up: a deadline that fell in the 50 ms or
+so in which that wrapper set up its own watcher missed the fallback, which then ran to its own 60 s bound or for as long
+as it kept receiving (26 and 23 of 69 such runs per host in the review, and 54 and 49 of 69 on the same machine under
+more load); now none of 69 do, on either host. The acquisition runs in a nested pipeline of the installer's own
+runspace, which a watcher stops. On both hosts the stop reaches the wait for a response, Save-Package and a retry sleep,
+and on PowerShell 7.6 a read of a response body; Windows PowerShell 5.1's web cmdlet stays in a body read until that
+read returns, so there the watcher also aborts the request, which the WebRequest creator of leg FU4 now remembers. What
 answers to neither still ends only by itself and holds the lock until then: a body read on PowerShell 7.0 (by
 PowerShell's source a stop reaches one from 7.1 on; no host of 7.0 to 7.3 was measured), and a file copy from a bundle
 or cache directory on storage that is slow or hangs. A run whose only source is such a copy and that needs longer than
@@ -101,13 +102,13 @@ download, then stopped at the deadline); a download of each component, and a mir
 finishes; what the installers rely on in the wrapper; a stalled body read; a deadline that falls while the fallback's
 wrapper sets up its watcher (24 runs, none of which may leave a runspace open); the failures option N tells apart (a
 response that never comes and a body that stops are timeouts; a cut, an HTTP error and a refusal are not); the two
-numbers; and four controls, which pass at the base too -- a download of each component that takes 90 s is not cut off
-and installs, a stalled gallery fallback is still stopped by its own bound, and on PowerShell 7 a direct download cut
-after a minute of receiving is tried again. FU4's ten cases, its fallback case among them, and ER4's lock tests are as
-they were. **`README.md` states the supported PowerShell 7 floor, 7.4.6** (FU7-R3, from ruling FU4-RC3): the pinned
-PSScriptAnalyzer 1.25.0 refuses to load below it; on PowerShell 7.0 to 7.3 a body read keeps no bound of its own, and on
-7.0 the gallery fallback has the deadline but not its own 60 s bound; the installer logs both. Documentation only. No
-knob, status token, CLI flag or exit code is added.
+numbers; and four controls, which pass at the base too (the cut download there by way of the gallery fallback, over the
+network) -- a download of each component that takes 90 s is not cut off and installs, a stalled gallery fallback is
+still stopped by its own bound, and on PowerShell 7 a direct download cut after a minute of receiving is tried again.
+FU4's ten cases, its fallback case among them, and ER4's lock tests are as they were. **`README.md` states the supported
+PowerShell 7 floor, 7.4.6** (FU7-R3, from ruling FU4-RC3): the pinned PSScriptAnalyzer 1.25.0 refuses to load below it;
+on PowerShell 7.0 to 7.3 a body read keeps no bound of its own, and on 7.0 the gallery fallback has the deadline but not
+its own 60 s bound; the installer logs both. Documentation only. No knob, status token, CLI flag or exit code is added.
 
 PATCH: **Four timing-sensitive tests no longer depend on how fast the host is; two more are left as they were, with
 their causes recorded** (dispatch 000321, leg FU6; owner rulings FU6-R1 to FU6-R3; the follow-up that ruling FU4-RC6
