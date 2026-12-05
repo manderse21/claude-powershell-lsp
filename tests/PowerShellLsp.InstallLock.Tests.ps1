@@ -1118,8 +1118,9 @@ Describe 'FU4 stall-bound: a request that receives nothing for 60 s fails its ow
 # installer's.
 #
 # FU4'S FALLBACK CASE, above, is as dispatch 000320 left it, byte for byte (ruling FU7-RC2): with the deadline
-# at 140 s its two stalls and their sleeps fit in one run again. Its header's last paragraph tells of the time
-# before this deadline: when every attempt stalls, the waiter now installs (the first case below).
+# at 140 s its stall, the fallback's and what lies between fit in one run again. Its header's last paragraph
+# tells of the time before this dispatch: a download attempt that stalls is no longer tried again (FU7-RC2,
+# option N), and when every source is silent the waiter now installs (the first case below).
 #
 # RED AT THE BASE: this file, copied into the base tree (57a4c92) and run there, fails the cases the
 # deadline exists for (every request stalled; a download that keeps receiving too slowly, per component; a
@@ -1243,7 +1244,8 @@ Describe 'FU7 deadline: the whole acquisition ends 140 s after its first request
         function script:Start-Fu7Installer {
             # A shipped installer against $DataRoot. -Bundle: it has the offline bundle. -Proxy: its requests go through
             # a loopback proxy. -Server: they go to a loopback HTTP server, under the driver. -Mirror: it also has a mirror,
-            # whose name is never resolved, since the driver sends that request to the server too.
+            # whose name is never resolved, since the driver sends that request to the server too, and a proxy is asked
+            # for it by name.
             param([string]$Component, [string]$DataRoot, [switch]$Bundle, [switch]$Mirror, [string]$Proxy = '', [string]$Server = '')
             $envs = @{ CLAUDE_PLUGIN_DATA = $DataRoot }
             if ($Mirror) { $envs['POWERSHELL_LSP_ARTIFACT_MIRROR_BASE'] = 'https://mirror.invalid/psls' }
@@ -1333,7 +1335,7 @@ Describe 'FU7 deadline: the whole acquisition ends 140 s after its first request
         # THE CASES. A is the installer whose acquisition is too slow (or, in the controls, not); B, where there is one,
         # starts once A's first request has arrived -- A holds the lock then -- and has the offline bundle.
         $script:Fu7Cases = @(
-            [pscustomobject]@{ Name = 'pssa-stalled'; Component = 'pssa'; Via = 'Proxy'; Waiter = $true; Ep = (New-Fu7Endpoint -Kind 'hold') },
+            [pscustomobject]@{ Name = 'pssa-stalled'; Component = 'pssa'; Via = 'ProxyMirror'; Waiter = $true; Ep = (New-Fu7Endpoint -Kind 'hold') },
             [pscustomobject]@{ Name = 'pses-trickle'; Component = 'pses'; Via = 'Server'; Waiter = $true; Ep = (New-Fu7Endpoint -Kind 'body' -Pieces $crumb -GapMs 35000 -Endless) },
             [pscustomobject]@{ Name = 'pssa-trickle'; Component = 'pssa'; Via = 'Server'; Waiter = $true; Ep = (New-Fu7Endpoint -Kind 'body' -Pieces $crumb -GapMs 35000 -Endless) },
             [pscustomobject]@{ Name = 'pses-mirror'; Component = 'pses'; Via = 'Mirror'; Waiter = $false; Ep = (New-Fu7Endpoint -Kind 'body' -Pieces $crumb -GapMs 35000 -Endless) },
@@ -1413,6 +1415,7 @@ Describe 'FU7 deadline: the whole acquisition ends 140 s after its first request
         foreach ($k in $script:Fu7Cases) {
             $to = 'http://127.0.0.1:' + $k.Ep.Port
             if ($k.Via -eq 'Proxy') { $k.A = Start-Fu7Installer -Component $k.Component -DataRoot $k.Root -Proxy $to }
+            elseif ($k.Via -eq 'ProxyMirror') { $k.A = Start-Fu7Installer -Component $k.Component -DataRoot $k.Root -Proxy $to -Mirror }
             elseif ($k.Via -eq 'Mirror') { $k.A = Start-Fu7Installer -Component $k.Component -DataRoot $k.Root -Server ($to + '/x') -Mirror -Bundle }
             else { $k.A = Start-Fu7Installer -Component $k.Component -DataRoot $k.Root -Server ($to + '/x') }
         }
@@ -1455,24 +1458,31 @@ Describe 'FU7 deadline: the whole acquisition ends 140 s after its first request
         (Get-InstallLockWaitMs) - (Get-AcquisitionDeadlineMs) | Should -BeGreaterOrEqual 40000
     }
 
-    It 'with every PSScriptAnalyzer request stalled, the first installer is stopped at the deadline, fails its existing loud way and releases the lock; the waiter installs' {
+    It 'with every PSScriptAnalyzer request stalled -- a mirror, the download and the gallery fallback -- the stalled download is not tried again, the fallback is reached and stopped at the deadline, the first installer fails its existing loud way and releases the lock; the waiter installs' {
+        # Review F2 of dispatch 000320 with a silent mirror in front: the mirror's 60 s, the download's first attempt's 60 s and,
+        # since ruling FU7-RC2 (option N), no second attempt -- the gallery fallback comes next, and the deadline stops it.
         $k = @($script:Fu7Cases | Where-Object { $_.Name -eq 'pssa-stalled' })[0]
         ($null -ne $k.B) | Should -BeTrue -Because 'the waiter must have started while the first installer held the lock'
         $k.B.Killed | Should -BeFalse
         $k.B.ExitCode | Should -Be 0 -Because ('the waiter must not reach its 180 s lock bound (at the base it does); stderr: ' + $k.B.StdErr)
-        $k.Ep.Accepted | Should -Be 3 -Because 'the third attempt must have been in flight at the deadline, and nothing may be tried after it'
+        $k.Ep.Accepted | Should -BeGreaterOrEqual 3 -Because 'the mirror, the download and the gallery fallback must each have reached the silent proxy'
         $k.A.Killed | Should -BeFalse -Because 'the first installer must end by itself'
         $k.A.ExitCode | Should -Be 1 -Because 'it ends in the existing exit 1'
         $k.A.StdErr | Should -Match 'ensure-pssa: failed to vendor PSScriptAnalyzer '
-        $first = Get-Fu7GapSec -Lines $k.Log -From '^vendoring PSScriptAnalyzer ' -To '^verified \.nupkg download attempt 1 of 3 failed: '
+        $mirror = Get-Fu7GapSec -Lines $k.Log -From '^vendoring PSScriptAnalyzer ' -To '^artifact-source: mirror miss \('
+        $mirror | Should -BeGreaterOrEqual ($script:Fu7BoundSec - 1) -Because 'the mirror keeps its own bound'
+        $mirror | Should -BeLessOrEqual ($script:Fu7BoundSec + $script:Fu7MarginSec)
+        $first = Get-Fu7GapSec -Lines $k.Log -From '^artifact-source: mirror miss \(' -To '^verified \.nupkg download attempt 1 of 3 failed: '
         $first | Should -BeGreaterOrEqual ($script:Fu7BoundSec - 1) -Because 'the first attempt keeps its own bound'
         $first | Should -BeLessOrEqual ($script:Fu7BoundSec + $script:Fu7MarginSec)
-        $whole = Get-Fu7GapSec -Lines $k.Log -From '^vendoring PSScriptAnalyzer ' -To '^verified \.nupkg method failed \(download/expand\): acquisition did not finish within 140 s of its first request; it was stopped while trying the direct download, '
+        $next = Get-Fu7GapSec -Lines $k.Log -From '^verified \.nupkg download attempt 1 of 3 failed: ' -To 'trying the gallery fallback'
+        $next | Should -BeGreaterOrEqual 0 -Because 'the gallery fallback must be reached behind the silent download'
+        $next | Should -BeLessOrEqual 1.9 -Because 'and at once: an attempt that used its whole bound is neither slept on nor tried again'
+        $whole = Get-Fu7GapSec -Lines $k.Log -From '^vendoring PSScriptAnalyzer ' -To '^verified \.nupkg method failed \(download/expand\): acquisition did not finish within 140 s of its first request; it was stopped while trying the gallery fallback, '
         $whole | Should -BeGreaterOrEqual ($script:Fu7DeadlineSec - 1) -Because 'the acquisition is stopped at the deadline, not before'
         $whole | Should -BeLessOrEqual ($script:Fu7DeadlineSec + $script:Fu7MarginSec) -Because 'and not after it'
         $log = (@($k.Log) | ForEach-Object { $_.Text }) -join "`n"
-        $log | Should -Not -Match 'attempt 3 of 3 failed' -Because 'the stop ends the retry loop'
-        $log | Should -Not -Match 'trying the gallery fallback' -Because 'no further source is tried after the deadline'
+        $log | Should -Not -Match 'attempt 2 of 3' -Because 'the stalled download is not tried again'
         Get-Er4Count -Text $log -Pattern 'waited \d+ ms for install lock' | Should -Be 1
         Get-Er4Count -Text $log -Pattern 'vendored at .*\(source: bundle\)' | Should -Be 1
         @(Get-Er4InstallProblem -Component 'pssa' -DataRoot $k.Root) | Should -BeNullOrEmpty
@@ -1560,6 +1570,7 @@ Describe 'FU7 deadline: the whole acquisition ends 140 s after its first request
     It 'CONTROL: a gallery fallback that stalls is still stopped by its own 60 s bound when the deadline is further off; the waiter installs' {
         # The assertions dispatch 000320 made of its fallback case, which stalls the download's first attempt too and, with the
         # deadline at 140 s (ruling FU7-RC2), makes them again; here every attempt is refused at once, so the deadline is further off.
+        # A refusal comes back at once, so it is still tried again: option N of that ruling drops only the retry of a stalled attempt.
         $k = @($script:Fu7Cases | Where-Object { $_.Name -eq 'pssa-fallback' })[0]
         $k.Ep.Refused | Should -BeGreaterOrEqual 3 -Because 'the download''s three attempts must have been refused'
         $k.Ep.NuGetConnects | Should -BeGreaterOrEqual 1 -Because 'the gallery fallback must have reached the proxy'

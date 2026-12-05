@@ -3930,9 +3930,10 @@ function Remove-InstallStagingLeftover {
 #     stalled Save-Package the counters stayed flat for the whole bound (measured).
 #
 # What the bound does NOT do (review F2 of dispatch 000320, measured): bound the run as a whole. Three
-# stalled PSScriptAnalyzer download attempts and their 2 s and 4 s retry sleeps are 186 s, longer than
+# stalled PSScriptAnalyzer download attempts and their 2 s and 4 s retry sleeps took 186 s, longer than
 # the 180 s another installer waits for the lock, and a download that keeps receiving has no limit at
-# all. The acquisition deadline below is for that.
+# all. The acquisition deadline below is for that; and since dispatch 000322 an attempt that used its
+# whole bound is not tried again (ruling FU7-RC2, option N, in ensure-pssa.ps1).
 
 function Get-AcquisitionStallMs {
     # THE stall bound on one acquisition request: 60 seconds without a byte received (owner ruling
@@ -4191,13 +4192,13 @@ function Invoke-WithinAcquisitionStallBound {
 #
 # WHAT IT COSTS, by the rulings (measured, dispatch 000322 and its review). A download that keeps receiving
 # but needs more than 140 s is now cut off, in every session; before, it finished, and an installer waiting
-# for it failed only when the whole hold outlasted its 180 s. When the direct PSScriptAnalyzer download is
-# silent on every attempt, the deadline falls in the third one, so the gallery fallback is never reached:
-# where only that fallback works, an install that used to succeed after about 200 s no longer does. And a
-# bundle behind a mirror that drips is not tried. WHAT IT LEAVES: the deadline is one run's. Where the
-# sources of several installers on one data root all stay silent, each may hold the lock for its own 140 s,
-# and a third one can still reach its 180 s. The order of the sources and what is verified before use do
-# not change.
+# for it failed only when the whole hold outlasted its 180 s. When the direct PSScriptAnalyzer download
+# stays silent, it is not tried again (ruling FU7-RC2, option N), so the gallery fallback is reached with
+# what is left of the deadline: some 80 s, or some 20 s where a silent mirror came first too, and a
+# fallback that needs longer fails. And a bundle behind a mirror that drips is not tried. WHAT IT LEAVES:
+# the deadline is one run's. Where the sources of several installers on one data root all stay silent,
+# each may hold the lock for its own 140 s, and a third one can still reach its 180 s. The order of the
+# sources and what is verified before use do not change; the only retry dropped is the one named above.
 
 function Get-AcquisitionDeadlineMs {
     # THE deadline on the whole acquisition of one installer run: 140 seconds from its first request
