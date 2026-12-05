@@ -1355,7 +1355,10 @@ Describe 'FU7 deadline: the whole acquisition ends 140 s after its first request
         # loop unrun, and the message names what the block was trying last. 'stalled-body' (15 s, so that a busy test process
         # still serves it in time): the real web cmdlet, with the bound the installers give it, reading a body that stops after
         # 20000 bytes -- on Windows PowerShell 5.1 a pipeline stop does not interrupt that read, so this is the case that needs
-        # the request aborted. ($did is one object, changed by the block and read by the caller.)
+        # the request aborted. 'race' (0.4 s, 24 times): a block that calls Invoke-WithinAcquisitionStallBound 330 to 398 ms in,
+        # so that the deadline falls 2 to 70 ms after that call, while it sets up its own watcher; the wrapped call sleeps and
+        # its own bound is 10 s, so a run that takes 6 s or more has lost the stop (ruling FU7-RC2, option W). ($did is one
+        # object, changed by the block and read by the caller.)
         $ctlRoot = New-Er4Root -Tag 'f7ct'
         $ctlScript = Join-Path $ctlRoot 'deadline-control.ps1'
         Set-Content -LiteralPath $ctlScript -Encoding ascii -Value @(
@@ -1381,6 +1384,24 @@ Describe 'FU7 deadline: the whole acquisition ends 140 s after its first request
             '    $wrapped = ''''',
             '    try { Invoke-WithinAcquisitionDeadline -DeadlineMs 60000 -Action { Get-Item -LiteralPath (Join-Path $PSScriptRoot ''absent'') } } catch { $wrapped = $_.Exception.GetType().Name + '': '' + $_.Exception.Message }',
             '    $seen += ''; a failure '' + $(if ($inline -ceq $wrapped -and $inline) { ''as inline'' } else { ''differs: '' + $wrapped })',
+            '}',
+            'if ($Mode -eq ''race'') {',
+            '    $why = Initialize-AcquisitionNetTypes',
+            '    $lost = @()',
+            '    $longest = 0L',
+            '    for ($i = 0; $i -lt 24; $i++) {',
+            '        $lead = 330 + [int][Math]::Floor($i * 68 / 23)',
+            '        $one = [System.Diagnostics.Stopwatch]::StartNew()',
+            '        try {',
+            '            $null = Invoke-WithinAcquisitionDeadline -DeadlineMs 400 -Action {',
+            '            [System.Threading.Thread]::Sleep($lead)',
+            '            Invoke-WithinAcquisitionStallBound -StallMs 10000 -Action { Start-Sleep -Seconds 60 }',
+            '            }',
+            '        } catch { $did.caught++ }',
+            '        if ($one.ElapsedMilliseconds -ge 6000) { $lost += $lead } elseif ($one.ElapsedMilliseconds -gt $longest) { $longest = $one.ElapsedMilliseconds }',
+            '    }',
+            '    ''RESULT|race|'' + $lost.Count + ''|'' + $longest + ''|'' + ($lost -join '' '') + ''|'' + $why',
+            '    exit 0',
             '}',
             '$sw = [System.Diagnostics.Stopwatch]::StartNew()',
             '$o = ''ended by itself''',
@@ -1408,6 +1429,7 @@ Describe 'FU7 deadline: the whole acquisition ends 140 s after its first request
         $stallEp = New-Fu7Endpoint -Kind 'body' -Pieces @((New-Object byte[] 20000), (New-Object byte[] 1000)) -GapMs 600000
         $script:Fu7Controls = @(
             [pscustomobject]@{ Name = 'rules'; Ep = $null; Run = (Start-Fu7Child -Script $ctlScript -ScriptArgs @('-Lib', $lib, '-Mode', 'rules') -TempDir (Join-Path $ctlRoot 'tmp-r')) },
+            [pscustomobject]@{ Name = 'race'; Ep = $null; Run = (Start-Fu7Child -Script $ctlScript -ScriptArgs @('-Lib', $lib, '-Mode', 'race') -TempDir (Join-Path $ctlRoot 'tmp-w')) },
             [pscustomobject]@{ Name = 'stalled-body'; Ep = $stallEp; Run = (Start-Fu7Child -Script $ctlScript -TempDir (Join-Path $ctlRoot 'tmp-b') `
                         -ScriptArgs @('-Lib', $lib, '-Mode', 'stalled-body', '-Url', ('http://127.0.0.1:' + $stallEp.Port + '/x'), '-OutFile', (Join-Path $ctlRoot 'body.bin'))) }
         )
@@ -1549,6 +1571,19 @@ Describe 'FU7 deadline: the whole acquisition ends 140 s after its first request
         [long]$f[2] | Should -BeGreaterOrEqual 14900 -Because 'not before the deadline'
         [long]$f[2] | Should -BeLessOrEqual 40000 -Because 'the stalled read would last 60 s by itself'
         $f[3] | Should -BeExactly 'caught 0, after 0'
+    }
+
+    It 'a stop that falls while the gallery fallback''s wrapper sets up its own watcher still stops what that wrapper runs -- 24 runs, each deadline falling 2 to 70 ms after the wrapper is called' {
+        # Ruling FU7-RC2, option W: Invoke-WithinAcquisitionStallBound hands its pipeline to the deadline's watcher. Without the
+        # handover the stop missed that pipeline in about a third of such runs (the successor run's review of dispatch 000322,
+        # F2), which then ran on to the wrapped call's own bound.
+        $c = @($script:Fu7Controls | Where-Object { $_.Name -eq 'race' })[0]
+        $c.Run.Killed | Should -BeFalse
+        $f = $c.Run.StdOut.Trim().Split('|')
+        $f.Count | Should -Be 6 -Because ('the library under test must have the deadline: ' + $c.Run.StdOut + $c.Run.StdErr)
+        $f[5] | Should -BeNullOrEmpty -Because 'the stall bound''s types must have been built, or the wrapper runs its block inline and this shows nothing'
+        $f[2] | Should -Be '0' -Because ('no stop may be lost (the leads, in ms, of the runs that lost it: ' + $f[4] + ')')
+        [long]$f[3] | Should -BeLessThan 6000 -Because 'every run is stopped soon after its deadline'
     }
 
     It 'CONTROL: a slow <Component> download that keeps receiving and finishes within the deadline -- 90 s, 45 s between pieces -- is not cut off and installs' -ForEach @(

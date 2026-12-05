@@ -4143,6 +4143,10 @@ function Invoke-WithinAcquisitionStallBound {
             }
         }).AddArgument($stallNested).AddArgument($stallCounter).AddArgument($stallState).AddArgument($StallMs).AddArgument($PollMs)
     $stallHandle = $stallWatch.BeginInvoke()
+    # Hand this pipeline to an acquisition deadline that this call runs inside, if there is one (dispatch 000322,
+    # ruling FU7-RC2, option W): a stop that falls while the lines above set up the watcher reaches it too.
+    $stallOuter = Get-Variable -Name deadlineState -ValueOnly -ErrorAction SilentlyContinue
+    if ($null -ne $stallOuter) { $stallOuter.Inner = $stallNested }
     $stallFailure = $null
     $stallOut = $null
     try {
@@ -4219,12 +4223,16 @@ function Invoke-WithinAcquisitionDeadline {
     # stays inside it, so its last line hands back what the installer reads after it. The locals below are
     # prefixed 'deadline': the block reads its caller's variables through this function's scope, and a local
     # of the same name would shadow one of them. $Trying does so on purpose: it is the caller's own table,
-    # under the name the installers give it, so a block that sets $trying.Now must be given -Trying.
+    # under the name the installers give it, so a block that sets $trying.Now must be given -Trying. And
+    # Invoke-WithinAcquisitionStallBound reads $deadlineState by that name, through the same scopes.
     #
     # HOW (measured on Windows PowerShell 5.1 and PowerShell 7.6, dispatch 000322). The block runs in a
     # nested pipeline of the CURRENT runspace, where every command and variable resolves as it would
     # inline, and a watcher on a runspace of its own stops that pipeline at the deadline, together with
-    # one already running inside it (the gallery fallback's, in Invoke-WithinAcquisitionStallBound). A stopped
+    # one already running inside it (the gallery fallback's, in Invoke-WithinAcquisitionStallBound). That
+    # wrapper also hands its pipeline to this watcher ($deadlineState.Inner; ruling FU7-RC2, option W), which
+    # stops it as well for as long as the stop has not gone through: a deadline that falls while the wrapper
+    # sets up its own watcher, before its pipeline runs, would otherwise not reach that pipeline. A stopped
     # block ends where it stands: no catch of its own runs, so no further attempt or source is tried. The
     # stop interrupts the wait for a response, Save-Package and a retry sleep on both hosts, and a read of
     # a response body on PowerShell 7.6. Windows PowerShell 5.1's web cmdlet stays in a body read until the
@@ -4237,13 +4245,11 @@ function Invoke-WithinAcquisitionDeadline {
     # and then it has failed, even if the call brought the artifact. On PowerShell 7.1 to 7.3, which have no
     # bound on one read either, the stop does reach it: the web cmdlet waits for its copy to the file on a
     # token that a stop cancels, where 7.0 makes a read that takes none. That is read from PowerShell's
-    # source (StreamHelper.cs, v7.0.0 to v7.3.12); no such host was measured. Nor does the stop reach a
-    # pipeline that is started after it: if the deadline falls while Invoke-WithinAcquisitionStallBound sets
-    # up the gallery fallback (some 50 ms, once a run, while it opens its watcher's runspace), Save-Package
-    # runs on to its own 60 s bound, or for as long as it keeps receiving (the successor run's review of
-    # dispatch 000322, F2: of 69 runs per host whose 400 ms deadline fell 2 to 70 ms after that wrapper was
-    # called, 26 on 5.1 and 23 on 7.6 lost the stop, and none of 60 with a web request in its place; put to
-    # the owner).
+    # source (StreamHelper.cs, v7.0.0 to v7.3.12); no such host was measured. (Before the handover above, a
+    # stop that fell while Invoke-WithinAcquisitionStallBound set up the gallery fallback, some 50 ms once a
+    # run, let Save-Package run on to its own 60 s bound or for as long as it kept receiving: of 69 runs per
+    # host whose 400 ms deadline fell 2 to 70 ms after that wrapper was called, 26 on 5.1 and 23 on 7.6 lost
+    # the stop -- the successor run's review of dispatch 000322, F2; with the handover, none.)
     #
     # TWO EDGES that no block meets today (the same review, F8): an error that does not stop the block
     # (-ErrorAction Continue) is written again after it, which under the installers' Stop preference throws
@@ -4255,7 +4261,7 @@ function Invoke-WithinAcquisitionDeadline {
         [int]$DeadlineMs = 0
     )
     if ($DeadlineMs -le 0) { $DeadlineMs = Get-AcquisitionDeadlineMs }
-    $deadlineState = [hashtable]::Synchronized(@{ Fired = $false })
+    $deadlineState = [hashtable]::Synchronized(@{ Fired = $false; Inner = $null })
     $deadlineDone = New-Object -TypeName System.Threading.ManualResetEventSlim -ArgumentList $false
     $deadlineAbort = 'PowerShellLsp.Acquisition.ReadBoundWebRequestCreate' -as [type]
     $deadlineNested = [PowerShell]::Create([System.Management.Automation.RunspaceMode]::CurrentRunspace)
@@ -4271,6 +4277,7 @@ function Invoke-WithinAcquisitionDeadline {
             $stopping = $Nested.BeginStop($null, $null)
             while (-not $stopping.AsyncWaitHandle.WaitOne(250)) {
                 if ($null -ne $Abort) { $Abort::AbortRequests() }
+                if ($null -ne $State.Inner) { try { [void]$State.Inner.BeginStop($null, $null) } catch { $State.Inner = $null } }
             }
         }).AddArgument($deadlineNested).AddArgument($deadlineState).AddArgument($deadlineDone).AddArgument($DeadlineMs).AddArgument($deadlineAbort)
     $deadlineHandle = $deadlineWatch.BeginInvoke()
