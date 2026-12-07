@@ -48,6 +48,42 @@ A pin bump that changes observable diagnostics behavior ships as a MINOR; a pure
 security/patch re-pin with no behavior change ships as a PATCH.
 
 ## [Unreleased]
+MINOR: **A scan below the repository's settings file is governed by it; with no repository root, a settings file above
+the scan root is named and a managed scan refuses it; and a file whose name holds `[`, `(`, `&` or a like character is
+analyzed and its prohibited suppressions re-surfaced like any other** (dispatch 000324, leg B1i -- the two
+certification routes of dispatch 000312, B1h; owner rulings REL1-R1 to REL1-R5). **Route 1.** A managed scan of
+`./src`, or of one file in it, never consulted the repository's root `PSScriptAnalyzerSettings.psd1`: the settings
+lookup stopped at the scan root, PSES ran its default rules, and the scan certified without the rules the repository
+declared (B1h's reproducer, run unchanged at the base: reproduced on Windows PowerShell 5.1 and PowerShell 7). The
+lookup now walks up from each analyzed file past the scan root to the repository root -- the nearest directory at or
+above the scan root that holds a `.git` entry, a directory or a file (REL1-R1) -- so such a scan runs the repository's
+rules and certifies; a settings file nearer the analyzed file, in the scan root or between it and the repository root,
+still wins. This is what the edit hook does in a Claude Code session whose working directory is the repository root
+(measured through the real hooks on both hosts: such a session resolves the root settings file for `src\a.ps1`, and a
+session started in `src\` resolves none). **With no repository root** (an export or a scratch copy) the walk stops at
+the scan root as before, and a settings file above it that a scanned file has no nearer one than is named on stderr by
+every scan, in the same words, and a managed scan is NOT CERTIFIED with the new reason code
+`policy-settings-above-root`; an unmanaged scan proceeds as before (REL1-R2). **Route 2.** On Windows PowerShell 5.1 a
+managed scan of `thing[1].ps1` certified although its prohibited suppression was never re-surfaced: the
+`ProhibitedSuppressions` pass called `Invoke-ScriptAnalyzer -Path`, which has no `-LiteralPath` and reads `[`, `]`, `*`
+and `?` as wildcards, so it analyzed `thing1.ps1` when one existed -- charging that file's suppression to
+`thing[1].ps1` -- and nothing when none did (measured on both hosts). The pass now hands it each path escaped with
+`[WildcardPattern]::Escape`, which analyzes exactly the named file on both hosts (REL1-R3). Under PowerShell 7 the same
+file was never analyzed at all, and that was one case of a wider defect: the daemon keys every document by the URI it
+spells, PSES publishes its diagnostics under its own spelling, and on Windows the two differed for a file name holding
+any of `! $ & ' ( ) + , ; = @`, and `[ ]` too under PowerShell 7 -- so every analysis of such a file timed out unsettled
+and the file was never analyzed, by the edit hook or by a scan (26 names measured at the base: 11 never analyzed on
+5.1, 13 on 7). The daemon now spells a drive-letter path's URI as PSES does, each byte but the RFC 3986 unreserved
+characters percent-encoded, and every one of the 26 names is analyzed on both hosts. A census of every call on the scan
+and edit paths that hands a path to a cmdlet that expands wildcards (333 calls) found no other that can receive an
+analyzed file's path; it is in the dispatch record. `tests/PowerShellLsp.ScanSettingsRoot.Tests.ps1` holds the units,
+the pass and both routes through the real daemon on the host running it (`-FullNameFilter '*000324*'`); the tests named
+`B1i-R1:` to `B1i-R3:` and `B1i-URI:` fail at the base and the `B1i control:` tests pass at both. Docs:
+[repository scanning](docs/repository-scanning.md#which-settings-file-governs-a-scan-owner-rulings-q07-and-rv-01) and
+[configuration](docs/configuration.md#prohibitedsuppressions----forbidding-a-suppression-enforced-two-ways-dispatch-000294).
+One managed-scan reason code and one stderr warning line are added; `docs/scan-receipt.schema.json` is unchanged. No
+knob, status token, CLI flag or exit code is added.
+
 PATCH: **An installer waiting for the install lock no longer fails behind another one whose downloads stall: all that
 one installer run downloads now has one deadline, 140 seconds from its first request** (dispatch 000322, leg FU7 --
 review finding F2 of leg FU4, dispatch 000320, by ruling FU4-RC1, option (c); owner rulings FU7-R1 to FU7-R4, FU7-R1 as

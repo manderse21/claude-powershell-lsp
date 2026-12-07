@@ -26,8 +26,18 @@ pwsh -File scripts/lsp-scan.ps1 ./src -OrgPolicyPath C:\policy\org.psd1 -PolicyM
 **One engine, in-agent and in-CI.** The scan is a *sibling* invocation of the exact path the
 PostToolUse hook uses -- same warm daemon, same `scripts/lsp-client.ps1`, same pinned
 SHA-256-verified analyzer -- so a finding is identical whether it surfaces while Claude edits or
-in your CI. A test (`tests/PowerShellLsp.SarifScan.Tests.ps1`) runs the whole correctness corpus
-through the scan entry point and asserts its findings match the in-agent snapshots exactly.
+in your CI, for a file analyzed under the same settings file. A scan resolves that file the way the
+edit hook does in a Claude Code session whose working directory is the repository root: walking up from
+the file to the repository root (dispatch 000324,
+[below](#which-settings-file-governs-a-scan-owner-rulings-q07-and-rv-01)). A session started in a
+subdirectory stops the hook's walk at that subdirectory, so a settings file above it governs a scan
+of the file but not that session's edits (measured through the real hooks on both hosts). A test
+(`tests/PowerShellLsp.SarifScan.Tests.ps1`) runs the whole correctness corpus through the scan entry
+point and asserts its findings match the in-agent snapshots exactly. Since dispatch 000324 a file whose
+name holds a character such as `(`, `&`, `'` or `[` is analyzed on both paths like any other: the
+daemon used to spell such a name in a document URI differently from PowerShell Editor Services, so the
+analysis never settled and the file was never analyzed -- on Windows PowerShell 5.1 a name holding
+`! $ & ' ( ) + , ; = @`, and on PowerShell 7 `[` and `]` too.
 
 Only `.ps1` / `.psm1` / `.psd1` are scanned; a directory recurses by default (`-NoRecurse` limits
 to the top level). Severity maps honestly to SARIF's four levels (Error -> `error`, Warning ->
@@ -154,6 +164,7 @@ scan exits `4` with `executionSuccessful=false`:
 | `analysis-incomplete` | a file has no COMPLETE receipt |
 | `analysis-empty` | the target holds no PowerShell file, so nothing shows the policy was applied (an unmanaged scan of such a target still exits `0`) |
 | `policy-settings-nested` | the scanned tree holds a `PSScriptAnalyzerSettings.psd1` in a subdirectory below the scan root, so the settings the repository declared did not govern every file ([below](#which-settings-file-governs-a-scan-owner-rulings-q07-and-rv-01)) |
+| `policy-settings-above-root` | no repository root (a directory holding a `.git` entry) lies at or above the scan root, so the settings lookup stops at the scan root, and a `PSScriptAnalyzerSettings.psd1` in a directory above the scan root -- which a scanned file has no nearer settings file than -- was not consulted; the warning names it ([below](#which-settings-file-governs-a-scan-owner-rulings-q07-and-rv-01)) |
 | `policy-evidence-missing` | a file's receipt carries no application record from the hook or the daemon -- or the daemon's record says it has applied nothing: still `pending`, or `settings-unresolved` (its settings resolution threw, so nothing was handed to PSES), or it carries no settings verdict |
 | `policy-disagreement` | the hook or the daemon applied a policy whose identity differs from the declared one |
 | `policy-activation-unsupported` | `RequiredRules` could not be activated: the running PSES version is not one the pinned default list was verified for |
@@ -209,7 +220,13 @@ that the merged file holds the merge's text exactly, a text that cannot be writt
 PowerShell 7 the settings file the daemon resolved is not one without a byte order mark whose bytes are not valid
 UTF-8 ([below](#settings-files-the-analysis-rests-on-dispatch-000306)); and -- since dispatch 000311 -- that under
 either host the settings file the daemon resolved is not one with a byte order mark whose bytes after the mark are
-not valid in the encoding the mark names ([below](#settings-files-the-analysis-rests-on-dispatch-000306)). What
+not valid in the encoding the mark names ([below](#settings-files-the-analysis-rests-on-dispatch-000306)); and -- since
+dispatch 000324 -- that the settings file the daemon resolved is the nearest one walking up from the first analyzed file
+to the repository root, or, where no repository root lies at or above the scan root, that no
+`PSScriptAnalyzerSettings.psd1` above the scan root was left out while a scanned file had no nearer one
+([below](#which-settings-file-governs-a-scan-owner-rulings-q07-and-rv-01)), and that the `ProhibitedSuppressions` pass
+re-surfaced from every analyzed file, whatever its name holds
+([configuration](configuration.md#prohibitedsuppressions----forbidding-a-suppression-enforced-two-ways-dispatch-000294)). What
 the merged settings do for a required rule is this: it is named in `IncludeRules` when the merged file has one -- by the name
 PSScriptAnalyzer matches, the bare `Measure-Name` for a custom rule written `Module\Measure-Name` in
 `RequiredRules` (dispatch 000307, review finding B1b-OOB2-R02); it is taken out of a repository's
@@ -257,6 +274,11 @@ It does NOT prove:
 - that a required rule that needs settings the repository does not give it could run
   (`PSUseCompatibleCommands` and `PSUseCompatibleTypes` need `TargetProfiles`, and without them find
   nothing -- [configuration](configuration.md#requiredrules----forcing-a-rule-onto-the-analysis-surface-dispatch-000294));
+- that a settings file above the repository root governs, or that the repository root is the one the repository
+  means: the lookup stops at the nearest directory at or above the scan root that holds a `.git` entry, taken as it
+  stands -- a `.git` left in a vendored subdirectory makes that subdirectory the repository root of a scan below it --
+  and a settings file above that directory is neither consulted nor refused
+  ([below](#which-settings-file-governs-a-scan-owner-rulings-q07-and-rv-01));
 - that the plugin is tamper-proof: a process running as the same user can edit the policy, its sidecar,
   the plugin and its evidence. Run release gates on a protected runner whose policy someone other than
   the change's author controls.
@@ -309,7 +331,27 @@ not by tag.
 
 One settings file governs a scan (owner ruling Q07). PSES resolves its settings once per session, from the
 first file the scan analyzes in sorted path order: the `PSScriptAnalyzerSettings.psd1` nearest that file,
-walking up to the scan root, governs every file of the scan. So a settings file nested below the scan root
+walking up past the scan root to the **repository root**, governs every file of the scan (owner ruling REL1-R1,
+dispatch 000324). The repository root is the nearest directory at or above the scan root that holds a `.git`
+entry -- a directory, as in a clone, or a file, as in a worktree or a submodule. So a scan of `./src`, or of one
+file in it, is governed by the repository's root `PSScriptAnalyzerSettings.psd1`, as the edit hook is in a Claude
+Code session whose working directory is the repository root (both measured through the real daemon on Windows
+PowerShell 5.1 and PowerShell 7). Before, the walk stopped at the scan root: such a scan resolved no settings file,
+ran PSES's default rules, and a managed scan certified without the rules the repository declared (dispatch 000312,
+B1h). A settings file nearer the analyzed file still wins: one in the scan root, or between it and the repository
+root, governs instead of the root's.
+
+**With no repository root, a settings file above the scan root is named, and a managed scan refuses it** (owner
+ruling REL1-R2). When no directory at or above the scan root holds `.git` -- a tarball, an export, a scratch
+copy -- the walk stops at the scan root, as before, so it cannot tell which settings file above the scan root the
+repository meant. If one lies above it while a scanned file has no nearer settings file, every scan says so on
+stderr, naming the file (`lsp-scan: warning: <path> is a settings file in a directory above the scan root
+(<root>), and no repository root (a directory holding .git) lies above the scan root, so this scan does not
+consult it ...`), a managed scan is NOT CERTIFIED with `policy-settings-above-root`, and an unmanaged scan
+proceeds as before. When every scanned file has a nearer settings file, the one above could govern none of them,
+and nothing is named. Scan from the repository root, or from the directory that holds the settings file.
+
+A settings file nested below the scan root
 can govern every file, and the root's own file then goes unused -- `lib\` sorts before the root's
 `PSScriptAnalyzerSettings.psd1`, so a `lib\PSScriptAnalyzerSettings.psd1` governs the root's files too --
 and a nested file that does not govern, under `zz\` say, is not used for its own directory's files either;
