@@ -220,6 +220,18 @@ if ($managed) {
 # unmanaged scan is unchanged and does not look.
 $nestedSettings = @()
 if ($managed) { $nestedSettings = @(Get-ScanNestedSettingsFiles -Files $files -Root $root) }
+# THE REPOSITORY ROOT BOUNDS THE SETTINGS LOOKUP (dispatch 000324, B1i; owner ruling REL1-R1). The settings that govern a
+# file are the nearest PSScriptAnalyzerSettings.psd1 walking up from it, and the walk now continues past the scan root to
+# the repository root -- the nearest directory at or above the scan root that holds a .git entry -- so a scan of src\, or
+# of one file in it, is governed by the repository's root settings file, as the edit hook is in a session whose working
+# directory is the repository root. Each file's hook is handed that directory as its cwd, which is all the daemon's
+# lookup is bounded by (Initialize-PssaSettings). With no repository root the walk stops at the scan root, as before;
+# a settings file above the scan root that would have governed a scanned file is then named on stderr by every scan,
+# and a managed scan is NOT CERTIFIED over it (owner ruling REL1-R2, policy-settings-above-root).
+$repositoryRoot = Get-ScanRepositoryRoot -Root $root
+$settingsBound = $(if ($repositoryRoot -ne '') { $repositoryRoot } else { $root })
+$settingsAboveRoot = ''
+if ($repositoryRoot -eq '') { $settingsAboveRoot = Get-ScanSettingsAboveRoot -Files $files -Root $root }
 $childPolicyPath = $(if ($null -ne $declaredPolicy) { $OrgPolicyPath } else { '' })
 $childPolicyMode = $(if ([string]$policyModeInfo.source -eq 'cli') { [string]$policyModeInfo.resolved } else { '' })
 $policyReported = ($managed -or $null -ne $declaredPolicy)
@@ -301,7 +313,7 @@ $fileEvidence = New-Object System.Collections.ArrayList
 try {
     foreach ($file in $files) {
         $r = Invoke-ScanFileDiagnostics -ScriptsDir $PSScriptRoot -DataRoot $dataRoot -SessionId $sessionId `
-            -HostExe $hostExe -FilePath $file -Cwd $root -CapMs $TimeoutMs `
+            -HostExe $hostExe -FilePath $file -Cwd $settingsBound -CapMs $TimeoutMs `
             -OrgPolicyPath $childPolicyPath -PolicyMode $childPolicyMode
         [void]$fileEvidence.Add([pscustomobject]@{ File = [string]$r.File; Completeness = [string]$r.Completeness; Pass = [string]$r.Pass; Receipt = $r.Receipt })
         foreach ($f in @($r.Findings)) { [void]$allFindings.Add($f) }
@@ -383,13 +395,18 @@ if ($notUtf8Line -ne '') { [Console]::Error.WriteLine($notUtf8Line) }
 # host; a managed scan is NOT CERTIFIED over it (policy-settings-bom-invalid).
 $bomInvalidLine = Get-ScanSettingsBomInvalidWarning -Files @($fileEvidence)
 if ($bomInvalidLine -ne '') { [Console]::Error.WriteLine($bomInvalidLine) }
+# A settings file above a scan root with no repository root above it (dispatch 000324, B1i; owner ruling REL1-R2) is named
+# on stderr by every scan, managed or not, in the same words; a managed scan is NOT CERTIFIED over it
+# (policy-settings-above-root), and an unmanaged scan proceeds as before.
+if ($settingsAboveRoot -ne '') { [Console]::Error.WriteLine((Get-ScanSettingsAboveRootWarning -SettingsPath $settingsAboveRoot -Root $root)) }
 
 # --- the managed verdict (dispatch 000305) -----------------------------------------------------------
 # Unmanaged: Managed=$false and nothing changes. Managed: certified only on a usable declared policy AND
 # agreeing application evidence for every file (Test-ScanPolicyCertification); otherwise the scan is NOT
 # CERTIFIED -- executionSuccessful=false and exit 4, with every reason named.
 $policyCert = Test-ScanPolicyCertification -Mode ([string]$policyModeInfo.resolved) -Declared $declaredPolicy `
-    -Ambient $ambientOptions -SuppressionPass $suppressionPass -Files (@($fileEvidence) + @($unlistedEvidence)) -NestedSettings $nestedSettings
+    -Ambient $ambientOptions -SuppressionPass $suppressionPass -Files (@($fileEvidence) + @($unlistedEvidence)) -NestedSettings $nestedSettings `
+    -SettingsAboveRoot @($settingsAboveRoot | Where-Object { -not [string]::IsNullOrWhiteSpace([string]$_) })
 $certOk = (-not [bool]$policyCert.Managed) -or [bool]$policyCert.Certified
 $policyReport = $null
 if ($policyReported) {

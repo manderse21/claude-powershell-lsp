@@ -129,6 +129,7 @@ function Get-PolicyReasonTable {
     $t['analysis-incomplete'] = [ordered]@{ Stage = 'certification'; Meaning = 'the file has no complete completion receipt' }
     $t['analysis-empty'] = [ordered]@{ Stage = 'certification'; Meaning = 'the scan analyzed no PowerShell file, so nothing shows the policy was applied' }
     $t['policy-settings-nested'] = [ordered]@{ Stage = 'certification'; Meaning = 'the scanned tree holds a PSScriptAnalyzerSettings.psd1 below the scan root; the settings that govern a scan are the ones nearest the first file it analyzes in sorted path order, so a nested file can govern every file and the root''s own file can go unused' }
+    $t['policy-settings-above-root'] = [ordered]@{ Stage = 'certification'; Meaning = 'no repository root (a directory holding .git) lies at or above the scan root, so the settings lookup stops at the scan root, and a PSScriptAnalyzerSettings.psd1 in a directory above it, which a scanned file has no nearer settings file than, was not consulted' }
     return $t
 }
 
@@ -668,7 +669,10 @@ function Test-ScanPolicyCertification {
     #               applied, and O03 certifies only on that proof, so a managed gate pointed at a
     #               directory with no PowerShell in it never reads CERTIFIED; the scanned tree holds no
     #               PSScriptAnalyzerSettings.psd1 below the scan root ($NestedSettings, from
-    #               Get-ScanNestedSettingsFiles: policy-settings-nested, dispatch 000307 correction round 1);
+    #               Get-ScanNestedSettingsFiles: policy-settings-nested, dispatch 000307 correction round 1); and,
+    #               when no repository root lies at or above the scan root, no PSScriptAnalyzerSettings.psd1 above
+    #               it that a scanned file has no nearer settings file than ($SettingsAboveRoot, from
+    #               Get-ScanSettingsAboveRoot: policy-settings-above-root, dispatch 000324, owner ruling REL1-R2);
     #   per file    the file's receipt is complete (analysis-incomplete); it carries application
     #               evidence (policy-evidence-missing -- also when the daemon's record is still the
     #               'pending' one it starts with, which has resolved nothing yet and so cannot
@@ -703,7 +707,9 @@ function Test-ScanPolicyCertification {
         [string]$SuppressionPass = 'not-required',
         [object[]]$Files = @(),
         # The PSScriptAnalyzerSettings.psd1 files below the scan root (Get-ScanNestedSettingsFiles).
-        [string[]]$NestedSettings = @()
+        [string[]]$NestedSettings = @(),
+        # The PSScriptAnalyzerSettings.psd1 above a scan root that has no repository root (Get-ScanSettingsAboveRoot).
+        [string[]]$SettingsAboveRoot = @()
     )
     if ($Mode -ne 'closed') {
         return [pscustomobject]@{ Mode = $Mode; Managed = $false; Certified = $null; Reasons = @(); Files = @(); AllReasons = @() }
@@ -730,6 +736,12 @@ function Test-ScanPolicyCertification {
     # file that does not govern is not used for its own directory's files. Either way the analysis did not run on the
     # settings the repository declared for every file, and a managed scan certified (measured, both hosts).
     if (@($NestedSettings | Where-Object { -not [string]::IsNullOrWhiteSpace([string]$_) }).Count -gt 0) { $run.Add('policy-settings-nested') }
+    # A SETTINGS FILE ABOVE A SCAN ROOT WITH NO REPOSITORY ROOT IS REFUSED (dispatch 000324, B1i; owner ruling REL1-R2). The
+    # settings lookup walks up past the scan root to the repository root (REL1-R1); with no directory holding .git at or
+    # above the scan root it stops at the scan root, and a PSScriptAnalyzerSettings.psd1 above it -- possibly the one the
+    # repository declared -- governed nothing, while a scanned file had no nearer settings file. A route B1h measured
+    # certifying on both hosts (dispatch 000312, rows sr-subdir and sr-file-sub). An unmanaged scan only warns (lsp-scan.ps1).
+    if (@($SettingsAboveRoot | Where-Object { -not [string]::IsNullOrWhiteSpace([string]$_) }).Count -gt 0) { $run.Add('policy-settings-above-root') }
     $want = Get-ScanDeclaredAnalysisConfiguration
 
     $fileOut = New-Object System.Collections.ArrayList

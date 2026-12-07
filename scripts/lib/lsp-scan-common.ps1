@@ -199,6 +199,105 @@ function Get-ScanNestedSettingsFiles {
     return $arr   # an ordinary pipeline return: wrap the call in @(...) -- an empty result is nothing
 }
 
+function Get-ScanRepositoryRoot {
+    # THE REPOSITORY ROOT OF A SCAN (dispatch 000324, B1i; owner ruling REL1-R1): the nearest directory, from the scan
+    # root $Root itself up through each of its ancestors, that holds an entry named .git -- a directory (a clone) or a
+    # file (a worktree or a submodule). The settings lookup for every file a scan analyzes walks up from that file past
+    # the scan root to this directory, as the edit hook's lookup does in a session whose working directory is the
+    # repository root (measured through the real hooks on both hosts), so a scan rooted below the repository's
+    # PSScriptAnalyzerSettings.psd1 is governed by it. '' when no such directory exists: the walk then stops at the scan
+    # root, as before. The walk is lexical, as Resolve-PssaSettingsPath's is: GetDirectoryName on the full path, each
+    # probe Join-Path and Test-Path -LiteralPath, so no name is read as a wildcard. Nothing is read. Never throws.
+    param([string]$Root = '')
+    if ([string]::IsNullOrWhiteSpace($Root)) { return '' }
+    $sep = [System.IO.Path]::DirectorySeparatorChar
+    $alt = [System.IO.Path]::AltDirectorySeparatorChar
+    $cur = ''
+    try { $cur = [System.IO.Path]::GetFullPath($Root) } catch { return '' }
+    while (-not [string]::IsNullOrWhiteSpace($cur)) {
+        $probe = $false
+        try { $probe = Test-Path -LiteralPath (Join-Path $cur '.git') } catch { $probe = $false }
+        if ($probe) {
+            $trimmed = $cur.TrimEnd($sep, $alt)
+            # A filesystem root ('C:\', '/') keeps its separator: trimming it away names another directory.
+            if ([string]::IsNullOrEmpty($trimmed) -or $trimmed.EndsWith(':')) { return $cur }
+            return $trimmed
+        }
+        $parent = ''
+        try { $parent = [System.IO.Path]::GetDirectoryName($cur) } catch { $parent = '' }
+        if ([string]::IsNullOrWhiteSpace($parent) -or $parent -eq $cur) { break }
+        $cur = $parent
+    }
+    return ''
+}
+
+function Get-ScanSettingsAboveRoot {
+    # A PSScriptAnalyzerSettings.psd1 ABOVE A SCAN ROOT THAT HAS NO REPOSITORY ROOT (dispatch 000324, B1i; owner ruling
+    # REL1-R2). Call it only when Get-ScanRepositoryRoot found none: the settings lookup then stops at the scan root, and
+    # a settings file in a directory above it -- possibly the one the repository declared -- governs nothing. Returns the
+    # full path of the nearest such file, walking up from the scan root's parent, when it is the file an unbounded walk
+    # would have reached for at least one of $Files: that file has no PSScriptAnalyzerSettings.psd1 in its own directory
+    # or any directory between it and the scan root, the scan root included. When every file has a nearer settings file
+    # at or below the scan root, the file above could not govern any of them even without the bound -- a settings file
+    # nearer the analyzed file wins -- and '' is returned. '' too when there is no file or no settings file above.
+    # Found the way the lookup finds one (Join-Path, Test-Path -LiteralPath -PathType Leaf); nothing is read. Never
+    # throws.
+    param([string[]]$Files = @(), [string]$Root = '')
+    if ([string]::IsNullOrWhiteSpace($Root)) { return '' }
+    $sep = [System.IO.Path]::DirectorySeparatorChar
+    $alt = [System.IO.Path]::AltDirectorySeparatorChar
+    $rootFull = ''
+    try { $rootFull = [System.IO.Path]::GetFullPath($Root).TrimEnd($sep, $alt) } catch { return '' }
+    if ([string]::IsNullOrEmpty($rootFull) -or $rootFull.EndsWith(':')) { return '' }   # a filesystem root has nothing above it
+    $cmp = $(if (Test-OnWindows) { [System.StringComparison]::OrdinalIgnoreCase } else { [System.StringComparison]::Ordinal })
+    $unGoverned = $false
+    $haveSettings = New-Object 'System.Collections.Generic.Dictionary[string,bool]' ([System.StringComparer]::OrdinalIgnoreCase)
+    foreach ($f in @($Files)) {
+        if ([string]::IsNullOrWhiteSpace($f)) { continue }
+        $dir = ''
+        try { $dir = [System.IO.Path]::GetDirectoryName([System.IO.Path]::GetFullPath($f)) } catch { $dir = '' }
+        $found = $false
+        while (-not [string]::IsNullOrWhiteSpace($dir)) {
+            $d = $dir.TrimEnd($sep, $alt)
+            if (-not ([string]::Equals($d, $rootFull, $cmp) -or $d.StartsWith($rootFull + $sep, $cmp))) { break }   # left the scan root
+            $has = $false
+            if (-not $haveSettings.TryGetValue($d, [ref]$has)) {
+                try { $has = Test-Path -LiteralPath (Join-Path $d 'PSScriptAnalyzerSettings.psd1') -PathType Leaf } catch { $has = $false }
+                $haveSettings[$d] = $has
+            }
+            if ($has) { $found = $true; break }
+            if ([string]::Equals($d, $rootFull, $cmp)) { break }
+            $dir = [System.IO.Path]::GetDirectoryName($d)
+        }
+        if (-not $found) { $unGoverned = $true; break }
+    }
+    if (-not $unGoverned) { return '' }
+    $cur = ''
+    try { $cur = [System.IO.Path]::GetDirectoryName($rootFull) } catch { $cur = '' }
+    while (-not [string]::IsNullOrWhiteSpace($cur)) {
+        $candidate = Join-Path $cur 'PSScriptAnalyzerSettings.psd1'
+        $leaf = $false
+        try { $leaf = Test-Path -LiteralPath $candidate -PathType Leaf } catch { $leaf = $false }
+        if ($leaf) { return [System.IO.Path]::GetFullPath($candidate) }
+        $parent = ''
+        try { $parent = [System.IO.Path]::GetDirectoryName($cur) } catch { $parent = '' }
+        if ([string]::IsNullOrWhiteSpace($parent) -or $parent -eq $cur) { break }
+        $cur = $parent
+    }
+    return ''
+}
+
+function Get-ScanSettingsAboveRootWarning {
+    # The one line every scan prints on stderr, managed or not, when Get-ScanSettingsAboveRoot names a file (dispatch
+    # 000324, B1i; owner ruling REL1-R2): a managed scan is also NOT CERTIFIED (policy-settings-above-root); an unmanaged
+    # scan proceeds as before. Names the file and the scan root.
+    param([string]$SettingsPath, [string]$Root)
+    return ('lsp-scan: warning: ' + $SettingsPath + ' is a settings file in a directory above the scan root (' + $Root +
+        '), and no repository root (a directory holding .git) lies above the scan root, so this scan does not consult it' +
+        ' and the settings it declares did not govern the files scanned. Scan from the repository root, or from the' +
+        ' directory that holds the settings file. See docs/repository-scanning.md.')
+}
+
 function Get-ScanRelativeUri {
     # A SARIF artifactLocation.uri: the file path relative to the scan root, with forward
     # slashes (the SARIF + GitHub code-scanning convention). A file under the root yields a
@@ -1291,7 +1390,12 @@ function Invoke-ProhibitedSuppressionScan {
     foreach ($file in @($Files)) {
         $records = $null
         try {
-            $records = @(Invoke-ScriptAnalyzer -Path $file -IncludeRule $prohibited -IncludeSuppressed -ErrorAction Stop)
+            # THE PATH IS PASSED ESCAPED, SO IT NAMES EXACTLY THIS FILE (dispatch 000324, B1i; owner ruling REL1-R3).
+            # Invoke-ScriptAnalyzer has no -LiteralPath (PSScriptAnalyzer 1.25.0, both hosts) and its -Path expands
+            # wildcards: thing[1].ps1 analyzed thing1.ps1 when one existed and nothing when none did, and the scan
+            # certified having re-surfaced nothing for the file it named (measured, both hosts). Escaped with
+            # [WildcardPattern]::Escape, the same path analyzes exactly the named file on both hosts.
+            $records = @(Invoke-ScriptAnalyzer -Path ([System.Management.Automation.WildcardPattern]::Escape([string]$file)) -IncludeRule $prohibited -IncludeSuppressed -ErrorAction Stop)
         } catch {
             if ($null -ne $WarningOut) { $WarningOut.Value = 'prohibitedSuppressions (repo/CI path): analysis error on ' + $file + ' (' + $_.Exception.Message + ')' }
             continue
