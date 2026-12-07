@@ -33,11 +33,13 @@ the file to the repository root (dispatch 000324,
 subdirectory stops the hook's walk at that subdirectory, so a settings file above it governs a scan
 of the file but not that session's edits (measured through the real hooks on both hosts). A test
 (`tests/PowerShellLsp.SarifScan.Tests.ps1`) runs the whole correctness corpus through the scan entry
-point and asserts its findings match the in-agent snapshots exactly. Since dispatch 000324 a file whose
-name holds a character such as `(`, `&`, `'` or `[` is analyzed on both paths like any other: the
-daemon used to spell such a name in a document URI differently from PowerShell Editor Services, so the
-analysis never settled and the file was never analyzed -- on Windows PowerShell 5.1 a name holding
-`! $ & ' ( ) + , ; = @`, and on PowerShell 7 `[` and `]` too.
+point and asserts its findings match the in-agent snapshots exactly. Since dispatch 000324 a file on a
+drive-letter path whose name holds a character such as `(`, `&`, `'` or `[` is analyzed on both paths
+like any other: the daemon used to spell such a name in a document URI differently from PowerShell
+Editor Services, so the analysis never settled and the file was never analyzed -- on Windows
+PowerShell 5.1 a name holding `! $ & ' ( ) + , ; = @`, and on PowerShell 7 `[` and `]` too. A file on
+a UNC path (`\\server\share\...`) is spelled by .NET as before; how PowerShell Editor Services spells
+one was not measured.
 
 Only `.ps1` / `.psm1` / `.psd1` are scanned; a directory recurses by default (`-NoRecurse` limits
 to the top level). Severity maps honestly to SARIF's four levels (Error -> `error`, Warning ->
@@ -279,6 +281,17 @@ It does NOT prove:
   stands -- a `.git` left in a vendored subdirectory makes that subdirectory the repository root of a scan below it --
   and a settings file above that directory is neither consulted nor refused
   ([below](#which-settings-file-governs-a-scan-owner-rulings-q07-and-rv-01));
+- that a scan root reached through a junction, a symbolic link or a substituted drive is placed in its repository:
+  the lookup walks the path as given, so a scan of a link that leads to a directory below the repository's settings
+  file finds neither the repository root nor that file, and a managed scan certifies on PSES's default rules
+  (measured on PowerShell 7 with a junction; dispatch 000324's independent review, finding R2, left for the owner to
+  rule on). Scan the directory itself, not a link to it;
+- that the repository's settings file is the one PSScriptAnalyzer loads when its path holds `[` or `]`: when the
+  daemon hands PSES the repository's own file -- a policy with no `RequiredRules`, or none -- PSScriptAnalyzer reads
+  that path as a wildcard, so in a repository directory named `p[1]` beside a sibling `p1` holding its own
+  `PSScriptAnalyzerSettings.psd1`, the sibling's settings governed and a managed scan certified (measured; dispatch
+  000324's independent review, finding R7, left for the owner to rule on). With `RequiredRules` the daemon hands PSES
+  a merged file under its data root instead; a `CustomRulePath` entry whose path holds `[` or `]` was not measured;
 - that the plugin is tamper-proof: a process running as the same user can edit the policy, its sidecar,
   the plugin and its evidence. Run release gates on a protected runner whose policy someone other than
   the change's author controls.

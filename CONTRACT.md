@@ -562,9 +562,10 @@ cold. None is a contract change; each is banked here deliberately.
   session at the repository root; with no repository root the walk stops at the scan root as before, and a settings
   file above the scan root that a scanned file has no nearer one than is named on stderr by every scan and refused
   by a managed one (owner rulings REL1-R1 and REL1-R2). The `ProhibitedSuppressions` pass hands
-  `Invoke-ScriptAnalyzer` each file's path escaped, and on Windows the daemon spells a document's URI as PSES
-  publishes it, so a file whose name holds `[`, `]` or one of `! $ & ' ( ) + , ; = @` is analyzed and re-surfaced
-  like any other (owner ruling REL1-R3). Behavior changes recorded in the CHANGELOG. Additive and outside the frozen
+  `Invoke-ScriptAnalyzer` each file's path escaped, and on Windows the daemon spells a drive-letter path's document
+  URI as PSES publishes it, so a file whose name holds `[`, `]` or one of `! $ & ' ( ) + , ; = @` is analyzed and
+  re-surfaced like any other (owner ruling REL1-R3); the SARIF `originalUriBaseIds.SRCROOT` of a drive-letter scan
+  root is spelled the same way. Behavior changes recorded in the CHANGELOG. Additive and outside the frozen
   surface: one managed-scan reason code (`policy-settings-above-root`) and one stderr warning line from
   `lsp-scan.ps1`; `docs/scan-receipt.schema.json` is unchanged. **No knob, no status token, no CLI flag and no exit
   code is added**; the scan's exit codes are unchanged (0 / 2 / 3 / 4). Recorded here as a **note, not an

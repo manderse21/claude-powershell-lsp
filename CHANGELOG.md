@@ -49,18 +49,28 @@ every scan, in the same words, and a managed scan is NOT CERTIFIED with the new 
 managed scan of `thing[1].ps1` certified although its prohibited suppression was never re-surfaced: the
 `ProhibitedSuppressions` pass called `Invoke-ScriptAnalyzer -Path`, which has no `-LiteralPath` and reads `[`, `]`, `*`
 and `?` as wildcards, so it analyzed `thing1.ps1` when one existed -- charging that file's suppression to
-`thing[1].ps1` -- and nothing when none did (measured on both hosts). The pass now hands it each path escaped with
-`[WildcardPattern]::Escape`, which analyzes exactly the named file on both hosts (REL1-R3). Under PowerShell 7 the same
+`thing[1].ps1` -- and nothing when none did (measured on both hosts). The pass now hands it each path with a backtick
+before every backtick, `[`, `]`, `*` and `?` -- written by the plugin, because `[WildcardPattern]::Escape` leaves a
+backtick on Windows PowerShell 5.1, where `` p`[1].ps1 `` was still not re-surfaced (the leg's independent review,
+finding R1) -- which analyzes exactly the named file on both hosts (REL1-R3). Under PowerShell 7 the same
 file was never analyzed at all, and that was one case of a wider defect: the daemon keys every document by the URI it
 spells, PSES publishes its diagnostics under its own spelling, and on Windows the two differed for a file name holding
 any of `! $ & ' ( ) + , ; = @`, and `[ ]` too under PowerShell 7 -- so every analysis of such a file timed out unsettled
 and the file was never analyzed, by the edit hook or by a scan (26 names measured at the base: 11 never analyzed on
 5.1, 13 on 7). The daemon now spells a drive-letter path's URI as PSES does, each byte but the RFC 3986 unreserved
-characters percent-encoded, and every one of the 26 names is analyzed on both hosts. A census of every call on the scan
-and edit paths that hands a path to a cmdlet that expands wildcards (333 calls) found no other that can receive an
-analyzed file's path; it is in the dispatch record. `tests/PowerShellLsp.ScanSettingsRoot.Tests.ps1` holds the units,
-the pass and both routes through the real daemon on the host running it (`-FullNameFilter '*000324*'`); the tests named
-`B1i-R1:` to `B1i-R3:` and `B1i-URI:` fail at the base and the `B1i control:` tests pass at both. Docs:
+characters percent-encoded, and every one of the 26 names is analyzed on both hosts; a UNC path is spelled by .NET as
+before. The same spelling now writes the SARIF report's `originalUriBaseIds.SRCROOT` for a drive-letter scan root, so a
+root holding one of those characters, or a space, is percent-encoded there too. An unmanaged scan run with
+`referenceSurfacing` set in its environment now builds its reference index from the repository root, the directory its
+hooks are handed (a managed scan refuses that option as ambient, as before). A census of every call on the scan and
+edit paths that hands a path to a cmdlet that expands wildcards (333 calls) found no other that can receive an analyzed
+file's path; it is in the dispatch record. Two cases the leg's independent review found stay as they were, for the
+owner to rule on, and are stated under "It does NOT prove" in the repository-scanning page: a scan root reached through
+a junction or a symbolic link (finding R2), and a repository settings path holding `[` or `]` beside a sibling that
+matches it as a wildcard (finding R7). `tests/PowerShellLsp.ScanSettingsRoot.Tests.ps1` holds the units, the pass and
+both routes through the real daemon on the host running it (`-FullNameFilter '*000324*'`); the tests named `B1i-R1:`
+to `B1i-R3:` and `B1i-URI:` fail at the base -- most of the units because the functions they call are new there -- and
+the `B1i control:` tests pass at both. Docs:
 [repository scanning](docs/repository-scanning.md#which-settings-file-governs-a-scan-owner-rulings-q07-and-rv-01) and
 [configuration](docs/configuration.md#prohibitedsuppressions----forbidding-a-suppression-enforced-two-ways-dispatch-000294).
 One managed-scan reason code and one stderr warning line are added; `docs/scan-receipt.schema.json` is unchanged. No
