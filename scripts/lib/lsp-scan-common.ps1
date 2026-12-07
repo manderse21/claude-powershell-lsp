@@ -250,8 +250,9 @@ function Get-ScanSettingsAboveRoot {
     try { $rootFull = [System.IO.Path]::GetFullPath($Root).TrimEnd($sep, $alt) } catch { return '' }
     if ([string]::IsNullOrEmpty($rootFull) -or $rootFull.EndsWith(':')) { return '' }   # a filesystem root has nothing above it
     $cmp = $(if (Test-OnWindows) { [System.StringComparison]::OrdinalIgnoreCase } else { [System.StringComparison]::Ordinal })
+    $keyCmp = $(if (Test-OnWindows) { [System.StringComparer]::OrdinalIgnoreCase } else { [System.StringComparer]::Ordinal })
     $unGoverned = $false
-    $haveSettings = New-Object 'System.Collections.Generic.Dictionary[string,bool]' ([System.StringComparer]::OrdinalIgnoreCase)
+    $haveSettings = New-Object 'System.Collections.Generic.Dictionary[string,bool]' ($keyCmp)
     foreach ($f in @($Files)) {
         if ([string]::IsNullOrWhiteSpace($f)) { continue }
         $dir = ''
@@ -1342,6 +1343,17 @@ function Resolve-ScanPssaModulePath {
     return $m.FullName
 }
 
+function ConvertTo-ScanLiteralPathPattern {
+    # A path written so that PowerShell's wildcard expansion reads it as itself (dispatch 000324, B1i; owner ruling
+    # REL1-R3, independent review finding R1): each backtick, [, ], * and ? gets a backtick before it, the backtick
+    # itself included. For a cmdlet whose path parameter expands wildcards and that has no -LiteralPath. Pure; never
+    # throws. [WildcardPattern]::Escape writes the same on PowerShell 7, but on Windows PowerShell 5.1 it leaves a
+    # backtick as it is, so p`[1].ps1 was still read as a pattern there and its suppression was not re-surfaced
+    # (measured through the real daemon).
+    param([string]$Path = '')
+    return [regex]::Replace([string]$Path, '[`\[\]\*\?]', { param($m) '`' + $m.Value })
+}
+
 function Invoke-ProhibitedSuppressionScan {
     # Run the restricted -IncludeSuppressed pass over $Files and return findings in the SAME
     # flat shape every other lsp-scan finding uses (file/ruleId/source/severity/line/col/message
@@ -1392,10 +1404,10 @@ function Invoke-ProhibitedSuppressionScan {
         try {
             # THE PATH IS PASSED ESCAPED, SO IT NAMES EXACTLY THIS FILE (dispatch 000324, B1i; owner ruling REL1-R3).
             # Invoke-ScriptAnalyzer has no -LiteralPath (PSScriptAnalyzer 1.25.0, both hosts) and its -Path expands
-            # wildcards: thing[1].ps1 analyzed thing1.ps1 when one existed and nothing when none did, and the scan
-            # certified having re-surfaced nothing for the file it named (measured, both hosts). Escaped with
-            # [WildcardPattern]::Escape, the same path analyzes exactly the named file on both hosts.
-            $records = @(Invoke-ScriptAnalyzer -Path ([System.Management.Automation.WildcardPattern]::Escape([string]$file)) -IncludeRule $prohibited -IncludeSuppressed -ErrorAction Stop)
+            # wildcards: thing[1].ps1 analyzed thing1.ps1 when one existed and nothing when none did (measured, both
+            # hosts), and on Windows PowerShell 5.1 a managed scan certified having re-surfaced nothing for the file it
+            # named. Escaped by ConvertTo-ScanLiteralPathPattern, the same path analyzes exactly the named file on both.
+            $records = @(Invoke-ScriptAnalyzer -Path (ConvertTo-ScanLiteralPathPattern -Path ([string]$file)) -IncludeRule $prohibited -IncludeSuppressed -ErrorAction Stop)
         } catch {
             if ($null -ne $WarningOut) { $WarningOut.Value = 'prohibitedSuppressions (repo/CI path): analysis error on ' + $file + ' (' + $_.Exception.Message + ')' }
             continue

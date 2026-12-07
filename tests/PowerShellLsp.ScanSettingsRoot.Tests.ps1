@@ -21,7 +21,8 @@
 # it, and are skipped, saying so, where one does.
 #
 # The tests named 'B1i-R1:', 'B1i-R2:', 'B1i-R3:' and 'B1i-URI:' fail with abc5789's scripts (the base this leg
-# started from); the tests named 'B1i control:' pass there too. ASCII-only (PS 5.1 em-dash trap); StrictMode-safe.
+# started from) -- most of the units because the functions they call are new there; the tests named 'B1i control:'
+# pass there too. ASCII-only (PS 5.1 em-dash trap); StrictMode-safe.
 
 $script:SrOnWindows = if (Test-Path 'Variable:\IsWindows') { [bool]$IsWindows } else { $true }
 $script:SrOnLinux = (Test-Path 'Variable:\IsLinux') -and [bool]$IsLinux
@@ -104,7 +105,7 @@ Describe 'The repository root and a settings file above a scan root (dispatch 00
         Get-ScanSettingsAboveRoot -Files @((Join-Path $root 'sub/y.ps1'), (Join-Path $root 'x.ps1')) -Root $root | Should -BeExactly (Join-Path $t 'PSScriptAnalyzerSettings.psd1')
     }
 
-    It 'B1i control: a settings file nearer every scanned file wins -- the one above the scan root could govern none of them, and nothing is named' {
+    It 'B1i-R2: a settings file nearer every scanned file wins -- the one above the scan root could govern none of them, and nothing is named' {
         $t = New-SrTree @{ 'PSScriptAnalyzerSettings.psd1' = '@{ }'; 'root/PSScriptAnalyzerSettings.psd1' = '@{ }'; 'root/x.ps1' = 'gci'; 'two/sub/PSScriptAnalyzerSettings.psd1' = '@{ }'; 'two/sub/y.ps1' = 'gci' }
         @(Get-ScanSettingsAboveRoot -Files @((Join-Path $t 'root/x.ps1')) -Root (Join-Path $t 'root')) -join '|' | Should -BeExactly '' -Because 'the scan root holds its own settings file'
         @(Get-ScanSettingsAboveRoot -Files @((Join-Path $t 'two/sub/y.ps1')) -Root (Join-Path $t 'two')) -join '|' | Should -BeExactly '' -Because 'the file''s own directory holds one (the nested refusal is a separate code)'
@@ -143,6 +144,13 @@ Describe 'The repository root and a settings file above a scan root (dispatch 00
 }
 
 Describe 'The URI the daemon spells for a file is the one PowerShell Editor Services publishes (dispatch 000324 B1i, owner ruling REL1-R3)' {
+
+    It 'B1i-R3: ConvertTo-ScanLiteralPathPattern puts a backtick before each backtick, [, ], * and ? -- the backtick too, which Windows PowerShell 5.1''s [WildcardPattern]::Escape leaves' {
+        $bt = [string][char]96
+        ConvertTo-ScanLiteralPathPattern -Path ('C:\x\p' + $bt + '[1]*?.ps1') | Should -BeExactly ('C:\x\p' + $bt + $bt + $bt + '[1' + $bt + ']' + $bt + '*' + $bt + '?.ps1')
+        ConvertTo-ScanLiteralPathPattern -Path 'C:\x\plain (1).ps1' | Should -BeExactly 'C:\x\plain (1).ps1'
+        ConvertTo-ScanLiteralPathPattern -Path '' | Should -BeExactly ''
+    }
 
     It 'B1i-URI: ConvertTo-UriPathSegment keeps the RFC 3986 unreserved characters and percent-encodes every other UTF-8 byte' {
         ConvertTo-UriPathSegment -Segment 'AZaz09-._~' | Should -BeExactly 'AZaz09-._~'
@@ -189,7 +197,8 @@ Describe 'The ProhibitedSuppressions pass names exactly the file it was handed (
 
         $sup = "function Get-Thing {`n    [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSAvoidGlobalVars', '')]`n    param()`n    `$global:SpGlobal = 1`n}`n"
         $plain = "function Get-Other {`n    param()`n`n`n    `$global:SpPlain = 1`n}`n"
-        $files = @{ 'thing.ps1' = $sup; 'thing[1].ps1' = $sup; 'thing1.ps1' = $plain; 'thing[2].ps1' = $plain; 'thing2.ps1' = $sup }
+        $script:SpBt = 'p' + [string][char]96 + '[1].ps1'
+        $files = @{ 'thing.ps1' = $sup; 'thing[1].ps1' = $sup; 'thing1.ps1' = $plain; 'thing[2].ps1' = $plain; 'thing2.ps1' = $sup; $script:SpBt = $sup; ('p' + [string][char]96 + '1.ps1') = $plain }
         if (-not $script:SrOnWindows) { $files['star*1.ps1'] = $sup; $files['star21.ps1'] = $plain }
         $script:SpTree = New-SrTree $files
         # Run the pass in a child of this host, as lsp-scan.ps1 runs it: one line per finding, '<leaf>|<rule>|<line>|<suppressed>'.
@@ -208,7 +217,7 @@ Describe 'The ProhibitedSuppressions pass names exactly the file it was handed (
                 ) -join "`n"), $script:SrU8)
         $exe = (Get-Process -Id $PID).Path
         $script:Sp = @{}
-        $names = @('thing.ps1', 'thing[1].ps1', 'thing[2].ps1')
+        $names = @('thing.ps1', 'thing[1].ps1', 'thing[2].ps1', $script:SpBt)
         if (-not $script:SrOnWindows) { $names += 'star*1.ps1' }
         foreach ($n in $names) {
             $run = & $exe -NoLogo -NoProfile -ExecutionPolicy Bypass -Command ('& ([scriptblock]::Create([System.IO.File]::ReadAllText(''' + $driver.Replace("'", "''") + '''))) -Repo ''' + $script:SrRepo.Replace("'", "''") + ''' -Data ''' + $script:SpData.Replace("'", "''") + ''' -File ''' + (Join-Path $script:SpTree $n).Replace("'", "''") + '''') 2>&1
@@ -229,6 +238,10 @@ Describe 'The ProhibitedSuppressions pass names exactly the file it was handed (
 
     It 'B1i-R3: thing[1].ps1 -- ITS suppression is re-surfaced (the pass analyzed thing1.ps1, which suppresses nothing, and re-surfaced nothing)' {
         @($script:Sp['thing[1].ps1'] | Where-Object { $_ -ne 'done' }) -join ';' | Should -BeExactly 'thing[1].ps1|PSAvoidGlobalVars|4|True'
+    }
+
+    It 'B1i-R3: a name holding a backtick beside [ and ] -- its suppression is re-surfaced, once (Windows PowerShell 5.1''s [WildcardPattern]::Escape left the backtick: review finding R1)' {
+        @($script:Sp[$script:SpBt] | Where-Object { $_ -ne 'done' }) -join ';' | Should -BeExactly ($script:SpBt + '|PSAvoidGlobalVars|4|True')
     }
 
     It 'B1i-R3: thing[2].ps1, which suppresses nothing -- nothing is re-surfaced (the pass analyzed thing2.ps1 and charged its suppression to thing[2].ps1)' {
@@ -295,7 +308,8 @@ Describe 'The two routes through the real daemon on this host, every ambient plu
         $script:RtNoGitNearer = Join-Path (New-SrTree @{ 'repo/PSScriptAnalyzerSettings.psd1' = (Get-RtCrp $repoRule); 'repo/src/PSScriptAnalyzerSettings.psd1' = (Get-RtCrp $nestedRule); 'repo/src/a.ps1' = $sample }) 'repo/src/a.ps1'
         # REL1-R3: a ProhibitedSuppressions finding in a bracketed name beside a plain one; and the characters the URI
         # spelling dropped, each in one file name (on Linux and macOS * and ? too, which Windows does not allow).
-        $script:RtSupTree = Join-Path (New-SrTree @{ 'repo/thing.ps1' = $sup; 'repo/thing[1].ps1' = $sup }) 'repo'
+        $script:RtBt = 'p' + [string][char]96 + '[1].ps1'
+        $script:RtSupTree = Join-Path (New-SrTree @{ 'repo/thing.ps1' = $sup; 'repo/thing[1].ps1' = $sup; ('repo/' + $script:RtBt) = $sup }) 'repo'
         $uriFiles = @{}
         foreach ($c in @('!', '$', '&', "'", '(', ')', '+', ',', ';', '=', '@', '[', ']')) { $uriFiles[('names/c' + $c + 'x.ps1')] = "gci`n" }
         if (-not $script:SrOnWindows) { $uriFiles['names/c*x.ps1'] = "gci`n"; $uriFiles['names/c?x.ps1'] = "gci`n" }
@@ -436,10 +450,12 @@ Describe 'The two routes through the real daemon on this host, every ambient plu
         @($script:Rt.Sup.FileResults) | Should -Contain 'thing.ps1|s:PSAvoidGlobalVars' -Because ('stderr: ' + $script:Rt.Sup.Err)
     }
 
-    It 'B1i-R3: thing[1].ps1 is analyzed and its prohibited suppression re-surfaced, and the managed scan certifies (5.1 re-surfaced nothing and certified; PowerShell 7 never analyzed it)' {
+    It 'B1i-R3: thing[1].ps1, and a name holding a backtick beside [ and ], are analyzed and their prohibited suppressions re-surfaced, and the managed scan certifies (5.1 re-surfaced nothing and certified; PowerShell 7 never analyzed them)' {
         $m = $script:Rt.Sup
         @($m.NotAnalyzed) | Should -Not -Contain 'thing[1].ps1' -Because ('stderr: ' + $m.Err)
         @($m.FileResults) | Should -Contain 'thing[1].ps1|s:PSAvoidGlobalVars'
+        @($m.NotAnalyzed) | Should -Not -Contain $script:RtBt
+        @($m.FileResults) | Should -Contain ($script:RtBt + '|s:PSAvoidGlobalVars')
         $m.Policy.certification | Should -BeExactly 'certified'
         $m.Exit | Should -Be 0
     }
