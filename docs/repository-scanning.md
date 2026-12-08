@@ -167,6 +167,8 @@ scan exits `4` with `executionSuccessful=false`:
 | `analysis-empty` | the target holds no PowerShell file, so nothing shows the policy was applied (an unmanaged scan of such a target still exits `0`) |
 | `policy-settings-nested` | the scanned tree holds a `PSScriptAnalyzerSettings.psd1` in a subdirectory below the scan root, so the settings the repository declared did not govern every file ([below](#which-settings-file-governs-a-scan-owner-rulings-q07-and-rv-01)) |
 | `policy-settings-above-root` | no repository root (a directory holding a `.git` entry) lies at or above the scan root, so the settings lookup stops at the scan root, and a `PSScriptAnalyzerSettings.psd1` in a directory above the scan root -- which a scanned file has no nearer settings file than -- was not consulted; the warning names it ([below](#which-settings-file-governs-a-scan-owner-rulings-q07-and-rv-01)) |
+| `policy-scan-root-aliased` | the scan root is reached through a junction, a symbolic link or a substituted or mapped drive, and the settings walk from its final path finds a repository root or a settings file that the walk from the path as given does not -- or its final path could not be read; the warning names both paths ([below](#a-scan-root-reached-through-a-link-and-a-settings-path-read-as-a-wildcard-owner-rulings-rel2-r4-and-rel2-r5)) |
+| `policy-settings-path-wildcard` | the settings file path the daemon handed PSES holds `*`, `?`, `[` or `]`, which PSScriptAnalyzer reads as a wildcard, because no copy of the file at a path without one could be made -- so the file that governed may not be the one resolved ([below](#a-scan-root-reached-through-a-link-and-a-settings-path-read-as-a-wildcard-owner-rulings-rel2-r4-and-rel2-r5)) |
 | `policy-evidence-missing` | a file's receipt carries no application record from the hook or the daemon -- or the daemon's record says it has applied nothing: still `pending`, or `settings-unresolved` (its settings resolution threw, so nothing was handed to PSES), or it carries no settings verdict |
 | `policy-disagreement` | the hook or the daemon applied a policy whose identity differs from the declared one |
 | `policy-activation-unsupported` | `RequiredRules` could not be activated: the running PSES version is not one the pinned default list was verified for |
@@ -228,7 +230,10 @@ to the repository root, or, where no repository root lies at or above the scan r
 `PSScriptAnalyzerSettings.psd1` above the scan root was left out while a scanned file had no nearer one
 ([below](#which-settings-file-governs-a-scan-owner-rulings-q07-and-rv-01)), and that the `ProhibitedSuppressions` pass
 re-surfaced from every analyzed file, whatever its name holds
-([configuration](configuration.md#prohibitedsuppressions----forbidding-a-suppression-enforced-two-ways-dispatch-000294)). What
+([configuration](configuration.md#prohibitedsuppressions----forbidding-a-suppression-enforced-two-ways-dispatch-000294)); and
+-- since dispatch 000325 -- that the scan root is not one whose final path leads the settings walk to a repository root or
+a settings file the path as given does not, and that the settings file PSES was handed is the file the daemon resolved,
+whatever its path holds ([below](#a-scan-root-reached-through-a-link-and-a-settings-path-read-as-a-wildcard-owner-rulings-rel2-r4-and-rel2-r5)). What
 the merged settings do for a required rule is this: it is named in `IncludeRules` when the merged file has one -- by the name
 PSScriptAnalyzer matches, the bare `Measure-Name` for a custom rule written `Module\Measure-Name` in
 `RequiredRules` (dispatch 000307, review finding B1b-OOB2-R02); it is taken out of a repository's
@@ -281,17 +286,14 @@ It does NOT prove:
   stands -- a `.git` left in a vendored subdirectory makes that subdirectory the repository root of a scan below it --
   and a settings file above that directory is neither consulted nor refused
   ([below](#which-settings-file-governs-a-scan-owner-rulings-q07-and-rv-01));
-- that a scan root reached through a junction, a symbolic link or a substituted drive is placed in its repository:
-  the lookup walks the path as given, so a scan of a link that leads to a directory below the repository's settings
-  file finds neither the repository root nor that file, and a managed scan certifies on PSES's default rules
-  (measured on PowerShell 7 with a junction; dispatch 000324's independent review, finding R2, left for the owner to
-  rule on). Scan the directory itself, not a link to it;
-- that the repository's settings file is the one PSScriptAnalyzer loads when its path holds `[` or `]`: when the
-  daemon hands PSES the repository's own file -- a policy with no `RequiredRules`, or none -- PSScriptAnalyzer reads
-  that path as a wildcard, so in a repository directory named `p[1]` beside a sibling `p1` holding its own
-  `PSScriptAnalyzerSettings.psd1`, the sibling's settings governed and a managed scan certified (measured; dispatch
-  000324's independent review, finding R7, left for the owner to rule on). With `RequiredRules` the daemon hands PSES
-  a merged file under its data root instead; a `CustomRulePath` entry whose path holds `[` or `]` was not measured;
+- that a junction or a link BELOW the scan root, inside the scanned tree, leads where the settings walk goes: the check
+  that refuses an aliased scan root ([below](#a-scan-root-reached-through-a-link-and-a-settings-path-read-as-a-wildcard-owner-rulings-rel2-r4-and-rel2-r5))
+  reads the root's final path only, and a link further down was not examined or measured; nor, on Windows, a scan root
+  reached through a symbolic link (not measured: creating one needs a privilege the measuring run lacked; a junction, a
+  substituted drive and a mapped drive were measured);
+- that a `CustomRulePath` entry is read as written when its path holds `[` or `]`: the copy the daemon hands PSES
+  holds the settings file's own bytes, so such an entry reaches PSScriptAnalyzer as the repository wrote it, and whether
+  PSScriptAnalyzer reads it as a wildcard was not measured;
 - that the plugin is tamper-proof: a process running as the same user can edit the policy, its sidecar,
   the plugin and its evidence. Run release gates on a protected runner whose policy someone other than
   the change's author controls.
@@ -302,12 +304,13 @@ those options from reaching the analysis at all, but the refusal is unchanged (o
 managed scan may certify around an ambient value of one of them is a later decision.
 
 **A scan never formats.** Every scan child gets `formatOnEdit=off` under exactly one spelling --
-every other spelling the scan's own PowerShell reads is removed from its environment first -- so a
-`formatOnEdit=apply` inherited from the caller cannot rewrite the files being scanned. One gap remains,
-measured by dispatch 000314 and left for a later leg: a spelling only the OTHER PowerShell reads is not
-removed (for example a name holding a zero-width space, read by PowerShell 7 and not by Windows PowerShell 5.1),
-and when the scan and its children run on different PowerShells it can reach a child beside the scan's `off`.
-The same holds for a declared `-OrgPolicyPath`. Keep `CLAUDE_PLUGIN_OPTION_*` names plain ASCII.
+every other spelling EITHER PowerShell reads is removed from its environment first, by the rule the declared
+options below use -- so a `formatOnEdit=apply` inherited from the caller cannot rewrite the files being scanned,
+whichever PowerShell runs the scan and which its children. The same holds for a declared `-OrgPolicyPath`, which
+replaces every `orgPolicy` spelling (owner ruling REL2-R1, dispatch 000325). Before, only the spellings the scan's
+own PowerShell read were removed: a PowerShell 7 scan's Windows PowerShell 5.1 child read
+`format<U+A7F2>OnEdit=apply` in 8 runs of 8, and a 5.1 scan's PowerShell 7 child `format<U+200B>OnEdit=apply` in 7
+of 8 and an exotic `orgPolicy` over the declared one in 3 of 8 (measured at that leg's base).
 
 **A scan declares its children's configuration (dispatch 000314).** Eight plugin options reach every scan child
 -- the session-start that launches the scan's daemon, the client run per file, and session-end -- only as the
@@ -363,6 +366,40 @@ stderr, naming the file (`lsp-scan: warning: <path> is a settings file in a dire
 consult it ...`), a managed scan is NOT CERTIFIED with `policy-settings-above-root`, and an unmanaged scan
 proceeds as before. When every scanned file has a nearer settings file, the one above could govern none of them,
 and nothing is named. Scan from the repository root, or from the directory that holds the settings file.
+
+## A scan root reached through a link, and a settings path read as a wildcard (owner rulings REL2-R4 and REL2-R5)
+
+**A scan root reached through a link is refused when managed** (owner ruling REL2-R4, dispatch 000325). The settings
+walk climbs the scan root as given, so a root reached through a junction, a symbolic link, a substituted drive (`subst`)
+or a mapped network drive into a repository's `src\` climbed the alias's parents: it found neither the repository root
+nor its settings file, and a managed scan certified on PSES's default rules (measured on Windows PowerShell 5.1 and
+PowerShell 7 for a junction, a substituted drive, a mapped drive and a file reached through a junction). The scan now
+reads the root's final path -- where the file system holds it, every link on the way resolved; for a one-file scan, the
+folder of the file's final path -- and walks from there too. When that walk finds a repository root or a settings file
+that the walk from the path as given does not, every scan says so on stderr, naming both paths (`lsp-scan: warning: the
+scan root <given> is reached through a junction, a symbolic link or a substituted or mapped drive; its final path is
+<final>, and the settings walk from there finds ...`), a managed scan is NOT CERTIFIED with `policy-scan-root-aliased`,
+and an unmanaged scan proceeds as before. A root whose final path cannot be read is treated the same way, the warning
+naming why. When both walks find the same -- a plain root, a link inside the repository onto its own `src`, a drive
+mapped or substituted onto the repository root -- nothing changes. Scan the final path. On Windows the final path is
+read with `GetFinalPathNameByHandleW`, compiled once per scan (about 0.5 s under Windows PowerShell 5.1 and 1.2 s under
+PowerShell 7, measured); on Linux and macOS each symbolic link on the way is followed, so macOS's `/var`, a link to
+`/private/var`, leads where it always did.
+
+**The settings file that governs is exactly the one resolved** (owner ruling REL2-R5, dispatch 000325). PSScriptAnalyzer
+opens the settings PATH it is handed as a wildcard pattern -- `Invoke-ScriptAnalyzer -Settings` and `Invoke-Formatter
+-Settings` alike, and so PSES, which hands it the path -- so in a repository directory named `p[1]` beside a sibling `p1`
+holding its own `PSScriptAnalyzerSettings.psd1`, `p1`'s settings governed the analysis and the formatter, and a managed
+scan certified (measured on both hosts with PSScriptAnalyzer 1.25.0; a directory named with a backtick alone, and a
+bracket directory with no sibling it matches, were read as written). When the path of the settings file the daemon
+hands PSES holds `*`, `?`, `[` or `]`, it now hands a copy of the same bytes under its data root instead
+(`orgpolicy-settings/literal-settings-<hash>.psd1`, beside the merged settings files and swept with them), and
+`Invoke-Formatter` gets the same copy; the answer and the record still say which file was resolved and hash what PSES
+reads. Moving the file changes nothing it means: a settings file is handed on only after the daemon's check, which
+refuses a `CustomRulePath` that is not a full path. Because PSES then reads the copy, an edit to such a settings file
+reaches the analysis at the next session -- as its validation already did. If no copy can be made -- a data root whose
+own path holds one of those characters, or a failed write -- the path is handed as it is, every scan warns, and a managed
+scan is NOT CERTIFIED with `policy-settings-path-wildcard`.
 
 A settings file nested below the scan root
 can govern every file, and the root's own file then goes unused -- `lib\` sorts before the root's

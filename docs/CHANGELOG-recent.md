@@ -48,6 +48,56 @@ A pin bump that changes observable diagnostics behavior ships as a MINOR; a pure
 security/patch re-pin with no behavior change ships as a PATCH.
 
 ## [Unreleased]
+MINOR: **A Windows PowerShell 5.1 analysis works when PowerShell 7 starts it; a scan root reached through a link, and a
+settings path PSScriptAnalyzer would read as a wildcard, no longer certify on the wrong settings; a scan child never
+receives formatOnEdit or orgPolicy under a spelling only its own PowerShell reads; a respawn whose initialize times out
+no longer ends the daemon; lsp-query takes an absolute path** (dispatch 000325, leg REL2; owner rulings REL2-R1 to
+REL2-R6). **`ps_host` powershell, and a scan's `-PsHost powershell`, under PowerShell 7.** Every hook runs under pwsh,
+and PowerShell 7 puts its own module directories at the front of `PSModulePath`; a Windows PowerShell 5.1 process it
+started through `ProcessStartInfo` or `Start-Process` inherited them, resolved its core modules to PowerShell 7's copies
+and could not load them (`Import-PowerShellDataFile` "not recognized"; only the call operator gives such a child its own
+directories, measured). So a session whose `ps_host` was `powershell` came up `unavailable` -- PSES never answered
+initialize -- and a PowerShell 7 scan given `-PsHost powershell` exited `4` ("the analyzer daemon did not become
+ready"). Every place the plugin starts Windows PowerShell 5.1 another way -- each scan child, the detached daemon, the
+daemon's PSES and the native-serve shim's PSES -- now hands it the module path without PowerShell 7's CurrentUser,
+AllUsers and `$PSHOME` module directories, and nothing else about its environment changes (REL2-R2): that session comes
+up ready and analyzes, and that scan's findings equal a Windows PowerShell 5.1 scan's of the same tree (measured on
+Windows). **An aliased scan root.** The settings walk climbs the scan root as given, so a root reached through a
+junction, a symbolic link, a substituted drive or a mapped network drive into a repository's `src\` found neither the
+repository root nor its settings file, and a managed scan certified on PSES's defaults (measured at the base on both
+hosts for a junction, a subst drive, a mapped drive and a file reached through a junction). The scan now reads the root's
+final path; when the walk from there finds a repository root or a settings file the walk from the given path does not,
+or the final path cannot be read, every scan names both paths on stderr, a managed scan is NOT CERTIFIED with the new
+reason code `policy-scan-root-aliased`, and an unmanaged scan proceeds as before (REL2-R4); when both walks agree --
+a plain root, a link inside the repository onto its own `src`, a drive mapped onto the repository root -- nothing
+changes. **A settings path read as a wildcard.** PSScriptAnalyzer opens the settings path it is handed as a wildcard
+pattern, so in a repository directory named `p[1]` beside a sibling `p1` holding its own settings file, `p1`'s settings
+governed PSES's analysis and the formatter, and a managed scan certified (measured on both hosts: `Invoke-ScriptAnalyzer
+-Settings` and `Invoke-Formatter -Settings` alike; a backtick alone, and a bracket with no matching sibling, are read as
+written). A settings path holding `*`, `?`, `[` or `]` is now handed to PSES and to `Invoke-Formatter` as a copy of the
+same bytes under the data root (`orgpolicy-settings/literal-settings-<hash>.psd1`, swept like the merged settings
+files), so the file that governs is exactly the one resolved; where no copy can be made, a managed scan is NOT CERTIFIED
+with the new reason code `policy-settings-path-wildcard` and every scan warns (REL2-R5). Because PSES then reads the
+copy, an edit to such a settings file reaches the analysis at the next session, as its validation already did.
+**Spellings.** A scan removes formatOnEdit and orgPolicy from its children's environment under every spelling either
+PowerShell reads (`Test-ScanOptionSpelling`), not only the ones its own runtime reads: at the base a PowerShell 7 scan's
+5.1 child read `format<U+A7F2>OnEdit=apply` in 8 runs of 8, and a 5.1 scan's PowerShell 7 child read
+`format<U+200B>OnEdit=apply` in 7 of 8 and took an exotic `orgPolicy` over the declared one in 3 of 8; 0 of 8 for each
+now (REL2-R1). The "keep option names plain ASCII" caveat is gone. **The daemon's restart budget.** A respawn whose
+initialize timed out set the first start's state, and the daemon then exited after that one attempt (measured on both
+hosts with the scripted server: "re-spawn attempt 1 FAILED", then "main loop ended"). It now counts against the
+existing budget like any other failed respawn: a later attempt that answers brings the daemon back to ready, and an
+exhausted budget leaves it up and `degraded`, serving `incomplete`. No timing changes. **lsp-query.ps1** uses a rooted
+`-File` as given; under PowerShell 7 an absolute path was joined to the working directory and the daemon answered "file
+not found" (Windows PowerShell 5.1 fell back to the path as given). **Measured, not changed:** a cache hit already
+carries the status a fresh pass would, and the edit path renders it, and a pass that does not settle is never served as
+a cache hit (both hosts) -- the two leftovers dispatch 000304 recorded did not survive dispatch 000315.
+`tests/PowerShellLsp.ScanDaemonRobustness.Tests.ps1` holds the units, the scripted-server cases and the real-daemon
+cases (`-FullNameFilter '*000325*'`); the scripted language server learns `initializeByStart`. Docs:
+[repository scanning](docs/repository-scanning.md#a-scan-root-reached-through-a-link-and-a-settings-path-read-as-a-wildcard-owner-rulings-rel2-r4-and-rel2-r5)
+and [configuration](docs/configuration.md#ps_host). Two managed-scan reason codes and two stderr warning lines are added;
+`docs/scan-receipt.schema.json` is unchanged. No knob, status token, CLI flag, exit code or timing constant is added.
+
 MINOR: **A scan below the repository's settings file is governed by it; with no repository root, a settings file above
 the scan root is named and a managed scan refuses it; and a file whose name holds `[`, `(`, `&` or a like character is
 analyzed and its prohibited suppressions re-surfaced like any other** (dispatch 000324, leg B1i -- the two
