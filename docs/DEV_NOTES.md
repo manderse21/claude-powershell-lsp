@@ -420,6 +420,10 @@ and never parse it a second way. Things that bite when you change this path:
   refuses a tree holding one below its root (`policy-settings-nested`); `Get-ScanNestedSettingsFiles` finds
   them as `Resolve-PssaSettingsPath` looks -- `Test-Path` in each directory between an analyzed file and the
   root -- because the target list itself omits a hidden file the lookup still resolves (measured).
+- **A scan's settings walk ends at the repository root, not the scan root** (dispatch 000324, REL1-R1): `lsp-scan.ps1` hands each hook `Get-ScanRepositoryRoot` (nearest `.git` directory or file at or above the scan root) as its cwd, the one bound `Initialize-PssaSettings` walks to; with none, the scan root, as before.
+- **No repository root: a settings file above the scan root is named, and refused when managed** (dispatch 000324, REL1-R2): `Get-ScanSettingsAboveRoot` returns one only when a scanned file has no settings file between it and the scan root, so a nearer file still certifies (`policy-settings-above-root`).
+- **`Invoke-ScriptAnalyzer -Path` reads `[ ] * ?` as wildcards and has no `-LiteralPath`** (dispatch 000324, REL1-R3; measured on both hosts): `thing[1].ps1` analyzed `thing1.ps1` or nothing; pass `ConvertTo-ScanLiteralPathPattern $path`, never the bare path -- `[WildcardPattern]::Escape` leaves a backtick unescaped on 5.1.
+- **The daemon's document URI must be spelled as PSES publishes it** (dispatch 000324): `[System.Uri].AbsoluteUri` left `! $ & ' ( ) + , ; = @` (and `[ ]` on .NET Core) unencoded while PSES encodes them, so those files never settled; `ConvertTo-FileUri` now encodes every byte but A-Z a-z 0-9 `- . _ ~` for a drive-letter path (a UNC path is unchanged, not measured).
 - **A merged settings file writes every number with its type.** PSScriptAnalyzer evaluates a cast only
   to a .NET primitive, so `[decimal]'1.5'` and `[string]'x'` are REFUSED (measured, both hosts):
   `ConvertTo-Psd1Literal` writes a decimal as a `d` literal (`1.5d`), an `[int]` bare, and every other

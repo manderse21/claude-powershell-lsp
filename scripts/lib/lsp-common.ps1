@@ -4908,10 +4908,34 @@ function Start-PsesDaemonDetached {
 
 # --- file URIs (landmine 1: uppercase Windows drive letters) ---------------
 
+function ConvertTo-UriPathSegment {
+    # Percent-encode ONE path segment the way PowerShell Editor Services spells it in the URIs it publishes
+    # (dispatch 000324, B1i): each UTF-8 byte of the segment is kept when it is one of the RFC 3986 unreserved
+    # characters A-Z a-z 0-9 - . _ ~ and written %XX (upper-case hex) otherwise. Pure; never throws.
+    param([string]$Segment = '')
+    $sb = New-Object System.Text.StringBuilder
+    foreach ($b in [System.Text.Encoding]::UTF8.GetBytes([string]$Segment)) {
+        $n = [int]$b
+        if (($n -ge 0x41 -and $n -le 0x5A) -or ($n -ge 0x61 -and $n -le 0x7A) -or ($n -ge 0x30 -and $n -le 0x39) -or
+            $n -eq 0x2D -or $n -eq 0x2E -or $n -eq 0x5F -or $n -eq 0x7E) {
+            [void]$sb.Append([char]$n)
+        } else {
+            [void]$sb.Append('%').Append($n.ToString('X2'))
+        }
+    }
+    return $sb.ToString()
+}
+
 function ConvertTo-FileUri {
     # Build a file:// URI from a filesystem path, cross-platform.
-    # Windows: let .NET convert (handles drive + UNC), then force an UPPERCASE drive
-    # letter ([System.Uri].AbsoluteUri lowercases it, a document-match hazard).
+    # Windows, a drive-letter path (dispatch 000324, B1i): file:///<DRIVE>:/ and each segment encoded by
+    # ConvertTo-UriPathSegment, with an UPPERCASE drive letter. The daemon keys every document by this URI and
+    # PowerShell Editor Services publishes its diagnostics under its own spelling of it, which percent-encodes
+    # every character but the unreserved ones. [System.Uri].AbsoluteUri left ! $ & ' ( ) + , ; = @ unencoded
+    # on both hosts, and [ ] too under PowerShell 7, so a file whose name held one of them was never matched to
+    # its publication: every analysis of it timed out unsettled and the file was never analyzed, by the edit
+    # hook or by a scan (measured through the real daemon on both hosts). Any other Windows path -- UNC, or a
+    # device path -- is converted by .NET as before, and its drive letter, if any, still upper-cased.
     # POSIX: the [System.Uri] STRING CAST yields a null/relative URI for an absolute
     # path like /home/x (no drive, no scheme); .AbsoluteUri on that is null, which
     # then breaks every downstream .ToLowerInvariant()/didOpen call. So build
@@ -4920,6 +4944,11 @@ function ConvertTo-FileUri {
 
     $full = [System.IO.Path]::GetFullPath($Path)
     if (Test-OnWindows) {
+        # -cmatch: a case-insensitive [A-Za-z] admits the Kelvin sign (U+212A).
+        if ($full -cmatch '^[A-Za-z]:\\') {
+            $segs = @($full.Substring(3).Split([char]'\') | ForEach-Object { ConvertTo-UriPathSegment -Segment $_ })
+            return ('file:///' + $full.Substring(0, 1).ToUpperInvariant() + ':/' + ($segs -join '/'))
+        }
         $uri = ([System.Uri]$full).AbsoluteUri
         if ($uri -match '^file:///[a-z]:') {
             $uri = $uri.Substring(0, 8) + $uri.Substring(8, 1).ToUpperInvariant() + $uri.Substring(9)

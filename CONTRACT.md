@@ -555,6 +555,21 @@ cold. None is a contract change; each is banked here deliberately.
   budget, the hook was cut before it reached the fallback in every trial, so the fallback takes effect where the hook
   is given longer (docs/DEV_NOTES.md). **No knob, no status token, no CLI flag and no exit code is added.** Recorded
   here as a **note, not an amendment**.
+- **Which settings file governs a scan, and a file whose name a path or a URI reads specially (NOT a Tier-1 frozen
+  surface) -- dispatch 000324.** `scripts/lsp-scan.ps1` now walks the settings lookup for every file it analyzes up
+  past the scan root to the repository root (the nearest directory at or above the scan root holding a `.git`
+  entry), so a scan of a subdirectory is governed by the repository's root settings file, as the edit hook is in a
+  session at the repository root; with no repository root the walk stops at the scan root as before, and a settings
+  file above the scan root that a scanned file has no nearer one than is named on stderr by every scan and refused
+  by a managed one (owner rulings REL1-R1 and REL1-R2). The `ProhibitedSuppressions` pass hands
+  `Invoke-ScriptAnalyzer` each file's path escaped, and on Windows the daemon spells a drive-letter path's document
+  URI as PSES publishes it, so a file whose name holds `[`, `]` or one of `! $ & ' ( ) + , ; = @` is analyzed and
+  re-surfaced like any other (owner ruling REL1-R3); the SARIF `originalUriBaseIds.SRCROOT` of a drive-letter scan
+  root is spelled the same way. Behavior changes recorded in the CHANGELOG. Additive and outside the frozen
+  surface: one managed-scan reason code (`policy-settings-above-root`) and one stderr warning line from
+  `lsp-scan.ps1`; `docs/scan-receipt.schema.json` is unchanged. **No knob, no status token, no CLI flag and no exit
+  code is added**; the scan's exit codes are unchanged (0 / 2 / 3 / 4). Recorded here as a **note, not an
+  amendment**.
 
 ---
 

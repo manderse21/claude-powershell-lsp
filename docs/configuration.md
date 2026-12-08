@@ -556,6 +556,15 @@ instead, deliberately not the same shape:
   rule id -- true enforcement, paid once per scan rather than once per keystroke. Since dispatch
   000305 the same `-OrgPolicyPath` also drives the scan's MAIN pass (see below), so a scan reports
   the edit-path `ProhibitedSuppression` finding too -- the same finding the hook raises while editing.
+  The pass covers every file the scan analyzed, whatever its name holds (dispatch 000324, owner ruling
+  REL1-R3). `Invoke-ScriptAnalyzer` has no `-LiteralPath`, and its `-Path` reads `[`, `]`, `*` and `?`
+  as wildcards, so the pass hands it each file's path with a backtick before every backtick, `[`, `]`,
+  `*` and `?` -- written by the plugin itself, because `[WildcardPattern]::Escape` leaves a backtick
+  as it is on Windows PowerShell 5.1. Before, a file named `thing[1].ps1` was read as a pattern: the
+  pass analyzed `thing1.ps1` when one existed and nothing when none did (measured on Windows
+  PowerShell 5.1 and PowerShell 7), so the file's own suppression was never re-surfaced, and on
+  Windows PowerShell 5.1 a managed scan certified (on PowerShell 7 such a file was not analyzed at
+  all, and the scan refused).
 
 Empty (the default, and every policy written before this feature existed) runs neither pass, costs
 nothing, and -- like `RequiredRules` above -- inherits the same fail-open and integrity guarantees
