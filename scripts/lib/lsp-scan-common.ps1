@@ -299,6 +299,226 @@ function Get-ScanSettingsAboveRootWarning {
         ' directory that holds the settings file. See docs/repository-scanning.md.')
 }
 
+# --- an aliased scan root (dispatch 000325, REL2; owner rulings REL2-R4 and REL1-RC1) ----------------------------------
+# The settings walk (REL1-R1, REL1-R2) is lexical: it climbs the scan root AS GIVEN. A scan root reached through a
+# junction, a symbolic link, a substituted drive or a mapped network drive therefore climbs the alias's parents, not the
+# repository's: a managed scan of an alias into a repository's src\ found neither the repository root nor its settings
+# file, and certified on PSES's defaults (dispatch 000324, row r1-junction-alias, both hosts). Measured again at the base
+# of this leg for a junction, a substituted drive, a mapped drive and a file reached through a junction, on both hosts.
+# The functions below read the root's FINAL path -- where the file system holds it -- and compare what the walk from
+# there finds with what the walk from the path as given finds.
+
+function Get-ScanFinalPathSource {
+    # The C# behind Get-ScanFinalPath on Windows: GetFinalPathNameByHandleW on a handle opened for its attributes only
+    # (FILE_READ_ATTRIBUTES; FILE_FLAG_BACKUP_SEMANTICS, so a directory opens too), with VOLUME_NAME_DOS. Every junction,
+    # symbolic link, substituted drive and mapped network drive on the way is resolved: measured on both hosts, a
+    # junction and a subst drive give the drive path they lead to, a mapped drive gives \\?\UNC\server\share\... The
+    # \\?\ and \\?\UNC\ prefixes are turned back into an ordinary drive or UNC path. A path is opened with the \\?\
+    # prefix, so a long one opens too. Compiles under Windows PowerShell 5.1 (C# 5) and PowerShell 7 alike.
+    return @'
+using System;
+using System.Runtime.InteropServices;
+using System.Text;
+namespace PowerShellLsp.ScanAlias {
+    public static class FinalPath {
+        [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+        private static extern IntPtr CreateFileW(string name, uint access, uint share, IntPtr security, uint disposition, uint flags, IntPtr template);
+        [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+        private static extern uint GetFinalPathNameByHandleW(IntPtr handle, StringBuilder buffer, uint size, uint flags);
+        [DllImport("kernel32.dll", SetLastError = true)]
+        private static extern bool CloseHandle(IntPtr handle);
+        public static string Get(string path, out int error) {
+            error = 0;
+            string open = path;
+            if (path.StartsWith(@"\\?\", StringComparison.Ordinal)) { open = path; }
+            else if (path.StartsWith(@"\\", StringComparison.Ordinal)) { open = @"\\?\UNC\" + path.Substring(2); }
+            else { open = @"\\?\" + path; }
+            IntPtr h = CreateFileW(open, 0x80, 0x7, IntPtr.Zero, 3, 0x02000000, IntPtr.Zero);
+            if (h == new IntPtr(-1)) { error = Marshal.GetLastWin32Error(); return null; }
+            try {
+                StringBuilder sb = new StringBuilder(1024);
+                uint n = GetFinalPathNameByHandleW(h, sb, (uint)sb.Capacity, 0);
+                if (n >= (uint)sb.Capacity) {
+                    sb = new StringBuilder((int)n + 1);
+                    n = GetFinalPathNameByHandleW(h, sb, (uint)sb.Capacity, 0);
+                    if (n >= (uint)sb.Capacity) { n = 0; }
+                }
+                if (n == 0) { error = Marshal.GetLastWin32Error(); if (error == 0) { error = -1; } return null; }
+                string s = sb.ToString();
+                if (s.StartsWith(@"\\?\UNC\", StringComparison.Ordinal)) { return @"\\" + s.Substring(8); }
+                if (s.StartsWith(@"\\?\", StringComparison.Ordinal)) { return s.Substring(4); }
+                return s;
+            } finally { CloseHandle(h); }
+        }
+    }
+}
+'@
+}
+
+function Get-ScanFinalPath {
+    # THE FINAL PATH of $Path (dispatch 000325, REL2; ruling REL2-R4): where the file system holds it, every link on the way
+    # resolved. Windows: GetFinalPathNameByHandleW (Get-ScanFinalPathSource), the type compiled once per process. Linux
+    # and macOS: each component in turn, a symbolic link replaced by its target (resolved against the link's directory
+    # when relative), as realpath(3) does -- so macOS's /var, a link to /private/var, resolves. Returns @{ Path; Error }:
+    # Path is '' and Error says why when the final path cannot be read (the reader could not be compiled, a link that
+    # leads nowhere, a permission error, a loop). Never throws.
+    param([string]$Path = '')
+    $out = [pscustomobject]@{ Path = ''; Error = '' }
+    if ([string]::IsNullOrWhiteSpace($Path)) { $out.Error = 'no path'; return $out }
+    $full = ''
+    try { $full = [System.IO.Path]::GetFullPath($Path) } catch { $out.Error = [string]$_.Exception.Message; return $out }
+    if (Test-OnWindows) {
+        if ($null -eq ('PowerShellLsp.ScanAlias.FinalPath' -as [type])) {
+            try { Add-Type -TypeDefinition (Get-ScanFinalPathSource) -ErrorAction Stop }
+            catch { $out.Error = ('the final-path reader could not be compiled: ' + [string]$_.Exception.Message); return $out }
+        }
+        $err = 0
+        $final = $null
+        try { $final = [PowerShellLsp.ScanAlias.FinalPath]::Get($full, [ref]$err) } catch { $out.Error = [string]$_.Exception.Message; return $out }
+        if ([string]::IsNullOrEmpty($final)) { $out.Error = ('the file system gave no final path (Windows error ' + $err + ')'); return $out }
+        $out.Path = [string]$final
+        return $out
+    }
+    try {
+        $pending = New-Object 'System.Collections.Generic.List[string]'
+        foreach ($p in $full.Split('/')) { if ($p -ne '') { $pending.Add($p) } }
+        $cur = '/'
+        $hops = 0
+        $i = 0
+        while ($i -lt $pending.Count) {
+            $part = $pending[$i]; $i++
+            if ($part -eq '.') { continue }
+            if ($part -eq '..') { $up = [System.IO.Path]::GetDirectoryName($cur); if (-not [string]::IsNullOrEmpty($up)) { $cur = $up }; continue }
+            $next = $(if ($cur -eq '/') { '/' + $part } else { $cur + '/' + $part })
+            $item = Get-Item -LiteralPath $next -Force -ErrorAction Stop
+            $target = ''
+            if ([string]$item.LinkType -eq 'SymbolicLink') { $target = [string](@($item.Target)[0]) }
+            if ([string]::IsNullOrEmpty($target)) { $cur = $next; continue }
+            $hops++
+            if ($hops -gt 40) { throw 'too many levels of symbolic links' }
+            $rest = New-Object 'System.Collections.Generic.List[string]'
+            foreach ($t in $target.Split('/')) { if ($t -ne '') { $rest.Add($t) } }
+            for ($j = $i; $j -lt $pending.Count; $j++) { $rest.Add($pending[$j]) }
+            if ($target.StartsWith('/')) { $cur = '/' }
+            $pending = $rest
+            $i = 0
+        }
+        $out.Path = $cur
+    } catch {
+        $out.Path = ''
+        $out.Error = [string]$_.Exception.Message
+    }
+    return $out
+}
+
+function Get-ScanWalkFindings {
+    # What the settings walk from $Root finds (dispatch 000325; the walk of rulings REL1-R1 and REL1-R2): RepositoryRoot,
+    # the nearest directory at or above $Root holding .git (Get-ScanRepositoryRoot), and Settings, the nearest
+    # PSScriptAnalyzerSettings.psd1 at or above $Root -- up to and including the repository root when there is one, else up
+    # to the filesystem root, where REL1-R2 looks for one above a scan root. '' for either when there is none. Lexical, as
+    # the lookup is; found the way the lookup finds one (Join-Path, Test-Path -LiteralPath -PathType Leaf). Never throws.
+    param([string]$Root = '')
+    $repo = Get-ScanRepositoryRoot -Root $Root
+    $settings = ''
+    $sep = [System.IO.Path]::DirectorySeparatorChar
+    $alt = [System.IO.Path]::AltDirectorySeparatorChar
+    $cmp = $(if (Test-OnWindows) { [System.StringComparison]::OrdinalIgnoreCase } else { [System.StringComparison]::Ordinal })
+    $cur = ''
+    try { $cur = [System.IO.Path]::GetFullPath($Root) } catch { $cur = '' }
+    while (-not [string]::IsNullOrWhiteSpace($cur)) {
+        $leaf = $false
+        try { $leaf = Test-Path -LiteralPath (Join-Path $cur 'PSScriptAnalyzerSettings.psd1') -PathType Leaf } catch { $leaf = $false }
+        if ($leaf) { $settings = [System.IO.Path]::GetFullPath((Join-Path $cur 'PSScriptAnalyzerSettings.psd1')); break }
+        if ($repo -ne '' -and [string]::Equals($cur.TrimEnd($sep, $alt), ([string]$repo).TrimEnd($sep, $alt), $cmp)) { break }
+        $parent = ''
+        try { $parent = [System.IO.Path]::GetDirectoryName($cur) } catch { $parent = '' }
+        if ([string]::IsNullOrWhiteSpace($parent) -or $parent -eq $cur) { break }
+        $cur = $parent
+    }
+    return [pscustomobject]@{ RepositoryRoot = [string]$repo; Settings = $settings }
+}
+
+function Test-ScanSamePlace {
+    # $true when $A and $B -- two paths the walks found -- are one file system object: their final paths (Get-ScanFinalPath)
+    # are equal, compared as the platform compares paths, a trailing separator aside. $false when either is '' or either
+    # final path cannot be read.
+    param([string]$A = '', [string]$B = '')
+    if ([string]::IsNullOrWhiteSpace($A) -or [string]::IsNullOrWhiteSpace($B)) { return $false }
+    $fa = Get-ScanFinalPath -Path $A
+    $fb = Get-ScanFinalPath -Path $B
+    if ([string]::IsNullOrEmpty($fa.Path) -or [string]::IsNullOrEmpty($fb.Path)) { return $false }
+    $sep = [System.IO.Path]::DirectorySeparatorChar
+    $alt = [System.IO.Path]::AltDirectorySeparatorChar
+    $cmp = $(if (Test-OnWindows) { [System.StringComparison]::OrdinalIgnoreCase } else { [System.StringComparison]::Ordinal })
+    return [string]::Equals(([string]$fa.Path).TrimEnd($sep, $alt), ([string]$fb.Path).TrimEnd($sep, $alt), $cmp)
+}
+
+function Get-ScanRootAlias {
+    # IS THE SCAN ROOT ALIASED? (dispatch 000325, REL2; owner rulings REL2-R4 and REL1-RC1, review finding R2 of dispatch
+    # 000324.) $Root is the scan root as given (Get-ScanTargets' Root); $Target is the path the scan was asked for, so a
+    # single-file scan reads the final path of the FILE (a file reached through a link) and takes its folder. The root is
+    # ALIASED when the walk from its final path finds a repository root or a settings file (Get-ScanWalkFindings) that the
+    # walk from the root as given does not -- compared as file system objects (Test-ScanSamePlace), so a drive letter and
+    # the UNC path it maps to, or two spellings of one directory, are one place. When the final path is the given one, or
+    # both walks find the same, the root is not aliased and nothing changes. A final path that cannot be read is ALIASED
+    # too, with Unreadable set: whether a link leads elsewhere is then unknown (the charter's pre-authorized fork).
+    # Returns @{ Aliased; Unreadable; Given; Final; Found; Detail }: Found names what only the final walk found. Never throws.
+    param([string]$Root = '', [string]$Target = '')
+    $given = $Root
+    try { $given = [System.IO.Path]::GetFullPath($Root) } catch { $given = $Root }
+    $out = [pscustomobject]@{ Aliased = $false; Unreadable = $false; Given = $given; Final = ''; Found = ''; Detail = '' }
+    if ([string]::IsNullOrWhiteSpace($Root)) { return $out }
+    $probe = $given
+    $isFile = $false
+    if (-not [string]::IsNullOrWhiteSpace($Target)) {
+        try { $isFile = Test-Path -LiteralPath $Target -PathType Leaf } catch { $isFile = $false }
+        if ($isFile) { try { $probe = [System.IO.Path]::GetFullPath($Target) } catch { $probe = $Target } }
+    }
+    $fin = Get-ScanFinalPath -Path $probe
+    if ([string]::IsNullOrEmpty($fin.Path)) {
+        $out.Aliased = $true
+        $out.Unreadable = $true
+        $out.Detail = [string]$fin.Error
+        return $out
+    }
+    $final = [string]$fin.Path
+    if ($isFile) { try { $final = [System.IO.Path]::GetDirectoryName($final) } catch { } }
+    $out.Final = $final
+    $sep = [System.IO.Path]::DirectorySeparatorChar
+    $alt = [System.IO.Path]::AltDirectorySeparatorChar
+    if ([string]::Equals($final.TrimEnd($sep, $alt), $given.TrimEnd($sep, $alt), [System.StringComparison]::Ordinal)) { return $out }
+    $fromGiven = Get-ScanWalkFindings -Root $given
+    $fromFinal = Get-ScanWalkFindings -Root $final
+    $found = New-Object System.Collections.Generic.List[string]
+    if ([string]$fromFinal.RepositoryRoot -ne '' -and -not (Test-ScanSamePlace -A $fromFinal.RepositoryRoot -B $fromGiven.RepositoryRoot)) {
+        $found.Add('the repository root ' + [string]$fromFinal.RepositoryRoot)
+    }
+    if ([string]$fromFinal.Settings -ne '' -and -not (Test-ScanSamePlace -A $fromFinal.Settings -B $fromGiven.Settings)) {
+        $found.Add('the settings file ' + [string]$fromFinal.Settings)
+    }
+    if ($found.Count -gt 0) {
+        $out.Aliased = $true
+        $out.Found = ($found.ToArray() -join ' and ')
+    }
+    return $out
+}
+
+function Get-ScanRootAliasWarning {
+    # The one line every scan prints on stderr, managed or not, when Get-ScanRootAlias reads the root as aliased (dispatch
+    # 000325, ruling REL2-R4): a managed scan is also NOT CERTIFIED (policy-scan-root-aliased); an unmanaged scan proceeds
+    # as before. Names both paths -- or, when the final path could not be read, the path and why.
+    param($Alias)
+    if ([bool]$Alias.Unreadable) {
+        return ('lsp-scan: warning: the final path of the scan root ' + [string]$Alias.Given + ' could not be read (' + [string]$Alias.Detail +
+            '), so whether a junction, a symbolic link or a substituted or mapped drive leads it to a repository root or a settings' +
+            ' file this scan does not consult is unknown. Scan a path that is not reached through a link. See docs/repository-scanning.md.')
+    }
+    return ('lsp-scan: warning: the scan root ' + [string]$Alias.Given + ' is reached through a junction, a symbolic link or a substituted' +
+        ' or mapped drive; its final path is ' + [string]$Alias.Final + ', and the settings walk from there finds ' + [string]$Alias.Found +
+        ', which the walk from the scan root as given does not, so the settings that govern the repository did not govern this scan.' +
+        ' Scan the final path. See docs/repository-scanning.md.')
+}
+
 function Get-ScanRelativeUri {
     # A SARIF artifactLocation.uri: the file path relative to the scan root, with forward
     # slashes (the SARIF + GitHub code-scanning convention). A file under the root yields a
@@ -742,14 +962,17 @@ function Set-ScanChildFormatterOff {
     # removed from the child's block, and exactly one is set, to off. Explicit beats a profile
     # mapping, so a profile that maps formatOnEdit=suggest resolves off as well. Edits the child's
     # ProcessStartInfo only -- never this process's environment.
+    # EVERY SPELLING EITHER RUNTIME READS (dispatch 000325, REL2; owner ruling REL2-R1; review finding R2 of
+    # dispatch 000314). Which names were spellings used to be decided by the scan host's own comparison, and a
+    # child can run on the other runtime: PowerShell 7 reads U+200B ZERO WIDTH SPACE as nothing and Windows
+    # PowerShell 5.1 does not; 5.1 reads U+A7F2 as nothing and PowerShell 7 does not. Measured at the base: a
+    # PowerShell 7 scan's 5.1 child resolved format<U+A7F2>OnEdit=apply in 8 of 8 runs, and a 5.1 scan's
+    # PowerShell 7 child format<U+200B>OnEdit=apply in 7 of 8 -- formatting on, so the daemon could rewrite the
+    # scanned file. Test-ScanOptionSpelling decides now, as it does for the eight declared knobs below.
     param([Parameter(Mandatory = $true)][System.Diagnostics.ProcessStartInfo]$StartInfo)
-    $prefix = 'CLAUDE_PLUGIN_OPTION_'
     foreach ($name in @($StartInfo.EnvironmentVariables.Keys)) {
         $n = [string]$name
-        if (-not $n.StartsWith($prefix, [System.StringComparison]::OrdinalIgnoreCase)) { continue }
-        if (($n.Substring($prefix.Length) -replace '_', '').ToLowerInvariant() -eq 'formatonedit') {
-            $StartInfo.EnvironmentVariables.Remove($n)
-        }
+        if (Test-ScanOptionSpelling -Name $n -Key @('formatOnEdit')) { $StartInfo.EnvironmentVariables.Remove($n) }
     }
     $StartInfo.EnvironmentVariables['CLAUDE_PLUGIN_OPTION_formatOnEdit'] = 'off'
 }
@@ -763,7 +986,10 @@ function Set-ScanChildPolicy {
     # reads the knob: session-start forwards it to the daemon (RequiredRules) and the client applies
     # it (ExcludeRules, SeverityOverrides, ProhibitedSuppressions, and the closed-mode fail-closed). As
     # with formatOnEdit above, EVERY spelling the option resolver accepts is removed first and exactly
-    # one is set, so an ambient orgPolicy under another spelling cannot win the enumeration.
+    # one is set, so an ambient orgPolicy under another spelling cannot win the enumeration -- every
+    # spelling EITHER runtime reads, decided by Test-ScanOptionSpelling (dispatch 000325, ruling REL2-R1):
+    # at the base an org<U+200B>Policy displaced a declared -OrgPolicyPath in 3 of 8 runs of a 5.1 scan
+    # whose child was PowerShell 7, and a PowerShell 7 scan left org<U+A7F2>Policy for its 5.1 children.
     # $PolicyMode, when given (an explicit -PolicyMode), is set as POWERSHELL_LSP_POLICY_MODE so the
     # children fail closed exactly when the scan is managed; when it is '' the children inherit the
     # same environment value the scan resolved its mode from. An empty -OrgPolicyPath changes nothing:
@@ -774,13 +1000,9 @@ function Set-ScanChildPolicy {
         [string]$PolicyMode = ''
     )
     if (-not [string]::IsNullOrWhiteSpace($OrgPolicyPath)) {
-        $prefix = 'CLAUDE_PLUGIN_OPTION_'
         foreach ($name in @($StartInfo.EnvironmentVariables.Keys)) {
             $n = [string]$name
-            if (-not $n.StartsWith($prefix, [System.StringComparison]::OrdinalIgnoreCase)) { continue }
-            if (($n.Substring($prefix.Length) -replace '_', '').ToLowerInvariant() -eq 'orgpolicy') {
-                $StartInfo.EnvironmentVariables.Remove($n)
-            }
+            if (Test-ScanOptionSpelling -Name $n -Key @('orgPolicy')) { $StartInfo.EnvironmentVariables.Remove($n) }
         }
         $StartInfo.EnvironmentVariables['CLAUDE_PLUGIN_OPTION_orgPolicy'] = $OrgPolicyPath
     }
@@ -1008,6 +1230,10 @@ function Invoke-ScanChildProcess {
     Set-ScanChildDeclaredOptions -StartInfo $psi -HostExe $HostExe
     Set-ScanChildFormatterOff -StartInfo $psi
     Set-ScanChildPolicy -StartInfo $psi -OrgPolicyPath $OrgPolicyPath -PolicyMode $PolicyMode
+    # A Windows PowerShell 5.1 child gets a module path without PowerShell 7's directories (dispatch 000325, ruling
+    # REL2-R2; Set-WindowsPowerShellChildModulePath, lib/lsp-common.ps1): a PowerShell 7 scan given -PsHost powershell
+    # exited 4 at the base because its 5.1 children inherited them.
+    [void](Set-WindowsPowerShellChildModulePath -StartInfo $psi -HostExe $HostExe)
     $sw = [System.Diagnostics.Stopwatch]::StartNew()
     $p = [System.Diagnostics.Process]::Start($psi)
     try {
