@@ -855,7 +855,11 @@ Describe 'The settings file PSES and the formatter are handed is exactly the one
                         '    $form + ''|'' + $rules + ''|'' + $(if ($m.Success) { $m.Groups[1].Value.Length } else { ''?'' })'
                         '}'
                     ) -join "`n"), $script:RbU8)
-            $run = & $script:RbHostExe -NoLogo -NoProfile -ExecutionPolicy Bypass -Command ('& ([scriptblock]::Create([System.IO.File]::ReadAllText(''' + $driver.Replace("'", "''") + '''))) -Repo ''' + $script:RbRepo.Replace("'", "''") + ''' -Data ''' + $script:RgDataRoot.Replace("'", "''") + ''' -Settings ''' + $script:RgRepoSettings.Replace("'", "''") + '''') 2>&1
+            # Under Continue: Windows PowerShell 5.1 turns a native child's stderr into a terminating error under Stop, and a
+            # child that writes one (a tree without Get-LiteralPssaSettingsPath, say) must fail only the test that needs it.
+            $prevEap = $ErrorActionPreference; $ErrorActionPreference = 'Continue'
+            try { $run = & $script:RbHostExe -NoLogo -NoProfile -ExecutionPolicy Bypass -Command ('& ([scriptblock]::Create([System.IO.File]::ReadAllText(''' + $driver.Replace("'", "''") + '''))) -Repo ''' + $script:RbRepo.Replace("'", "''") + ''' -Data ''' + $script:RgDataRoot.Replace("'", "''") + ''' -Settings ''' + $script:RgRepoSettings.Replace("'", "''") + '''') 2>&1 }
+            finally { $ErrorActionPreference = $prevEap }
             $script:RgPssa = @{}
             foreach ($l in @($run | ForEach-Object { [string]$_ })) { $c = $l.Split('|'); if ($c.Count -eq 3) { $script:RgPssa[$c[0]] = $l } }
             $script:RgPssaRaw = @($run | ForEach-Object { [string]$_ }) -join ' / '
@@ -909,8 +913,8 @@ Describe 'The settings file PSES and the formatter are handed is exactly the one
         }
 
         It 'every run reported (this Context cannot pass vacuously)' {
+            # The 'literal' line is the REL2-G test's own: it needs the function this leg adds, so it is not asked for here.
             $script:RgPssa.ContainsKey('as-is') | Should -BeTrue -Because $script:RgPssaRaw
-            $script:RgPssa.ContainsKey('literal') | Should -BeTrue -Because $script:RgPssaRaw
             foreach ($r in @($script:RgRoot, $script:RgSub)) { $r.Sarif | Should -Not -BeNullOrEmpty -Because ('stderr: ' + $r.Err) }
             $script:RgFmt | Should -Not -BeNullOrEmpty
         }
