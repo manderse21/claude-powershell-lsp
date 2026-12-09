@@ -263,13 +263,16 @@ Describe 'A Windows PowerShell 5.1 child the plugin starts gets a module path wi
         }
     }
 
-    It 'REL2 control (REL2-B, a tripwire): every process start under scripts/ written as [Diagnostics.Process]::Start or ::new, any .Start() call, Start-Process (direct or looked up by name), New-Object Diagnostics.Process, Start-Job, Start-ThreadJob, or a powershell, pwsh or cmd command is a launch the census reviewed, and each one it reviewed is still there, so a new one fails here until it is reviewed (review findings R3 and R7; the base has the same six)' {
+    It 'REL2 control (REL2-B, a tripwire): every process start under scripts/ written as [Diagnostics.Process]::Start or ::new, any .Start() call, Start-Process (direct or looked up by name), New-Object Diagnostics.Process, Start-Job, Start-ThreadJob, or a command named powershell, pwsh or cmd (bare or by its path) is a launch the census reviewed, and each one it reviewed is still there, so a new one fails here until it is reviewed; the call operator on a variable or other expression is outside it (review findings R3, R7 and R10; the base has the same six)' {
         # File and enclosing function ('' at a script's top level) of each start the census in the dispatch 000325 artifacts
         # disposed: the four above, which can start Windows PowerShell 5.1, and two that start pwsh only -- doctor's native-serve
         # observation and the native-serve probe. The daemon launch's Start-Process off Windows shares Start-PsesDaemonDetached.
-        # Left to the census: the call operator on a variable holding a host (& $hostExe). PowerShell 7 repairs a
-        # powershell.exe it starts that way (measured: the census's callOperator mode), and a 5.1 parent passes on its own
-        # value, which the four launches above keep clean.
+        # Outside this check, and left to the census (probes/launch-census.ps1 and census-dispositions.ps1 in those artifacts,
+        # whose dispositions fail on a call-operator target they do not know): the call operator on a variable or other
+        # expression -- & $hostExe, & $env:ComSpec /c ..., & (Get-Command ...). PowerShell 7 repairs a powershell.exe it
+        # starts directly that way (measured: the census's callOperator mode), but not one started through an intermediate
+        # cmd, which is why the census reviews every such target. Any .Start() call is matched, a Stopwatch's too: such a
+        # match is reviewed and listed here, not a defect of the product.
         $reviewed = @('scripts/lib/lsp-scan-common.ps1|Invoke-ScanChildProcess', 'scripts/lib/lsp-common.ps1|Start-PsesDaemonDetached',
             'scripts/pses-daemon.ps1|Start-PsesProcess', 'scripts/pses-serve-shim.ps1|', 'scripts/doctor.ps1|Get-DoctorNativeServeObservation',
             'scripts/probe-native-serve.ps1|')
@@ -284,8 +287,9 @@ Describe 'A Windows PowerShell 5.1 child the plugin starts gets a module path wi
                         ($n -is [System.Management.Automation.Language.InvokeMemberExpressionAst] -and $n.Static -and @('Start', 'new') -contains [string]$n.Member -and
                             $n.Expression -is [System.Management.Automation.Language.TypeExpressionAst] -and ([string]$n.Expression.TypeName.FullName) -match '(^|\.)Process$') -or
                         ($n -is [System.Management.Automation.Language.InvokeMemberExpressionAst] -and -not $n.Static -and [string]$n.Member -eq 'Start') -or
-                        ($n -is [System.Management.Automation.Language.CommandAst] -and @('Start-Process', 'start', 'saps', 'Start-Job', 'Start-ThreadJob',
-                                'powershell', 'powershell.exe', 'pwsh', 'pwsh.exe', 'cmd', 'cmd.exe') -contains $n.GetCommandName()) -or
+                        ($n -is [System.Management.Automation.Language.CommandAst] -and @('Start-Process', 'start', 'saps', 'Start-Job', 'Start-ThreadJob') -contains $n.GetCommandName()) -or
+                        ($n -is [System.Management.Automation.Language.CommandAst] -and @('powershell', 'pwsh', 'cmd') -contains
+                            ((([string]$n.GetCommandName()) -replace '^.*[\\/]', '') -replace '\.exe$', '')) -or
                         ($n -is [System.Management.Automation.Language.CommandAst] -and $n.GetCommandName() -eq 'New-Object' -and ([string]$n.Extent.Text) -match 'Diagnostics\.Process\b') -or
                         ($n -is [System.Management.Automation.Language.StringConstantExpressionAst] -and ([string]$n.Value) -match '(^|\\)Start-Process$') }, $true))
             foreach ($st in $starts) {
@@ -890,6 +894,7 @@ Describe 'The settings file PSES and the formatter are handed is exactly the one
             foreach ($r in @($s, $a)) {
                 [string]$r['formatStatus'] | Should -BeExactly 'error'
                 [string]$r['error'] | Should -Match 'wildcard'
+                ([regex]::Matches([string]$r['error'], 'no copy could be made')).Count | Should -Be 1 -Because ([string]$r['error'])
                 [string]$r['settingsPath'] | Should -BeExactly (Join-Path (Split-Path -Parent $script:RgFmtFile) 'PSScriptAnalyzerSettings.psd1')
             }
             [bool]$a['applied'] | Should -BeFalse

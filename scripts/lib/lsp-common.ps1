@@ -2666,7 +2666,8 @@ function Get-LiteralPssaSettingsPath {
     # original during a session reaches PSES at its next session (as the settings validation already does, ruling K08).
     # Returns @{ Path; Copied; Literal; Detail }: Path is what to hand PSScriptAnalyzer; Literal is $false only when Path
     # still holds such a character -- the copy's own path would (a data root under a directory named with one), or the
-    # copy could not be made and verified -- and Detail then says why. Never throws.
+    # copy could not be made and verified -- and Detail then says why, always beginning 'no copy could be made: '. Never
+    # throws.
     param([string]$Path = '', [string]$DataRoot = '')
     if (-not (Test-PssaSettingsPathWildcard -Path $Path)) { return @{ Path = $Path; Copied = $false; Literal = $true; Detail = '' } }
     $tmp = ''
@@ -2678,7 +2679,7 @@ function Get-LiteralPssaSettingsPath {
         $dir = Get-MergedPssaSettingsDir -DataRoot $DataRoot
         $target = Join-Path $dir ('literal-settings-' + $sha.Substring(0, 16) + '.psd1')
         if (Test-PssaSettingsPathWildcard -Path $target) {
-            return @{ Path = $Path; Copied = $false; Literal = $false; Detail = ('the data root itself holds such a character (' + $DataRoot + ')') }
+            return @{ Path = $Path; Copied = $false; Literal = $false; Detail = ('no copy could be made: the data root itself holds such a character (' + $DataRoot + ')') }
         }
         New-ContainedDirectory -Path $dir
         $reused = $false
