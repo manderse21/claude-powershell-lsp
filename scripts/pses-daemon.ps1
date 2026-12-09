@@ -2022,9 +2022,16 @@ function Get-FormatSuggestion {
         $text = [System.IO.File]::ReadAllText($full)
         # Invoke-Formatter opens -Settings as a wildcard pattern too (dispatch 000325, ruling REL2-R5; measured on both hosts):
         # it is handed exactly the resolved file -- a copy of its bytes when its path holds *, ?, [ or ]
-        # (Get-LiteralPssaSettingsPath). The answer still names the resolved file.
-        $fmtSettings = [string](Get-LiteralPssaSettingsPath -Path $settings -DataRoot $DataRoot).Path
-        if ($fmtSettings -cne $settings) { Write-DLog ('format: ' + $settings + ' holds a character PSScriptAnalyzer reads as a wildcard; Invoke-Formatter is handed a copy of its bytes, ' + $fmtSettings) }
+        # (Get-LiteralPssaSettingsPath). The answer still names the resolved file. When no such copy can be made, the
+        # formatter is not run at all (review finding R4): another file could govern it, so the answer is the fail-safe
+        # 'error' this function returns for any failure, and the client suggests nothing.
+        $fmtLiteral = Get-LiteralPssaSettingsPath -Path $settings -DataRoot $DataRoot
+        $fmtSettings = [string]$fmtLiteral.Path
+        if (-not [bool]$fmtLiteral.Literal) {
+            Write-DLog ('format: NOT run -- ' + $settings + ' holds a character PSScriptAnalyzer reads as a wildcard, and ' + [string]$fmtLiteral.Detail)
+            $resp['formatStatus'] = 'error'; $resp['error'] = ('the settings file path holds a character PSScriptAnalyzer reads as a wildcard and no copy of it could be made: ' + [string]$fmtLiteral.Detail); return $resp
+        }
+        if ([bool]$fmtLiteral.Copied) { Write-DLog ('format: ' + $settings + ' holds a character PSScriptAnalyzer reads as a wildcard; Invoke-Formatter is handed a copy of its bytes, ' + $fmtSettings) }
         $fmt = Invoke-RepoFormatter -Text $text -SettingsPath $fmtSettings
         if (-not $fmt.ok) {
             Write-DLog ('format: formatter degraded (' + [string]$fmt.reason + '): ' + [string]$fmt.error)
@@ -2081,9 +2088,16 @@ function Invoke-FormatApply {
         $resp['settingsPath'] = $settings
         # Decode for the formatter exactly as suggest does (ReadAllText: BOM-aware, UTF-8 default).
         $text = [System.IO.File]::ReadAllText($full)
-        # Exactly the resolved settings file, as suggest hands it (dispatch 000325, ruling REL2-R5).
-        $fmtSettings = [string](Get-LiteralPssaSettingsPath -Path $settings -DataRoot $DataRoot).Path
-        if ($fmtSettings -cne $settings) { Write-DLog ('format-apply: ' + $settings + ' holds a character PSScriptAnalyzer reads as a wildcard; Invoke-Formatter is handed a copy of its bytes, ' + $fmtSettings) }
+        # Exactly the resolved settings file, as suggest hands it (dispatch 000325, ruling REL2-R5) -- and, as there, no
+        # format at all when no copy at a path without a wildcard character can be made (review finding R4): nothing is
+        # written, and the answer is the fail-safe 'error'.
+        $fmtLiteral = Get-LiteralPssaSettingsPath -Path $settings -DataRoot $DataRoot
+        $fmtSettings = [string]$fmtLiteral.Path
+        if (-not [bool]$fmtLiteral.Literal) {
+            Write-DLog ('format-apply: NOT run -- ' + $settings + ' holds a character PSScriptAnalyzer reads as a wildcard, and ' + [string]$fmtLiteral.Detail)
+            $resp['formatStatus'] = 'error'; $resp['error'] = ('the settings file path holds a character PSScriptAnalyzer reads as a wildcard and no copy of it could be made: ' + [string]$fmtLiteral.Detail); return $resp
+        }
+        if ([bool]$fmtLiteral.Copied) { Write-DLog ('format-apply: ' + $settings + ' holds a character PSScriptAnalyzer reads as a wildcard; Invoke-Formatter is handed a copy of its bytes, ' + $fmtSettings) }
         $fmt = Invoke-RepoFormatter -Text $text -SettingsPath $fmtSettings
         if (-not $fmt.ok) {
             Write-DLog ('format-apply: formatter degraded (' + [string]$fmt.reason + '): ' + [string]$fmt.error)

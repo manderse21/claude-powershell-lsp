@@ -965,10 +965,11 @@ function Set-ScanChildFormatterOff {
     # EVERY SPELLING EITHER RUNTIME READS (dispatch 000325, REL2; owner ruling REL2-R1; review finding R2 of
     # dispatch 000314). Which names were spellings used to be decided by the scan host's own comparison, and a
     # child can run on the other runtime: PowerShell 7 reads U+200B ZERO WIDTH SPACE as nothing and Windows
-    # PowerShell 5.1 does not; 5.1 reads U+A7F2 as nothing and PowerShell 7 does not. Measured at the base: a
-    # PowerShell 7 scan's 5.1 child resolved format<U+A7F2>OnEdit=apply in 8 of 8 runs, and a 5.1 scan's
-    # PowerShell 7 child format<U+200B>OnEdit=apply in 7 of 8 -- formatting on, so the daemon could rewrite the
-    # scanned file. Test-ScanOptionSpelling decides now, as it does for the eight declared knobs below.
+    # PowerShell 5.1 does not; 5.1 reads U+A7F2 as nothing and PowerShell 7 does not. Measured at the base, three
+    # times 8 runs: a PowerShell 7 scan's 5.1 child resolved format<U+A7F2>OnEdit=apply in 8 of 8 each time, and a
+    # 5.1 scan's PowerShell 7 child format<U+200B>OnEdit=apply in 2, 5 and 4 of 8 (which spelling a PowerShell 7
+    # child enumerates first changes from one process to the next) -- formatting on, so the daemon could rewrite
+    # the scanned file. Test-ScanOptionSpelling decides now, as it does for the eight declared knobs below.
     param([Parameter(Mandatory = $true)][System.Diagnostics.ProcessStartInfo]$StartInfo)
     foreach ($name in @($StartInfo.EnvironmentVariables.Keys)) {
         $n = [string]$name
@@ -988,8 +989,9 @@ function Set-ScanChildPolicy {
     # with formatOnEdit above, EVERY spelling the option resolver accepts is removed first and exactly
     # one is set, so an ambient orgPolicy under another spelling cannot win the enumeration -- every
     # spelling EITHER runtime reads, decided by Test-ScanOptionSpelling (dispatch 000325, ruling REL2-R1):
-    # at the base an org<U+200B>Policy displaced a declared -OrgPolicyPath in 3 of 8 runs of a 5.1 scan
-    # whose child was PowerShell 7, and a PowerShell 7 scan left org<U+A7F2>Policy for its 5.1 children.
+    # at the base an org<U+200B>Policy displaced a declared -OrgPolicyPath in 1, 3 and 4 of 8 runs (three
+    # measurements) of a 5.1 scan whose child was PowerShell 7, and a PowerShell 7 scan left org<U+A7F2>Policy for
+    # its 5.1 children.
     # $PolicyMode, when given (an explicit -PolicyMode), is set as POWERSHELL_LSP_POLICY_MODE so the
     # children fail closed exactly when the scan is managed; when it is '' the children inherit the
     # same environment value the scan resolved its mode from. An empty -OrgPolicyPath changes nothing:

@@ -237,10 +237,11 @@ Describe 'A Windows PowerShell 5.1 child the plugin starts gets a module path wi
         $env:PSModulePath | Should -Not -BeNullOrEmpty -Because 'this process''s own value is never touched'
     }
 
-    It 'REL2-B: every place under scripts/ that starts a host that may be Windows PowerShell 5.1 hands it the module path Get-WindowsPowerShellModulePath computes, before the start (the census in the dispatch 000325 artifacts)' {
+    It 'REL2-B: each of the four launches the census found that can start Windows PowerShell 5.1 with a block of its own hands it the module path Get-WindowsPowerShellModulePath computes, before the start (the census in the dispatch 000325 artifacts)' {
         # The four launches the census found that can start 5.1 with a block of their own: the scan child, the detached
         # daemon (both arms share one swap), the daemon's PSES and the serve shim's PSES. session-start's ensure steps run
-        # through the call operator, which PowerShell 7 repairs itself (measured).
+        # through the call operator, which PowerShell 7 repairs itself (measured). The next test fails on a launch site
+        # this list and the census do not know.
         $sites = @(
             @{ File = 'scripts/lib/lsp-scan-common.ps1'; Function = 'Invoke-ScanChildProcess'; Call = 'Set-WindowsPowerShellChildModulePath'; Start = '[System.Diagnostics.Process]::Start(' }
             @{ File = 'scripts/lib/lsp-common.ps1'; Function = 'Start-PsesDaemonDetached'; Call = 'Get-WindowsPowerShellModulePath'; Start = '-ArgumentList $daemonCommandLine -WindowStyle Hidden' }
@@ -260,6 +261,37 @@ Describe 'A Windows PowerShell 5.1 child the plugin starts gets a module path wi
             $at | Should -BeGreaterOrEqual 0 -Because ($s.File + ' ' + $s.Function + ' must call ' + $s.Call)
             $at | Should -BeLessThan ($text.IndexOf($s.Start)) -Because ($s.Call + ' comes before the start in ' + $s.File + ' ' + $s.Function)
         }
+    }
+
+    It 'REL2 control (REL2-B, a tripwire): every process start under scripts/ -- [Diagnostics.Process]::Start, Start-Process, or Start-Process looked up by name -- is a launch the census reviewed, and each one it reviewed is still there, so a new launch site fails here until it is reviewed (review finding R3; the base has the same six)' {
+        # File and enclosing function ('' at a script's top level) of each start the census in the dispatch 000325 artifacts
+        # disposed: the four above, which can start Windows PowerShell 5.1, and two that start pwsh only -- doctor's native-serve
+        # observation and the native-serve probe. The daemon launch's Start-Process off Windows shares Start-PsesDaemonDetached.
+        $reviewed = @('scripts/lib/lsp-scan-common.ps1|Invoke-ScanChildProcess', 'scripts/lib/lsp-common.ps1|Start-PsesDaemonDetached',
+            'scripts/pses-daemon.ps1|Start-PsesProcess', 'scripts/pses-serve-shim.ps1|', 'scripts/doctor.ps1|Get-DoctorNativeServeObservation',
+            'scripts/probe-native-serve.ps1|')
+        $found = New-Object 'System.Collections.Generic.HashSet[string]' ([System.StringComparer]::Ordinal)
+        $unknown = New-Object System.Collections.Generic.List[string]
+        $scriptsDir = [System.IO.Path]::GetFullPath($script:RbScripts).TrimEnd('\', '/')
+        foreach ($f in @(Get-ChildItem -LiteralPath $scriptsDir -Recurse -File | Where-Object { @('.ps1', '.psm1') -contains $_.Extension })) {
+            $rel = 'scripts/' + $f.FullName.Substring($scriptsDir.Length + 1).Replace('\', '/')
+            $tok = $null; $err = $null
+            $ast = [System.Management.Automation.Language.Parser]::ParseFile($f.FullName, [ref]$tok, [ref]$err)
+            $starts = @($ast.FindAll({ param($n)
+                        ($n -is [System.Management.Automation.Language.InvokeMemberExpressionAst] -and $n.Static -and [string]$n.Member -eq 'Start' -and
+                            $n.Expression -is [System.Management.Automation.Language.TypeExpressionAst] -and ([string]$n.Expression.TypeName.FullName) -match '(^|\.)Process$') -or
+                        ($n -is [System.Management.Automation.Language.CommandAst] -and @('Start-Process', 'start', 'saps') -contains $n.GetCommandName()) -or
+                        ($n -is [System.Management.Automation.Language.StringConstantExpressionAst] -and ([string]$n.Value) -match '(^|\\)Start-Process$') }, $true))
+            foreach ($st in $starts) {
+                $p = $st.Parent; $name = ''
+                while ($null -ne $p) { if ($p -is [System.Management.Automation.Language.FunctionDefinitionAst]) { $name = $p.Name; break }; $p = $p.Parent }
+                $key = $rel + '|' + $name
+                [void]$found.Add($key)
+                if ($reviewed -notcontains $key) { $unknown.Add($key + ' (line ' + $st.Extent.StartLineNumber + ')') }
+            }
+        }
+        ($unknown -join ', ') | Should -BeExactly '' -Because 'a process start the census did not review may hand Windows PowerShell 5.1 PowerShell 7''s module directories'
+        (@($reviewed | Where-Object { -not $found.Contains($_) }) -join ', ') | Should -BeExactly '' -Because 'a reviewed launch that is gone means the list above is stale'
     }
 
     Context 'through the real daemon on Windows, both hosts installed' -Skip:(-not $script:RbBothHosts) {
@@ -616,7 +648,7 @@ Describe 'An aliased scan root: the walk from its final path is compared with th
         $a.Found | Should -Match 'the repository root'
     }
 
-    It 'REL2 control (REL2-F): a plain root, and a link inside the repository onto its own src (both walks agree), are not aliased' {
+    It 'REL2-F: a plain root, and a link inside the repository onto its own src (both walks agree), are not aliased (a unit of a function new in this leg, so it fails at the base; the controls through the real daemon are below)' {
         (Get-ScanRootAlias -Root (Join-Path $script:RfRepo 'src')).Aliased | Should -BeFalse
         $i = Get-ScanRootAlias -Root $script:RfInner
         $i.Aliased | Should -BeFalse -Because ('final ' + $i.Final + ', found ' + $i.Found)
@@ -767,7 +799,7 @@ Describe 'The settings file PSES and the formatter are handed is exactly the one
         @(Get-ChildItem -LiteralPath (Join-Path $script:RgData 'orgpolicy-settings') -File).Count | Should -Be 1 -Because 'no temporary file is left behind'
     }
 
-    It 'REL2 control (REL2-G): a path holding no wildcard character comes back as it went in, and nothing is copied' {
+    It 'REL2-G: a path holding no wildcard character comes back as it went in, and nothing is copied (a unit of a function new in this leg, so it fails at the base)' {
         $plain = Join-Path (New-RbTree @{ 'plain/PSScriptAnalyzerSettings.psd1' = '@{ }' }) 'plain/PSScriptAnalyzerSettings.psd1'
         $d = Join-Path $TestDrive ('rg-' + [guid]::NewGuid().ToString('N').Substring(0, 8))
         $r = Get-LiteralPssaSettingsPath -Path $plain -DataRoot $d
@@ -819,6 +851,69 @@ Describe 'The settings file PSES and the formatter are handed is exactly the one
         $w = Get-ScanSettingsPathWildcardWarning -Files @(New-RgFile -SettingsPath 'X:\r\p[1]\PSScriptAnalyzerSettings.psd1' -Delivered $true)
         $w | Should -Match ([regex]::Escape('X:\r\p[1]\PSScriptAnalyzerSettings.psd1'))
         Get-ScanSettingsPathWildcardWarning -Files @(New-RgFile -SettingsPath 'X:\r\plain\PSScriptAnalyzerSettings.psd1' -Delivered $true) | Should -BeExactly ''
+    }
+
+    Context 'the daemon''s formatter when no copy can be made (review finding R4)' {
+        BeforeAll {
+            # The two format handlers, lifted from scripts/pses-daemon.ps1 by name and run here with their daemon-script
+            # parameters ($DataRoot, $SettingsPath) set in the caller, as dynamic scoping hands them on. Invoke-RepoFormatter is
+            # replaced by a recorder, so a test sees whether the formatter ran and with which settings path.
+            $daemonAst = [System.Management.Automation.Language.Parser]::ParseFile((Join-Path $script:RbScripts 'pses-daemon.ps1'), [ref]$null, [ref]$null)
+            foreach ($name in @('Get-FormatSuggestion', 'Invoke-FormatApply')) {
+                $fn = $daemonAst.Find({ param($n) $n -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $n.Name -eq $name }, $true)
+                if ($null -eq $fn) { throw ('pses-daemon.ps1 has no ' + $name) }
+                . ([scriptblock]::Create([string]$fn.Extent.Text))
+            }
+            $script:RgFmtLog = New-Object System.Collections.Generic.List[string]
+            $script:RgFmtCalls = New-Object System.Collections.Generic.List[string]
+            function Write-DLog { param([string]$m) $script:RgFmtLog.Add($m) }
+            function Initialize-FormatterModule { return $true }
+            function Invoke-RepoFormatter { param([string]$Text, [string]$SettingsPath) $script:RgFmtCalls.Add($SettingsPath); return @{ ok = $true; formatted = ($Text + "# formatted`n") } }
+            $script:RgFmtTree = New-RbTree @{ 'p[1]/PSScriptAnalyzerSettings.psd1' = (Get-RgSettingsText 'PSAvoidUsingCmdletAliases' 2); 'p[1]/f.ps1' = "function Get-Y {`nparam()`n1`n}`n"; 'p1/PSScriptAnalyzerSettings.psd1' = (Get-RgSettingsText 'PSAvoidGlobalVars' 8); 'd[2]/' = ''; 'dplain/' = '' }
+            $script:RgFmtFile = Join-Path $script:RgFmtTree 'p[1]/f.ps1'
+            $script:RgFmtBytes = [System.IO.File]::ReadAllBytes($script:RgFmtFile)
+        }
+
+        It 'REL2-G: with a data root whose own path holds [ ] (so no copy without one can be made), neither format handler runs the formatter: the answer is the fail-safe error naming the wildcard, and the file is not written' {
+            # The daemon-script parameters the lifted handlers read, set in this scope for them to find.
+            Set-Variable -Name 'DataRoot' -Value (Join-Path $script:RgFmtTree 'd[2]')
+            Set-Variable -Name 'SettingsPath' -Value ''
+            $script:RgFmtCalls.Clear(); $script:RgFmtLog.Clear()
+            $s = Get-FormatSuggestion -filePath $script:RgFmtFile -cwd (Split-Path -Parent $script:RgFmtFile)
+            $a = Invoke-FormatApply -filePath $script:RgFmtFile -cwd (Split-Path -Parent $script:RgFmtFile)
+            foreach ($r in @($s, $a)) {
+                [string]$r['formatStatus'] | Should -BeExactly 'error'
+                [string]$r['error'] | Should -Match 'wildcard'
+                [string]$r['settingsPath'] | Should -BeExactly (Join-Path (Split-Path -Parent $script:RgFmtFile) 'PSScriptAnalyzerSettings.psd1')
+            }
+            [bool]$a['applied'] | Should -BeFalse
+            $script:RgFmtCalls.Count | Should -Be 0 -Because 'the formatter must not run when another file could govern it'
+            @($script:RgFmtLog | Where-Object { $_ -match 'NOT run' }).Count | Should -Be 2
+            [System.Convert]::ToBase64String([System.IO.File]::ReadAllBytes($script:RgFmtFile)) | Should -BeExactly ([System.Convert]::ToBase64String($script:RgFmtBytes))
+        }
+
+        It 'REL2-G: with a data root that holds no such character, the formatter runs, handed the copy under that root' {
+            $plainRoot = Join-Path $script:RgFmtTree 'dplain'
+            Set-Variable -Name 'DataRoot' -Value $plainRoot
+            Set-Variable -Name 'SettingsPath' -Value ''
+            $script:RgFmtCalls.Clear(); $script:RgFmtLog.Clear()
+            $s = Get-FormatSuggestion -filePath $script:RgFmtFile -cwd (Split-Path -Parent $script:RgFmtFile)
+            [string]$s['formatStatus'] | Should -BeExactly 'ok'
+            $script:RgFmtCalls.Count | Should -Be 1
+            $script:RgFmtCalls[0] | Should -BeLike ((Join-Path $plainRoot 'orgpolicy-settings') + '*literal-settings-*.psd1')
+        }
+
+        It 'REL2 control (REL2-G): a settings file whose path holds no wildcard character reaches the formatter as it is, whatever the data root -- the lifted handlers and their stand-ins run at the base too' {
+            $plain = New-RbTree @{ 'plain/PSScriptAnalyzerSettings.psd1' = (Get-RgSettingsText 'PSAvoidUsingCmdletAliases' 2); 'plain/f.ps1' = "function Get-Y {`nparam()`n1`n}`n" }
+            Set-Variable -Name 'DataRoot' -Value (Join-Path $script:RgFmtTree 'd[2]')
+            Set-Variable -Name 'SettingsPath' -Value ''
+            $script:RgFmtCalls.Clear(); $script:RgFmtLog.Clear()
+            $s = Get-FormatSuggestion -filePath ([System.IO.Path]::Combine($plain, 'plain', 'f.ps1')) -cwd ([System.IO.Path]::Combine($plain, 'plain'))
+            [string]$s['formatStatus'] | Should -BeExactly 'ok'
+            [bool]$s['changed'] | Should -BeTrue
+            $script:RgFmtCalls.Count | Should -Be 1
+            $script:RgFmtCalls[0] | Should -BeExactly ([System.IO.Path]::Combine($plain, 'plain', 'PSScriptAnalyzerSettings.psd1'))
+        }
     }
 
     Context 'through PSScriptAnalyzer and the real daemon on this host' {
