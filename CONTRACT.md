@@ -577,7 +577,7 @@ cold. None is a contract change; each is banked here deliberately.
   does not (REL2-R4); the settings file PSES and the formatter are handed is the one resolved, a copy under the data root
   when its path holds a wildcard character (REL2-R5); a scan removes `formatOnEdit` and `orgPolicy` from its children
   under every spelling either PowerShell reads (REL2-R1); a respawn whose initialize times out spends the existing
-  respawn budget; `lsp-query.ps1` uses a rooted `-File` as given. Behavior changes recorded in the CHANGELOG. Additive and
+  respawn budget. Behavior changes recorded in the CHANGELOG. Additive and
   outside the frozen surface: two managed-scan reason codes (`policy-scan-root-aliased`, `policy-settings-path-wildcard`)
   and two stderr warning lines from `lsp-scan.ps1`; `docs/scan-receipt.schema.json` is unchanged. **No knob, no status
   token, no CLI flag, no exit code and no timing constant is added.** Recorded here as a **note, not an amendment**.
