@@ -355,6 +355,99 @@ function Resolve-PsHost {
     return $null
 }
 
+# --- a Windows PowerShell 5.1 child's module path (dispatch 000325, REL2; ruling REL2-R2) ------------------------
+# PowerShell 7 puts its own module directories at the front of PSModulePath, and a child inherits its parent's
+# environment. Windows PowerShell 5.1 started with that value resolves Microsoft.PowerShell.Utility and its peers to
+# PowerShell 7's copies, which it cannot load: Import-PowerShellDataFile is "not recognized", ensure-pssa misreads the
+# vendored analyzer and PSES never starts. PowerShell 7 takes its directories out itself only for a powershell.exe its
+# call operator starts (about_PSModulePath, "Starting Windows PowerShell from PowerShell 7"). Measured at the base, from
+# a PowerShell 7 parent: the call operator gave the 5.1 child its own three directories; ProcessStartInfo and
+# Start-Process -WindowStyle Hidden gave it PowerShell 7's six, and Import-PowerShellDataFile did not resolve. So a
+# PowerShell 7 scan given -PsHost powershell exited 4, and a session whose ps_host is powershell -- every hook runs
+# under pwsh -- never had a working analyzer. Every place the plugin starts Windows PowerShell 5.1 another way hands
+# that child the value Get-WindowsPowerShellModulePath computes; nothing else about its environment changes.
+
+function Test-WindowsPowerShellHost {
+    # $true when $HostExe -- a Resolve-PsHost result ('powershell', 'pwsh') or a path to a host -- names Windows
+    # PowerShell 5.1: on Windows, a file whose name without its extension is powershell, in any letter case. $false on
+    # Linux and macOS, for pwsh, and for an empty value. Pure; never throws.
+    param([string]$HostExe = '')
+    if ([string]::IsNullOrWhiteSpace($HostExe)) { return $false }
+    if (-not (Test-OnWindows)) { return $false }
+    $leaf = ''
+    try { $leaf = [System.IO.Path]::GetFileNameWithoutExtension($HostExe.Trim().Trim('"')) } catch { return $false }
+    return [string]::Equals($leaf, 'powershell', [System.StringComparison]::OrdinalIgnoreCase)
+}
+
+function Get-PowerShell7ModuleDirectory {
+    # The module directories PowerShell 7 itself adds to PSModulePath, as about_PSModulePath names them: the CurrentUser
+    # one (<Documents>\PowerShell\Modules -- Documents as the shell folder says, which OneDrive can move), the AllUsers one
+    # ($env:ProgramFiles\PowerShell\Modules) and, when this host is PowerShell 7, its own $PSHOME\Modules. Windows only;
+    # @() elsewhere. Never throws.
+    if (-not (Test-OnWindows)) { return @() }
+    $dirs = New-Object System.Collections.ArrayList
+    try {
+        $docs = [System.Environment]::GetFolderPath([System.Environment+SpecialFolder]::MyDocuments)
+        if (-not [string]::IsNullOrWhiteSpace($docs)) { [void]$dirs.Add([System.IO.Path]::Combine($docs, 'PowerShell', 'Modules')) }
+    } catch { }
+    if (-not [string]::IsNullOrWhiteSpace($env:ProgramFiles)) { [void]$dirs.Add([System.IO.Path]::Combine($env:ProgramFiles, 'PowerShell', 'Modules')) }
+    if ($PSVersionTable.PSVersion.Major -ge 6 -and -not [string]::IsNullOrWhiteSpace($PSHOME)) { [void]$dirs.Add([System.IO.Path]::Combine($PSHOME, 'Modules')) }
+    return @($dirs)
+}
+
+function Get-WindowsPowerShellModulePath {
+    # THE MODULE PATH A WINDOWS POWERSHELL 5.1 CHILD IS GIVEN (ruling REL2-R2): $ModulePath (the parent's, by default)
+    # with PowerShell 7's module directories taken out -- what PowerShell 7's own call operator gives a powershell.exe it
+    # starts. An entry goes when it is one of Get-PowerShell7ModuleDirectory's, or when it is a directory named Modules
+    # beside a pwsh.exe: the $PSHOME\Modules of any PowerShell 7 wherever installed, so a parent that is not
+    # PowerShell 7 but inherited its value does not pass it on. Compared without regard to letter case or a trailing
+    # separator (PowerShell 7 spelled its own c:\program files\powershell\7\Modules here). Every other entry stays, in
+    # order and as written, empty ones included; with none taken out the value comes back exactly as it went in. Linux
+    # and macOS, where there is no Windows PowerShell, get it unchanged. Never throws.
+    param([AllowNull()][AllowEmptyString()][string]$ModulePath = $env:PSModulePath)
+    if ([string]::IsNullOrEmpty($ModulePath)) { return [string]$ModulePath }
+    if (-not (Test-OnWindows)) { return $ModulePath }
+    $drop = New-Object 'System.Collections.Generic.HashSet[string]' ([System.StringComparer]::OrdinalIgnoreCase)
+    foreach ($d in @(Get-PowerShell7ModuleDirectory)) { [void]$drop.Add(([string]$d).TrimEnd('\', '/')) }
+    $kept = New-Object System.Collections.Generic.List[string]
+    $removed = $false
+    foreach ($entry in $ModulePath.Split(';')) {
+        $key = ([string]$entry).Trim().Trim('"').TrimEnd('\', '/')
+        $isPs7 = $false
+        if ($key -ne '') {
+            if ($drop.Contains($key)) { $isPs7 = $true }
+            else {
+                try {
+                    if ([string]::Equals([System.IO.Path]::GetFileName($key), 'Modules', [System.StringComparison]::OrdinalIgnoreCase)) {
+                        $home7 = [System.IO.Path]::GetDirectoryName($key)
+                        if (-not [string]::IsNullOrWhiteSpace($home7) -and [System.IO.File]::Exists([System.IO.Path]::Combine($home7, 'pwsh.exe'))) { $isPs7 = $true }
+                    }
+                } catch { $isPs7 = $false }
+            }
+        }
+        if ($isPs7) { $removed = $true } else { $kept.Add([string]$entry) }
+    }
+    if (-not $removed) { return $ModulePath }
+    return ($kept.ToArray() -join ';')
+}
+
+function Set-WindowsPowerShellChildModulePath {
+    # Give ONE child's ProcessStartInfo the module path Get-WindowsPowerShellModulePath computes from the value that child
+    # would otherwise get -- its block's PSModulePath -- when $HostExe is Windows PowerShell 5.1 (Test-WindowsPowerShellHost).
+    # For any other host, and when there is nothing to take out, the block is left exactly as it is. Edits that block
+    # only, never this process's environment. Returns $true when it changed the value.
+    param(
+        [Parameter(Mandatory = $true)][System.Diagnostics.ProcessStartInfo]$StartInfo,
+        [string]$HostExe = ''
+    )
+    if (-not (Test-WindowsPowerShellHost -HostExe $HostExe)) { return $false }
+    $inherited = [string]$StartInfo.EnvironmentVariables['PSModulePath']
+    $winPs = Get-WindowsPowerShellModulePath -ModulePath $inherited
+    if ($winPs -ceq $inherited) { return $false }
+    $StartInfo.EnvironmentVariables['PSModulePath'] = $winPs
+    return $true
+}
+
 # --- userConfig env fallback (v1.1.1 first-run fix) ------------------------
 # Hook commands no longer pass ${user_config.*} (CC v2.1.167 refuses to launch a
 # hook when any referenced option is unset -- the schema default is not applied to
@@ -2545,6 +2638,82 @@ function Write-MergedPssaSettingsFile {
     return $path
 }
 
+function Test-PssaSettingsPathWildcard {
+    # $true when $Path holds a character PowerShell's path resolution reads as a wildcard -- *, ?, [ or ] (dispatch 000325,
+    # REL2; owner ruling REL2-R5). PSScriptAnalyzer resolves a settings PATH that way: Invoke-ScriptAnalyzer -Settings and
+    # Invoke-Formatter -Settings, and so PSES, which hands it the path. Measured with PSScriptAnalyzer 1.25.0 on both
+    # hosts: a settings file under a directory p[1] beside a sibling p1 was read from p1, by both cmdlets and through the
+    # real daemon; a bracket directory with no such sibling, and a directory named with a backtick alone (q`1 beside q1),
+    # were read as written. Pure; never throws.
+    param([string]$Path = '')
+    if ([string]::IsNullOrEmpty($Path)) { return $false }
+    return ($Path.IndexOfAny([char[]]@([char]0x2A, [char]0x3F, [char]0x5B, [char]0x5D)) -ge 0)
+}
+
+function Get-LiteralPssaSettingsPath {
+    # THE SETTINGS FILE PSSCRIPTANALYZER IS HANDED IS EXACTLY THE ONE RESOLVED (dispatch 000325, REL2; owner rulings REL2-R5
+    # and REL1-RC2, review finding R7 of dispatch 000324). A settings path holding a wildcard character
+    # (Test-PssaSettingsPathWildcard) can name another file -- a sibling p1 for p[1] -- so the bytes of the file at $Path
+    # are copied, unchanged, to a path under the data root that holds none, and the copy is what PSES and Invoke-Formatter
+    # are handed. Measured on both hosts: the copy governs as the file it was made from (an escaped path did too, for
+    # PSScriptAnalyzer itself, but the daemon re-reads and re-hashes the path it hands PSES, which only a real path allows).
+    # A path with no such character comes back as it went in, exactly as before. The copy is content-addressed beside the
+    # merged settings files -- orgpolicy-settings/literal-settings-<16 hex of its SHA-256>.psd1 -- written to a temporary
+    # file, renamed into place and re-hashed, as Write-MergedPssaSettingsFile writes, and swept with them once no live
+    # daemon names it (Remove-StaleMergedPssaSettings). Moving the file changes nothing it means: a settings file that is
+    # handed on at all has passed Read-PssaSettingsFile, which refuses a CustomRulePath that is not a full path, so no
+    # entry in it is read relative to its own directory. The copy is made when the path is handed on, so an edit to the
+    # original during a session reaches PSES at its next session (as the settings validation already does, ruling K08).
+    # Returns @{ Path; Copied; Literal; Detail }: Path is what to hand PSScriptAnalyzer; Literal is $false only when Path
+    # still holds such a character -- the copy's own path would (a data root under a directory named with one), or the
+    # copy could not be made and verified -- and Detail then says why. Never throws.
+    param([string]$Path = '', [string]$DataRoot = '')
+    if (-not (Test-PssaSettingsPathWildcard -Path $Path)) { return @{ Path = $Path; Copied = $false; Literal = $true; Detail = '' } }
+    $tmp = ''
+    try {
+        if ([string]::IsNullOrWhiteSpace($DataRoot)) { $DataRoot = Get-PluginDataRoot }
+        if ([string]::IsNullOrWhiteSpace($DataRoot)) { throw 'no data root to copy it under' }
+        $bytes = [System.IO.File]::ReadAllBytes($Path)
+        $sha = Get-Sha256HexFromBytes -Bytes $bytes
+        $dir = Get-MergedPssaSettingsDir -DataRoot $DataRoot
+        $target = Join-Path $dir ('literal-settings-' + $sha.Substring(0, 16) + '.psd1')
+        if (Test-PssaSettingsPathWildcard -Path $target) {
+            return @{ Path = $Path; Copied = $false; Literal = $false; Detail = ('the data root itself holds such a character (' + $DataRoot + ')') }
+        }
+        New-ContainedDirectory -Path $dir
+        $reused = $false
+        if (Test-Path -LiteralPath $target -PathType Leaf) {
+            if ((Get-Sha256HexFromBytes -Bytes ([System.IO.File]::ReadAllBytes($target))) -ceq $sha) {
+                $reused = $true
+                try { [System.IO.File]::SetLastWriteTimeUtc($target, [DateTime]::UtcNow) } catch { }
+            } else {
+                [System.IO.File]::Delete($target)
+            }
+        }
+        if (-not $reused) {
+            $tmp = $target + '.' + [guid]::NewGuid().ToString('N').Substring(0, 8) + '.tmp'
+            [System.IO.File]::WriteAllBytes($tmp, $bytes)
+            try {
+                [System.IO.File]::Move($tmp, $target)
+                $tmp = ''
+            } catch {
+                # A concurrent writer renamed first: its file is these bytes if it re-hashes to them (below).
+                if (-not [System.IO.File]::Exists($target)) { throw }
+                try { [System.IO.File]::SetLastWriteTimeUtc($target, [DateTime]::UtcNow) } catch { }
+            }
+        }
+        if ((Get-Sha256HexFromBytes -Bytes ([System.IO.File]::ReadAllBytes($target))) -cne $sha) { throw 'the copy did not re-hash to the bytes read' }
+        $null = Remove-StaleMergedPssaSettings -DataRoot $DataRoot -KeepPath $target
+        return @{ Path = $target; Copied = $true; Literal = $true; Detail = '' }
+    } catch {
+        return @{ Path = $Path; Copied = $false; Literal = $false; Detail = ('no copy could be made: ' + [string]$_.Exception.Message) }
+    } finally {
+        if (-not [string]::IsNullOrWhiteSpace($tmp)) {
+            try { if (Test-Path -LiteralPath $tmp) { Remove-Item -LiteralPath $tmp -Force -ErrorAction SilentlyContinue } } catch { }
+        }
+    }
+}
+
 function Get-LegacyMergedPssaSettingsPath {
     # The ONE fixed file the layout before dispatch 000305 wrote, beside everything else in the data
     # root, which every daemon sharing that root rewrote. Content-addressed files replaced it.
@@ -2594,8 +2763,9 @@ function Get-MergedPssaSettingsInUse {
 function Remove-StaleMergedPssaSettings {
     # Remove the merged settings files on $DataRoot that nothing uses any more (dispatch 000306, B1b,
     # review finding B1-K07), and return their paths (comma-returned: assign, then wrap). Removes ONLY:
-    #   - a FILE directly in orgpolicy-settings/ named merged-settings-<16 hex>.psd1 (or the
-    #     .<8 hex>.tmp a crashed writer left), and
+    #   - a FILE directly in orgpolicy-settings/ named merged-settings-<16 hex>.psd1 or, since dispatch 000325,
+    #     literal-settings-<16 hex>.psd1 (a copy Get-LiteralPssaSettingsPath made of a settings file whose path
+    #     PSScriptAnalyzer would read as a wildcard) -- or the .<8 hex>.tmp a crashed writer left -- and
     #   - the one legacy file <data root>/orgpolicy-merged-settings.psd1,
     # and of those only one that is not $KeepPath, is not named by a live daemon's session record
     # (Get-MergedPssaSettingsInUse), and was last written more than $GraceMinutes ago. The legacy file
@@ -2617,7 +2787,7 @@ function Remove-StaleMergedPssaSettings {
             $di = New-Object System.IO.DirectoryInfo($dir)
             if (($di.Attributes -band $link) -eq 0) {
                 foreach ($fi in @($di.GetFiles())) {
-                    $named = [regex]::IsMatch($fi.Name, '\Amerged-settings-[0-9a-f]{16}\.psd1(\.[0-9a-f]{8}\.tmp)?\z')
+                    $named = [regex]::IsMatch($fi.Name, '\A(merged|literal)-settings-[0-9a-f]{16}\.psd1(\.[0-9a-f]{8}\.tmp)?\z')
                     if (-not $named) { continue }
                     if (($fi.Attributes -band $link) -ne 0) { continue }
                     if ($keep.Contains($fi.Name)) { continue }
@@ -4886,7 +5056,22 @@ function Start-PsesDaemonDetached {
         if (Test-OnWindows) {
             # -WindowStyle Hidden routes through ShellExecute, which STRUCTURALLY does not pass
             # inheritable std handles to the child (Windows is already detached-safe).
-            Start-Process -FilePath $HostExe -ArgumentList $daemonCommandLine -WindowStyle Hidden | Out-Null
+            # A WINDOWS POWERSHELL 5.1 DAEMON GETS A MODULE PATH WITHOUT POWERSHELL 7'S DIRECTORIES (dispatch 000325,
+            # ruling REL2-R2). ShellExecute takes no environment block of its own -- the child gets this process's -- so
+            # for this one launch the value is swapped and put back at once, in a finally. Start-Process is looked up
+            # before the swap, so no module is loaded while the swapped value is in place. A pwsh daemon, and a parent
+            # whose value holds no PowerShell 7 directory, launch exactly as before.
+            $startProcess = Get-Command -Name 'Microsoft.PowerShell.Management\Start-Process' -CommandType Cmdlet
+            $parentModulePath = $env:PSModulePath
+            $daemonModulePath = $parentModulePath
+            if (Test-WindowsPowerShellHost -HostExe $HostExe) { $daemonModulePath = Get-WindowsPowerShellModulePath -ModulePath $parentModulePath }
+            $swapModulePath = ([string]$daemonModulePath -cne [string]$parentModulePath)
+            try {
+                if ($swapModulePath) { $env:PSModulePath = $daemonModulePath }
+                & $startProcess -FilePath $HostExe -ArgumentList $daemonCommandLine -WindowStyle Hidden | Out-Null
+            } finally {
+                if ($swapModulePath) { $env:PSModulePath = $parentModulePath }
+            }
         } else {
             # Non-Windows has no ShellExecute, so redirect all three std streams to per-launch
             # files (stamped, retired by the log sweep) so the daemon never holds the caller's

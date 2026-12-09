@@ -570,6 +570,17 @@ cold. None is a contract change; each is banked here deliberately.
   `lsp-scan.ps1`; `docs/scan-receipt.schema.json` is unchanged. **No knob, no status token, no CLI flag and no exit
   code is added**; the scan's exit codes are unchanged (0 / 2 / 3 / 4). Recorded here as a **note, not an
   amendment**.
+- **Product robustness, scan and daemon (NOT a Tier-1 frozen surface) -- dispatch 000325.** A Windows PowerShell 5.1
+  process the plugin starts gets its parent's `PSModulePath` without PowerShell 7's module directories, so `ps_host`
+  `powershell` and a scan's `-PsHost powershell` work under a PowerShell 7 parent (owner ruling REL2-R2); a managed scan
+  refuses a scan root whose final path leads the settings walk to a repository root or a settings file the path as given
+  does not (REL2-R4); the settings file PSES and the formatter are handed is the one resolved, a copy under the data root
+  when its path holds a wildcard character (REL2-R5); a scan removes `formatOnEdit` and `orgPolicy` from its children
+  under every spelling either PowerShell reads (REL2-R1); a respawn whose initialize times out spends the existing
+  respawn budget; `lsp-query.ps1` uses a rooted `-File` as given. Behavior changes recorded in the CHANGELOG. Additive and
+  outside the frozen surface: two managed-scan reason codes (`policy-scan-root-aliased`, `policy-settings-path-wildcard`)
+  and two stderr warning lines from `lsp-scan.ps1`; `docs/scan-receipt.schema.json` is unchanged. **No knob, no status
+  token, no CLI flag, no exit code and no timing constant is added.** Recorded here as a **note, not an amendment**.
 
 ---
 

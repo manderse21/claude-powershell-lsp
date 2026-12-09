@@ -152,6 +152,14 @@ supported** values are `pwsh` (PowerShell 7+, the default, and the only combinat
 CI) and `powershell` (Windows PowerShell 5.1). If the preferred executable cannot be resolved,
 the plugin falls back through `pwsh` then `powershell`.
 
+With `powershell`, every Windows PowerShell 5.1 process the plugin starts -- the daemon, PSES, the native-serve shim's
+PSES and each scan child -- gets the parent's `PSModulePath` without PowerShell 7's CurrentUser, AllUsers and `$PSHOME`
+module directories, as PowerShell 7's own call operator gives a `powershell.exe` it starts; nothing else about its
+environment changes (dispatch 000325, owner ruling REL2-R2). Every hook runs under `pwsh`, and before this a 5.1 daemon
+started from one inherited those directories, could not load its core modules, and its PSES never answered initialize:
+a session whose `ps_host` was `powershell` came up `unavailable`, and a PowerShell 7 scan given `-PsHost powershell`
+exited `4` (measured on Windows).
+
 ## ruleset
 
 **What it does.** Selects which PSScriptAnalyzer rule set applies on the **live edit path** when

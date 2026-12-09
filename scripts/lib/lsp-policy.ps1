@@ -48,8 +48,8 @@
 # Load-silent: function definitions only (tests/PowerShellLsp.LibPurity.Tests.ps1). Uses
 # Import-OrgPolicy, Test-OrgPolicyIntegrity, New-EmptyOrgPolicy, Resolve-SeverityName,
 # Get-Sha256HexFromBytes, Get-DiagnosticRuleCode, Get-PolicyModeInfo, Get-OrgPolicyReportInfo,
-# Get-PssaDefaultRulesVerifiedForPsesTag and Format-PssaSettingsText from scripts/lib/lsp-common.ps1
-# -- dot-source that library first. ASCII-only; StrictMode-safe.
+# Get-PssaDefaultRulesVerifiedForPsesTag, Format-PssaSettingsText and Test-PssaSettingsPathWildcard from
+# scripts/lib/lsp-common.ps1 -- dot-source that library first. ASCII-only; StrictMode-safe.
 #
 # Author: Mike Andersen / powershell-lsp plugin.
 
@@ -120,6 +120,7 @@ function Get-PolicyReasonTable {
     $t['policy-settings-ansi-decoded'] = [ordered]@{ Stage = 'application'; Meaning = 'the repository''s settings file has no byte order mark and holds a byte above 0x7F, which Windows PowerShell 5.1 reads in the system ANSI code page, so the analysis may not have run on the settings as the repository wrote them' }
     $t['policy-settings-not-utf8'] = [ordered]@{ Stage = 'application'; Meaning = 'the repository''s settings file has no byte order mark and its bytes are not valid UTF-8, which PowerShell 7 reads as UTF-8 with U+FFFD for each byte sequence that is not, so the analysis may not have run on the settings as the repository wrote them' }
     $t['policy-settings-bom-invalid'] = [ordered]@{ Stage = 'application'; Meaning = 'the repository''s settings file has a byte order mark and its bytes after the mark are not valid in the encoding the mark names, which Windows PowerShell 5.1 and PowerShell 7 alike do not read as written, so the analysis may not have run on the settings as the repository wrote them' }
+    $t['policy-settings-path-wildcard'] = [ordered]@{ Stage = 'application'; Meaning = 'the settings file path the daemon handed PSES holds a character PSScriptAnalyzer reads as a wildcard (* ? [ ]), because no copy of the file at a path without one could be made, so the file that governed the analysis may not be the one resolved' }
     $t['policy-required-rule-cannot-run'] = [ordered]@{ Stage = 'application'; Meaning = 'a rule the policy requires cannot run under the merged settings handed to PSES, by the daemon''s static check (requiredRules.cannotRun)' }
     $t['policy-suppression-pass-failed'] = [ordered]@{ Stage = 'application'; Meaning = 'the ProhibitedSuppressions pass could not run' }
     # certification -- the managed scan's other preconditions (until A3 binds the declared environment)
@@ -130,6 +131,7 @@ function Get-PolicyReasonTable {
     $t['analysis-empty'] = [ordered]@{ Stage = 'certification'; Meaning = 'the scan analyzed no PowerShell file, so nothing shows the policy was applied' }
     $t['policy-settings-nested'] = [ordered]@{ Stage = 'certification'; Meaning = 'the scanned tree holds a PSScriptAnalyzerSettings.psd1 below the scan root; the settings that govern a scan are the ones nearest the first file it analyzes in sorted path order, so a nested file can govern every file and the root''s own file can go unused' }
     $t['policy-settings-above-root'] = [ordered]@{ Stage = 'certification'; Meaning = 'no repository root (a directory holding .git) lies at or above the scan root, so the settings lookup stops at the scan root, and a PSScriptAnalyzerSettings.psd1 in a directory above it, which a scanned file has no nearer settings file than, was not consulted' }
+    $t['policy-scan-root-aliased'] = [ordered]@{ Stage = 'certification'; Meaning = 'the scan root is reached through a junction, a symbolic link or a substituted or mapped drive, and the settings walk from its final path finds a repository root or a settings file that the walk from the path as given does not (or its final path could not be read), so the settings that govern the repository may not have governed the scan' }
     return $t
 }
 
@@ -672,7 +674,10 @@ function Test-ScanPolicyCertification {
     #               Get-ScanNestedSettingsFiles: policy-settings-nested, dispatch 000307 correction round 1); and,
     #               when no repository root lies at or above the scan root, no PSScriptAnalyzerSettings.psd1 above
     #               it that a scanned file has no nearer settings file than ($SettingsAboveRoot, from
-    #               Get-ScanSettingsAboveRoot: policy-settings-above-root, dispatch 000324, owner ruling REL1-R2);
+    #               Get-ScanSettingsAboveRoot: policy-settings-above-root, dispatch 000324, owner ruling REL1-R2); and
+    #               the scan root is not one whose final path leads the settings walk to a repository root or a
+    #               settings file the path as given does not, nor one whose final path could not be read
+    #               ($RootAliased, from Get-ScanRootAlias: policy-scan-root-aliased, dispatch 000325, owner ruling REL2-R4);
     #   per file    the file's receipt is complete (analysis-incomplete); it carries application
     #               evidence (policy-evidence-missing -- also when the daemon's record is still the
     #               'pending' one it starts with, which has resolved nothing yet and so cannot
@@ -693,7 +698,10 @@ function Test-ScanPolicyCertification {
     #               it has no byte order mark and its bytes are not valid UTF-8 (policy-settings-not-utf8,
     #               dispatch 000310), and the repository's is not one whose bytes after its byte order mark
     #               are not valid in the encoding the mark names, under either host
-    #               (policy-settings-bom-invalid, dispatch 000311); the daemon's
+    #               (policy-settings-bom-invalid, dispatch 000311), and the settings path the daemon handed PSES holds
+    #               no character PSScriptAnalyzer reads as a wildcard (policy-settings-path-wildcard, dispatch 000325,
+    #               owner ruling REL2-R5: the daemon hands a copy at a path without one, so only a copy it could not
+    #               make leaves one); the daemon's
     #               observed analysis configuration is the declared one (config-observed-mismatch); the
     #               engine versions were observed (engine-unknown).
     # When the policy needs no merged settings, the daemon reporting 'not-required' is a pass: an
@@ -709,7 +717,9 @@ function Test-ScanPolicyCertification {
         # The PSScriptAnalyzerSettings.psd1 files below the scan root (Get-ScanNestedSettingsFiles).
         [string[]]$NestedSettings = @(),
         # The PSScriptAnalyzerSettings.psd1 above a scan root that has no repository root (Get-ScanSettingsAboveRoot).
-        [string[]]$SettingsAboveRoot = @()
+        [string[]]$SettingsAboveRoot = @(),
+        # The scan root, when Get-ScanRootAlias reads it as aliased (dispatch 000325); empty when it is not.
+        [string[]]$RootAliased = @()
     )
     if ($Mode -ne 'closed') {
         return [pscustomobject]@{ Mode = $Mode; Managed = $false; Certified = $null; Reasons = @(); Files = @(); AllReasons = @() }
@@ -742,6 +752,12 @@ function Test-ScanPolicyCertification {
     # repository declared -- governed nothing, while a scanned file had no nearer settings file. A route B1h measured
     # certifying on both hosts (dispatch 000312, rows sr-subdir and sr-file-sub). An unmanaged scan only warns (lsp-scan.ps1).
     if (@($SettingsAboveRoot | Where-Object { -not [string]::IsNullOrWhiteSpace([string]$_) }).Count -gt 0) { $run.Add('policy-settings-above-root') }
+    # AN ALIASED SCAN ROOT IS REFUSED (dispatch 000325, REL2; owner rulings REL2-R4 and REL1-RC1). A scan root reached through
+    # a junction, a symbolic link or a substituted or mapped drive is walked as given; when the walk from its final path
+    # finds a repository root or a settings file that walk does not, the repository's settings did not govern the scan --
+    # a managed scan of such a root certified on PSES's defaults (dispatch 000324, row r1-junction-alias, both hosts). A
+    # root whose final path cannot be read is refused too. An unmanaged scan only warns (lsp-scan.ps1).
+    if (@($RootAliased | Where-Object { -not [string]::IsNullOrWhiteSpace([string]$_) }).Count -gt 0) { $run.Add('policy-scan-root-aliased') }
     $want = Get-ScanDeclaredAnalysisConfiguration
 
     $fileOut = New-Object System.Collections.ArrayList
@@ -848,6 +864,15 @@ function Test-ScanPolicyCertification {
                     # directory spelled with U+FFFD, and a managed scan certified while the repository's own rule never
                     # ran. Refused whatever the policy requires; an unmanaged scan only warns (lsp-scan.ps1).
                     if ((Get-PolicyField -Object (Get-PolicyField -Object $daemon -Name 'settings') -Name 'bomInvalid') -eq $true) { $r.Add('policy-settings-bom-invalid') }
+                    # A SETTINGS PATH PSSCRIPTANALYZER READS AS A WILDCARD IS REFUSED (dispatch 000325, REL2; owner rulings
+                    # REL2-R5 and REL1-RC2). PSScriptAnalyzer opens the settings path PSES hands it as a wildcard pattern, so a
+                    # repository directory p[1] beside a sibling p1 was governed by p1's settings file and a managed scan
+                    # certified (dispatch 000324, rows r7-bracket-decoy-*, both hosts). The daemon now hands PSES a copy of
+                    # the resolved file at a path holding no such character (Get-LiteralPssaSettingsPath) and records the
+                    # path it handed; a delivered path that still holds one -- no copy could be made -- is refused.
+                    $handed = Get-PolicyField -Object $daemon -Name 'settings'
+                    if ((Get-PolicyField -Object $handed -Name 'delivered') -eq $true -and
+                        (Test-PssaSettingsPathWildcard -Path ([string](Get-PolicyField -Object $handed -Name 'path')))) { $r.Add('policy-settings-path-wildcard') }
                 }
             }
         }
@@ -1039,6 +1064,27 @@ function Get-ScanSettingsBomInvalidWarning {
             return ('lsp-scan: warning: the repository''s settings file has a byte order mark, but its bytes after the mark are not valid in the encoding the mark names, ' +
                 'so these findings may not rest on the settings as the repository wrote them. ' +
                 'Save it as UTF-8 with a byte order mark. See docs/repository-scanning.md.')
+        }
+    }
+    return ''
+}
+
+function Get-ScanSettingsPathWildcardWarning {
+    # What every scan warns about, managed or not (dispatch 000325, REL2; owner ruling REL2-R5): the one stderr line when a
+    # daemon record among $Files says the settings path it handed PSES (settings.path, delivered) holds a character
+    # PSScriptAnalyzer reads as a wildcard -- the daemon could make no copy of the file at a path without one -- or '' when
+    # none does. Pure over the receipts the scan already holds. A managed scan is also refused over such a record
+    # (policy-settings-path-wildcard, Test-ScanPolicyCertification).
+    param([object[]]$Files = @())
+    foreach ($f in @($Files)) {
+        if ($null -eq $f) { continue }
+        $pol = Get-PolicyField -Object (Get-PolicyField -Object $f -Name 'Receipt') -Name 'policy'
+        $st = Get-PolicyField -Object (Get-PolicyField -Object $pol -Name 'daemon') -Name 'settings'
+        $p = [string](Get-PolicyField -Object $st -Name 'path')
+        if ((Get-PolicyField -Object $st -Name 'delivered') -eq $true -and (Test-PssaSettingsPathWildcard -Path $p)) {
+            return ('lsp-scan: warning: the settings file PSES was handed, ' + $p + ', has a path holding a character PSScriptAnalyzer reads as a wildcard (* ? [ ]), ' +
+                'and no copy of it could be made at a path without one, so the file that governed these findings may not be the one resolved. ' +
+                'Use a data root (CLAUDE_PLUGIN_DATA) and a repository path without those characters. See docs/repository-scanning.md.')
         }
     }
     return ''

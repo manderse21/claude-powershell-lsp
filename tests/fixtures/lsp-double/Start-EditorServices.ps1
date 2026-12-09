@@ -12,7 +12,10 @@
 # it lives under tests/ and nothing under scripts/ names it.
 #
 # WHAT IT SPEAKS -- just enough LSP to be scripted by lsp-double-scenario.json beside this file:
-#   initialize            -> a result, an error (code and message), or silence
+#   initialize            -> a result, an error (code and message), or silence; with 'initializeByStart' (dispatch
+#                            000325), the plan for the Nth server this data root starts (the first is 0, counted from
+#                            the 'start' events already in the events file), the last repeating -- so one scenario can
+#                            make the first respawn silent and the next answer, without a test racing the daemon
 #   any other request     -> a result, a null result, an error, or silence, chosen by method (optionally a
 #                            'sequence': the Nth request of a method gets the Nth answer, the last repeating)
 #   any request, 'raw'    -> the plan's 'raw' text sent verbatim as the response, every @@ID@@ in it replaced by the
@@ -71,6 +74,17 @@ $script:EventsPath = Join-Path $script:Here 'lsp-double-events.jsonl'
 $script:ScenarioPath = Join-Path $script:Here 'lsp-double-scenario.json'
 $script:Started = [System.Diagnostics.Stopwatch]::StartNew()
 
+# Which server this data root is starting: the number of 'start' events already recorded (dispatch 000325), read before
+# this one records its own. Each server of a root starts only after the one before it was stopped, so the count is exact.
+$script:StartIndex = 0
+try {
+    if (Test-Path -LiteralPath $script:EventsPath) {
+        $fs0 = New-Object System.IO.FileStream($script:EventsPath, [System.IO.FileMode]::Open, [System.IO.FileAccess]::Read, [System.IO.FileShare]::ReadWrite)
+        try { $text0 = (New-Object System.IO.StreamReader($fs0, [System.Text.Encoding]::UTF8)).ReadToEnd() } finally { $fs0.Dispose() }
+        $script:StartIndex = ([regex]::Matches($text0, '"dir":\s*"start"')).Count
+    }
+} catch { $script:StartIndex = 0 }
+
 # One append handle, shared for read by the test that tails it.
 $script:EventsStream = New-Object System.IO.FileStream($script:EventsPath,
     [System.IO.FileMode]::Append, [System.IO.FileAccess]::Write, [System.IO.FileShare]::ReadWrite)
@@ -108,7 +122,7 @@ $script:PauseAfterSendMs = 0
 $ps = Get-DoubleProp $script:Scenario 'pauseAfterSendMs'
 if ($null -ne $ps) { $script:PauseAfterSendMs = [int]$ps }
 
-Write-DoubleEvent @{ dir = 'start'; pid = $PID; host = $PSVersionTable.PSEdition; stdio = [bool]$Stdio; pauseAfterSendMs = $script:PauseAfterSendMs }
+Write-DoubleEvent @{ dir = 'start'; pid = $PID; host = $PSVersionTable.PSEdition; stdio = [bool]$Stdio; pauseAfterSendMs = $script:PauseAfterSendMs; startIndex = $script:StartIndex }
 
 $script:In = [Console]::OpenStandardInput()
 $script:Out = [Console]::OpenStandardOutput()
@@ -175,7 +189,12 @@ function Get-DoubleRequestPlan {
     # for initialize, [] for codeAction, null for everything else.
     param([string] $Method)
     $entry = $null
-    if ($Method -eq 'initialize') { $entry = Get-DoubleProp $script:Scenario 'initialize' }
+    if ($Method -eq 'initialize') {
+        $entry = Get-DoubleProp $script:Scenario 'initialize'
+        # 'initializeByStart' (dispatch 000325): the plan for THIS server by its start index, the last repeating.
+        $byStart = @(Get-DoubleProp $script:Scenario 'initializeByStart' | Where-Object { $null -ne $_ })
+        if ($byStart.Count -gt 0) { $entry = $byStart[[Math]::Min($script:StartIndex, $byStart.Count - 1)] }
+    }
     else {
         $reqs = Get-DoubleProp $script:Scenario 'requests'
         if ($null -ne $reqs) { $entry = Get-DoubleProp $reqs $Method }
