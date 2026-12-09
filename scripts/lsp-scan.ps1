@@ -240,7 +240,7 @@ if ($repositoryRoot -eq '') { $settingsAboveRoot = Get-ScanSettingsAboveRoot -Fi
 $rootAlias = Get-ScanRootAlias -Root $root -Target $full
 $rootAliased = @()
 if ([bool]$rootAlias.Aliased) { $rootAliased = @([string]$rootAlias.Given) }
-$childPolicyPath =$(if ($null -ne $declaredPolicy) { $OrgPolicyPath } else { '' })
+$childPolicyPath = $(if ($null -ne $declaredPolicy) { $OrgPolicyPath } else { '' })
 $childPolicyMode = $(if ([string]$policyModeInfo.source -eq 'cli') { [string]$policyModeInfo.resolved } else { '' })
 $policyReported = ($managed -or $null -ne $declaredPolicy)
 
