@@ -291,6 +291,12 @@ It does NOT prove:
   reads the root's final path only, and a link further down was not examined or measured; nor, on Windows, a scan root
   reached through a symbolic link (not measured: creating one needs a privilege the measuring run lacked; a junction, a
   substituted drive and a mapped drive were measured);
+- that a scan root reached through a link is refused when the walk from the path AS GIVEN finds a settings file or a
+  repository root that the walk from its final path does not -- the reverse of the case that is refused: a link inside
+  a repository, from below a directory's settings file to a directory below none, or a link inside a repository to a
+  directory outside any, is scanned under the settings the walk from the path as given finds, and a managed scan
+  certifies (measured on both hosts; dispatch 000325's independent review, finding R1, left for the owner to rule on:
+  ruling REL2-R4 refuses only the other direction). Scan the final path;
 - that a `CustomRulePath` entry is read as written when its path holds `[` or `]`: the copy the daemon hands PSES
   holds the settings file's own bytes, so such an entry reaches PSScriptAnalyzer as the repository wrote it, and whether
   PSScriptAnalyzer reads it as a wildcard was not measured;
@@ -308,9 +314,10 @@ every other spelling EITHER PowerShell reads is removed from its environment fir
 options below use -- so a `formatOnEdit=apply` inherited from the caller cannot rewrite the files being scanned,
 whichever PowerShell runs the scan and which its children. The same holds for a declared `-OrgPolicyPath`, which
 replaces every `orgPolicy` spelling (owner ruling REL2-R1, dispatch 000325). Before, only the spellings the scan's
-own PowerShell read were removed: a PowerShell 7 scan's Windows PowerShell 5.1 child read
-`format<U+A7F2>OnEdit=apply` in 8 runs of 8, and a 5.1 scan's PowerShell 7 child `format<U+200B>OnEdit=apply` in 7
-of 8 and an exotic `orgPolicy` over the declared one in 3 of 8 (measured at that leg's base).
+own PowerShell read were removed: in three measurements of 8 runs at that leg's base, a PowerShell 7 scan's Windows
+PowerShell 5.1 child read `format<U+A7F2>OnEdit=apply` in 8 runs of 8 each time, and a 5.1 scan's PowerShell 7 child
+read `format<U+200B>OnEdit=apply` in 2, 5 and 4 of 8 and an exotic `orgPolicy` over the declared one in 1, 3 and 4 of
+8 -- which of two spellings a PowerShell 7 child enumerates first changes from one process to the next.
 
 **A scan declares its children's configuration (dispatch 000314).** Eight plugin options reach every scan child
 -- the session-start that launches the scan's daemon, the client run per file, and session-end -- only as the
@@ -381,10 +388,13 @@ scan root <given> is reached through a junction, a symbolic link or a substitute
 <final>, and the settings walk from there finds ...`), a managed scan is NOT CERTIFIED with `policy-scan-root-aliased`,
 and an unmanaged scan proceeds as before. A root whose final path cannot be read is treated the same way, the warning
 naming why. When both walks find the same -- a plain root, a link inside the repository onto its own `src`, a drive
-mapped or substituted onto the repository root -- nothing changes. Scan the final path. On Windows the final path is
-read with `GetFinalPathNameByHandleW`, compiled once per scan (about 0.5 s under Windows PowerShell 5.1 and 1.2 s under
-PowerShell 7, measured); on Linux and macOS each symbolic link on the way is followed, so macOS's `/var`, a link to
-`/private/var`, leads where it always did.
+mapped or substituted onto the repository root -- nothing changes. The reverse -- the walk from the path as given finds
+a repository root or a settings file that the walk from the final path does not -- is not refused, which ruling REL2-R4
+does not cover ([above](#policy-the-full-main-pass-and-managed-scans), under 'It does NOT prove'). Scan the final path. On
+Windows the final path is read with `GetFinalPathNameByHandleW`, compiled once per scan (the first call took 0.4 to 0.8 s
+under either PowerShell in five fresh processes each on the measuring laptop, longer under load, and later calls a few
+milliseconds); on Linux and macOS each symbolic link on the way is followed, so macOS's `/var`, a link to `/private/var`,
+leads where it always did.
 
 **The settings file that governs is exactly the one resolved** (owner ruling REL2-R5, dispatch 000325). PSScriptAnalyzer
 opens the settings PATH it is handed as a wildcard pattern -- `Invoke-ScriptAnalyzer -Settings` and `Invoke-Formatter
@@ -394,12 +404,17 @@ scan certified (measured on both hosts with PSScriptAnalyzer 1.25.0; a directory
 bracket directory with no sibling it matches, were read as written). When the path of the settings file the daemon
 hands PSES holds `*`, `?`, `[` or `]`, it now hands a copy of the same bytes under its data root instead
 (`orgpolicy-settings/literal-settings-<hash>.psd1`, beside the merged settings files and swept with them), and
-`Invoke-Formatter` gets the same copy; the answer and the record still say which file was resolved and hash what PSES
-reads. Moving the file changes nothing it means: a settings file is handed on only after the daemon's check, which
-refuses a `CustomRulePath` that is not a full path. Because PSES then reads the copy, an edit to such a settings file
-reaches the analysis at the next session -- as its validation already did. If no copy can be made -- a data root whose
-own path holds one of those characters, or a failed write -- the path is handed as it is, every scan warns, and a managed
-scan is NOT CERTIFIED with `policy-settings-path-wildcard`.
+`Invoke-Formatter` gets the same copy. The format answer still names the file that was resolved; the daemon's record --
+and so the session record and each scan receipt -- names the copy PSES reads, whose bytes, and so whose SHA-256, are
+the resolved file's, and the daemon log names both. Moving the file changes nothing it means: a settings file is handed
+on only after the daemon's check, which refuses a `CustomRulePath` that is not a full path. Because PSES then reads the
+copy, an edit to such a settings file reaches the analysis at the next session -- as its validation already did. If no
+copy can be made -- a write that fails -- the path is handed to PSES as it is, every scan warns, and a managed scan is
+NOT CERTIFIED with `policy-settings-path-wildcard` (measured on both hosts, with a data root whose `orgpolicy-settings`
+is a file); the formatter is not run at all then, so its answer is the fail-safe error and format-on-edit neither
+suggests nor writes anything. A data root whose own path holds one of those characters does not get that far: under it
+the analyzer daemon never became ready, at the base of dispatch 000325 as at its head, so such a scan exits `4` before
+any verdict.
 
 A settings file nested below the scan root
 can govern every file, and the root's own file then goes unused -- `lib\` sorts before the root's

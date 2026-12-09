@@ -48,8 +48,9 @@ A pin bump that changes observable diagnostics behavior ships as a MINOR; a pure
 security/patch re-pin with no behavior change ships as a PATCH.
 
 ## [Unreleased]
-MINOR: **A Windows PowerShell 5.1 analysis works when PowerShell 7 starts it; a scan root reached through a link, and a
-settings path PSScriptAnalyzer would read as a wildcard, no longer certify on the wrong settings; a scan child never
+MINOR: **A Windows PowerShell 5.1 analysis works when PowerShell 7 starts it; a scan root reached through a link that
+hides the repository's settings from the settings walk, and a settings path PSScriptAnalyzer would read as a wildcard,
+no longer certify on the wrong settings; a scan child never
 receives formatOnEdit or orgPolicy under a spelling only its own PowerShell reads; a respawn whose initialize times out
 no longer ends the daemon; lsp-query takes an absolute path** (dispatch 000325, leg REL2; owner rulings REL2-R1 to
 REL2-R6). **`ps_host` powershell, and a scan's `-PsHost powershell`, under PowerShell 7.** Every hook runs under pwsh,
@@ -70,20 +71,27 @@ final path; when the walk from there finds a repository root or a settings file 
 or the final path cannot be read, every scan names both paths on stderr, a managed scan is NOT CERTIFIED with the new
 reason code `policy-scan-root-aliased`, and an unmanaged scan proceeds as before (REL2-R4); when both walks agree --
 a plain root, a link inside the repository onto its own `src`, a drive mapped onto the repository root -- nothing
-changes. **A settings path read as a wildcard.** PSScriptAnalyzer opens the settings path it is handed as a wildcard
+changes. The reverse -- the walk from the given path finds a settings file or a repository root that the walk from the
+final path does not -- is not refused: REL2-R4 does not cover it, and `docs/repository-scanning.md` states it under 'It
+does NOT prove' (the leg's independent review, finding R1, left for the owner to rule on). **A settings path read as a
+wildcard.** PSScriptAnalyzer opens the settings path it is handed as a wildcard
 pattern, so in a repository directory named `p[1]` beside a sibling `p1` holding its own settings file, `p1`'s settings
 governed PSES's analysis and the formatter, and a managed scan certified (measured on both hosts: `Invoke-ScriptAnalyzer
 -Settings` and `Invoke-Formatter -Settings` alike; a backtick alone, and a bracket with no matching sibling, are read as
 written). A settings path holding `*`, `?`, `[` or `]` is now handed to PSES and to `Invoke-Formatter` as a copy of the
 same bytes under the data root (`orgpolicy-settings/literal-settings-<hash>.psd1`, swept like the merged settings
 files), so the file that governs is exactly the one resolved; where no copy can be made, a managed scan is NOT CERTIFIED
-with the new reason code `policy-settings-path-wildcard` and every scan warns (REL2-R5). Because PSES then reads the
-copy, an edit to such a settings file reaches the analysis at the next session, as its validation already did.
+with the new reason code `policy-settings-path-wildcard`, every scan warns, and the formatter is not run at all (its
+answer is the fail-safe error, so format-on-edit neither suggests nor writes) (REL2-R5). The session record and each
+scan receipt name the copy PSES reads -- the same bytes, so the same SHA-256 -- and the format answer still names the
+resolved file. Because PSES then reads the copy, an edit to such a settings file reaches the analysis at the next
+session, as its validation already did.
 **Spellings.** A scan removes formatOnEdit and orgPolicy from its children's environment under every spelling either
-PowerShell reads (`Test-ScanOptionSpelling`), not only the ones its own runtime reads: at the base a PowerShell 7 scan's
-5.1 child read `format<U+A7F2>OnEdit=apply` in 8 runs of 8, and a 5.1 scan's PowerShell 7 child read
-`format<U+200B>OnEdit=apply` in 7 of 8 and took an exotic `orgPolicy` over the declared one in 3 of 8; 0 of 8 for each
-now (REL2-R1). The "keep option names plain ASCII" caveat is gone. **The daemon's restart budget.** A respawn whose
+PowerShell reads (`Test-ScanOptionSpelling`), not only the ones its own runtime reads: in three measurements of 8 runs at
+the base, a PowerShell 7 scan's 5.1 child read `format<U+A7F2>OnEdit=apply` in 8 of 8 each time, and a 5.1 scan's
+PowerShell 7 child read `format<U+200B>OnEdit=apply` in 2, 5 and 4 of 8 and took an exotic `orgPolicy` over the declared
+one in 1, 3 and 4 of 8 (which spelling a PowerShell 7 child enumerates first changes from one process to the next); 0 of
+8 for each now (REL2-R1). The "keep option names plain ASCII" caveat is gone. **The daemon's restart budget.** A respawn whose
 initialize timed out set the first start's state, and the daemon then exited after that one attempt (measured on both
 hosts with the scripted server: "re-spawn attempt 1 FAILED", then "main loop ended"). It now counts against the
 existing budget like any other failed respawn: a later attempt that answers brings the daemon back to ready, and an
