@@ -240,8 +240,8 @@ Describe 'A Windows PowerShell 5.1 child the plugin starts gets a module path wi
     It 'REL2-B: each of the four launches the census found that can start Windows PowerShell 5.1 with a block of its own hands it the module path Get-WindowsPowerShellModulePath computes, before the start (the census in the dispatch 000325 artifacts)' {
         # The four launches the census found that can start 5.1 with a block of their own: the scan child, the detached
         # daemon (both arms share one swap), the daemon's PSES and the serve shim's PSES. session-start's ensure steps run
-        # through the call operator, which PowerShell 7 repairs itself (measured). The next test fails on a launch site
-        # this list and the census do not know.
+        # through the call operator, which PowerShell 7 repairs itself (measured). The next test fails on a launch site,
+        # written in any of the forms it names, that this list and the census do not know.
         $sites = @(
             @{ File = 'scripts/lib/lsp-scan-common.ps1'; Function = 'Invoke-ScanChildProcess'; Call = 'Set-WindowsPowerShellChildModulePath'; Start = '[System.Diagnostics.Process]::Start(' }
             @{ File = 'scripts/lib/lsp-common.ps1'; Function = 'Start-PsesDaemonDetached'; Call = 'Get-WindowsPowerShellModulePath'; Start = '-ArgumentList $daemonCommandLine -WindowStyle Hidden' }
@@ -263,10 +263,13 @@ Describe 'A Windows PowerShell 5.1 child the plugin starts gets a module path wi
         }
     }
 
-    It 'REL2 control (REL2-B, a tripwire): every process start under scripts/ -- [Diagnostics.Process]::Start, Start-Process, or Start-Process looked up by name -- is a launch the census reviewed, and each one it reviewed is still there, so a new launch site fails here until it is reviewed (review finding R3; the base has the same six)' {
+    It 'REL2 control (REL2-B, a tripwire): every process start under scripts/ written as [Diagnostics.Process]::Start or ::new, any .Start() call, Start-Process (direct or looked up by name), New-Object Diagnostics.Process, Start-Job, Start-ThreadJob, or a powershell, pwsh or cmd command is a launch the census reviewed, and each one it reviewed is still there, so a new one fails here until it is reviewed (review findings R3 and R7; the base has the same six)' {
         # File and enclosing function ('' at a script's top level) of each start the census in the dispatch 000325 artifacts
         # disposed: the four above, which can start Windows PowerShell 5.1, and two that start pwsh only -- doctor's native-serve
         # observation and the native-serve probe. The daemon launch's Start-Process off Windows shares Start-PsesDaemonDetached.
+        # Left to the census: the call operator on a variable holding a host (& $hostExe). PowerShell 7 repairs a
+        # powershell.exe it starts that way (measured: the census's callOperator mode), and a 5.1 parent passes on its own
+        # value, which the four launches above keep clean.
         $reviewed = @('scripts/lib/lsp-scan-common.ps1|Invoke-ScanChildProcess', 'scripts/lib/lsp-common.ps1|Start-PsesDaemonDetached',
             'scripts/pses-daemon.ps1|Start-PsesProcess', 'scripts/pses-serve-shim.ps1|', 'scripts/doctor.ps1|Get-DoctorNativeServeObservation',
             'scripts/probe-native-serve.ps1|')
@@ -278,9 +281,12 @@ Describe 'A Windows PowerShell 5.1 child the plugin starts gets a module path wi
             $tok = $null; $err = $null
             $ast = [System.Management.Automation.Language.Parser]::ParseFile($f.FullName, [ref]$tok, [ref]$err)
             $starts = @($ast.FindAll({ param($n)
-                        ($n -is [System.Management.Automation.Language.InvokeMemberExpressionAst] -and $n.Static -and [string]$n.Member -eq 'Start' -and
+                        ($n -is [System.Management.Automation.Language.InvokeMemberExpressionAst] -and $n.Static -and @('Start', 'new') -contains [string]$n.Member -and
                             $n.Expression -is [System.Management.Automation.Language.TypeExpressionAst] -and ([string]$n.Expression.TypeName.FullName) -match '(^|\.)Process$') -or
-                        ($n -is [System.Management.Automation.Language.CommandAst] -and @('Start-Process', 'start', 'saps') -contains $n.GetCommandName()) -or
+                        ($n -is [System.Management.Automation.Language.InvokeMemberExpressionAst] -and -not $n.Static -and [string]$n.Member -eq 'Start') -or
+                        ($n -is [System.Management.Automation.Language.CommandAst] -and @('Start-Process', 'start', 'saps', 'Start-Job', 'Start-ThreadJob',
+                                'powershell', 'powershell.exe', 'pwsh', 'pwsh.exe', 'cmd', 'cmd.exe') -contains $n.GetCommandName()) -or
+                        ($n -is [System.Management.Automation.Language.CommandAst] -and $n.GetCommandName() -eq 'New-Object' -and ([string]$n.Extent.Text) -match 'Diagnostics\.Process\b') -or
                         ($n -is [System.Management.Automation.Language.StringConstantExpressionAst] -and ([string]$n.Value) -match '(^|\\)Start-Process$') }, $true))
             foreach ($st in $starts) {
                 $p = $st.Parent; $name = ''
@@ -869,7 +875,7 @@ Describe 'The settings file PSES and the formatter are handed is exactly the one
             function Write-DLog { param([string]$m) $script:RgFmtLog.Add($m) }
             function Initialize-FormatterModule { return $true }
             function Invoke-RepoFormatter { param([string]$Text, [string]$SettingsPath) $script:RgFmtCalls.Add($SettingsPath); return @{ ok = $true; formatted = ($Text + "# formatted`n") } }
-            $script:RgFmtTree = New-RbTree @{ 'p[1]/PSScriptAnalyzerSettings.psd1' = (Get-RgSettingsText 'PSAvoidUsingCmdletAliases' 2); 'p[1]/f.ps1' = "function Get-Y {`nparam()`n1`n}`n"; 'p1/PSScriptAnalyzerSettings.psd1' = (Get-RgSettingsText 'PSAvoidGlobalVars' 8); 'd[2]/' = ''; 'dplain/' = '' }
+            $script:RgFmtTree = New-RbTree @{ 'p[1]/PSScriptAnalyzerSettings.psd1' = (Get-RgSettingsText 'PSAvoidUsingCmdletAliases' 2); 'p[1]/f.ps1' = "function Get-Y {`nparam()`n1`n}`n"; 'p1/PSScriptAnalyzerSettings.psd1' = (Get-RgSettingsText 'PSAvoidGlobalVars' 8); 'd[2]/' = ''; 'dplain/' = ''; 'dfile/orgpolicy-settings' = "not a directory`n" }
             $script:RgFmtFile = Join-Path $script:RgFmtTree 'p[1]/f.ps1'
             $script:RgFmtBytes = [System.IO.File]::ReadAllBytes($script:RgFmtFile)
         }
@@ -890,6 +896,17 @@ Describe 'The settings file PSES and the formatter are handed is exactly the one
             $script:RgFmtCalls.Count | Should -Be 0 -Because 'the formatter must not run when another file could govern it'
             @($script:RgFmtLog | Where-Object { $_ -match 'NOT run' }).Count | Should -Be 2
             [System.Convert]::ToBase64String([System.IO.File]::ReadAllBytes($script:RgFmtFile)) | Should -BeExactly ([System.Convert]::ToBase64String($script:RgFmtBytes))
+        }
+
+        It 'REL2-G: when the copy cannot be written (the data root''s orgpolicy-settings is a file), the formatter is not run either, and the answer says no copy could be made once (review finding R9)' {
+            Set-Variable -Name 'DataRoot' -Value (Join-Path $script:RgFmtTree 'dfile')
+            Set-Variable -Name 'SettingsPath' -Value ''
+            $script:RgFmtCalls.Clear(); $script:RgFmtLog.Clear()
+            $s = Get-FormatSuggestion -filePath $script:RgFmtFile -cwd (Split-Path -Parent $script:RgFmtFile)
+            [string]$s['formatStatus'] | Should -BeExactly 'error'
+            [string]$s['error'] | Should -Match 'wildcard'
+            ([regex]::Matches([string]$s['error'], 'no copy could be made')).Count | Should -Be 1 -Because ([string]$s['error'])
+            $script:RgFmtCalls.Count | Should -Be 0
         }
 
         It 'REL2-G: with a data root that holds no such character, the formatter runs, handed the copy under that root' {

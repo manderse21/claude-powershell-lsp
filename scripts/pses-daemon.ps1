@@ -2029,7 +2029,7 @@ function Get-FormatSuggestion {
         $fmtSettings = [string]$fmtLiteral.Path
         if (-not [bool]$fmtLiteral.Literal) {
             Write-DLog ('format: NOT run -- ' + $settings + ' holds a character PSScriptAnalyzer reads as a wildcard, and ' + [string]$fmtLiteral.Detail)
-            $resp['formatStatus'] = 'error'; $resp['error'] = ('the settings file path holds a character PSScriptAnalyzer reads as a wildcard and no copy of it could be made: ' + [string]$fmtLiteral.Detail); return $resp
+            $resp['formatStatus'] = 'error'; $resp['error'] = ('the settings file path holds a character PSScriptAnalyzer reads as a wildcard, and ' + [string]$fmtLiteral.Detail); return $resp
         }
         if ([bool]$fmtLiteral.Copied) { Write-DLog ('format: ' + $settings + ' holds a character PSScriptAnalyzer reads as a wildcard; Invoke-Formatter is handed a copy of its bytes, ' + $fmtSettings) }
         $fmt = Invoke-RepoFormatter -Text $text -SettingsPath $fmtSettings
@@ -2095,7 +2095,7 @@ function Invoke-FormatApply {
         $fmtSettings = [string]$fmtLiteral.Path
         if (-not [bool]$fmtLiteral.Literal) {
             Write-DLog ('format-apply: NOT run -- ' + $settings + ' holds a character PSScriptAnalyzer reads as a wildcard, and ' + [string]$fmtLiteral.Detail)
-            $resp['formatStatus'] = 'error'; $resp['error'] = ('the settings file path holds a character PSScriptAnalyzer reads as a wildcard and no copy of it could be made: ' + [string]$fmtLiteral.Detail); return $resp
+            $resp['formatStatus'] = 'error'; $resp['error'] = ('the settings file path holds a character PSScriptAnalyzer reads as a wildcard, and ' + [string]$fmtLiteral.Detail); return $resp
         }
         if ([bool]$fmtLiteral.Copied) { Write-DLog ('format-apply: ' + $settings + ' holds a character PSScriptAnalyzer reads as a wildcard; Invoke-Formatter is handed a copy of its bytes, ' + $fmtSettings) }
         $fmt = Invoke-RepoFormatter -Text $text -SettingsPath $fmtSettings
