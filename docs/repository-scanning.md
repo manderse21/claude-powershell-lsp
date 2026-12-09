@@ -294,8 +294,8 @@ It does NOT prove:
 - that a scan root reached through a link is refused when the walk from the path AS GIVEN finds a settings file or a
   repository root that the walk from its final path does not -- the reverse of the case that is refused: a link inside
   a repository, from below a directory's settings file to a directory below none, or a link inside a repository to a
-  directory outside any, is scanned under the settings the walk from the path as given finds, and a managed scan
-  certifies (measured on both hosts; dispatch 000325's independent review, finding R1, left for the owner to rule on:
+  directory outside any repository with no settings file above it, is scanned under the settings the walk from the path
+  as given finds, and a managed scan certifies (measured on both hosts; dispatch 000325's independent review, finding R1, left for the owner to rule on:
   ruling REL2-R4 refuses only the other direction). Scan the final path;
 - that a `CustomRulePath` entry is read as written when its path holds `[` or `]`: the copy the daemon hands PSES
   holds the settings file's own bytes, so such an entry reaches PSScriptAnalyzer as the repository wrote it, and whether
@@ -412,9 +412,12 @@ copy, an edit to such a settings file reaches the analysis at the next session -
 copy can be made -- a write that fails -- the path is handed to PSES as it is, every scan warns, and a managed scan is
 NOT CERTIFIED with `policy-settings-path-wildcard` (measured on both hosts, with a data root whose `orgpolicy-settings`
 is a file); the formatter is not run at all then, so its answer is the fail-safe error and format-on-edit neither
-suggests nor writes anything. A data root whose own path holds one of those characters does not get that far: under it
-the analyzer daemon never became ready, at the base of dispatch 000325 as at its head, so such a scan exits `4` before
-any verdict.
+suggests nor writes anything. Under a data root whose own path holds one of those characters the daemon cannot write its
+session record or its log -- it writes them with `Out-File -FilePath`, which reads the path as a wildcard pattern, as it
+did before dispatch 000325 -- so a scan, which waits for that record, exits `4` ("the analyzer daemon did not become
+ready") before any verdict. An interactive session still analyzes edits there, without a record or a log; no copy can be
+made under such a root, so a settings file whose own path holds one of those characters is handed to PSES as it is, with
+no word on the edit path, and the formatter is not run.
 
 A settings file nested below the scan root
 can govern every file, and the root's own file then goes unused -- `lib\` sorts before the root's
