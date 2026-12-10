@@ -23,7 +23,8 @@ the switch the exit code is unchanged: **exit 0 when no check FAILED** (passes a
 are not failures), exit 1 when at least one check failed. The derivation rule for `status` and the
 full exit-code table live in [`commands/doctor.md`](../commands/doctor.md).
 
-It verifies, in order: PowerShell 7 (`pwsh`) is present and new enough; the plugin is enabled; the
+It verifies, in order: PowerShell 7 (`pwsh`) is present and at least 7.4.6, the floor README states (an
+earlier PowerShell 7 is a `FAIL`: the pinned PSScriptAnalyzer refuses to load below it); the plugin is enabled; the
 PSES bundle and PSScriptAnalyzer finished bootstrapping; the first-run download hosts are
 reachable; the **warm per-session daemon** is alive and answering on its named pipe; **which rule
 set is actually active** here and which config layer won it; whether a **real diagnostic is

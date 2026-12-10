@@ -41,7 +41,9 @@ function Read-StatsLines([string]$file) {
     # lines. Missing file -> empty array. Never throws.
     if (-not (Test-Path -LiteralPath $file)) { return @() }
     $out = @()
-    foreach ($line in @(Get-Content -LiteralPath $file -ErrorAction SilentlyContinue)) {
+    # UTF-8 on both hosts (dispatch 000326, item E): Write-StatsLine writes BOM-less UTF-8, which a
+    # bare Get-Content on Windows PowerShell 5.1 decodes with the ANSI code page.
+    foreach ($line in @(Get-Content -LiteralPath $file -Encoding UTF8 -ErrorAction SilentlyContinue)) {
         if ([string]::IsNullOrWhiteSpace($line)) { continue }
         try { $out += ($line | ConvertFrom-Json) } catch { }
     }

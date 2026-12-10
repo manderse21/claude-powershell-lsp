@@ -164,15 +164,32 @@ function Stop-OrphanPses([int]$psesPid) {
 function Invoke-Reap([string]$currentSessionId) {
     # Kill OUR stale daemons. Stale = recorded pid no longer alive (just clean the
     # file), or alive-and-verified-ours with a heartbeat older than the threshold.
+    #
+    # EACH SESSION RECORD IN ITS OWN TRY (dispatch 000326, item C; FU5 review R6). One try used to
+    # hold the whole loop, so the first record whose pid could not be cast ended the reap: that
+    # record and every record after it -- other sessions' stale daemons included -- went unreaped. A
+    # record whose pid or psesPid cannot be read as a process id is now logged and skipped (left in
+    # place: nothing in it can be verified, so nothing is stopped), anything else one record throws
+    # is logged against that record, and the reap goes on to the next record either way. What is
+    # killed, and when, is unchanged.
     $staleSec = 90
-    try {
-        $files = Get-ChildItem -LiteralPath $sessionDir -Filter '*.json' -File -ErrorAction SilentlyContinue
-        foreach ($f in $files) {
+    $files = @()
+    try { $files = @(Get-ChildItem -LiteralPath $sessionDir -Filter '*.json' -File -ErrorAction SilentlyContinue) } catch {
+        Write-SLog ('reap error: ' + $_.Exception.Message)
+        return
+    }
+    foreach ($f in $files) {
+        try {
             $obj = $null
             try { $obj = (Get-Content -LiteralPath $f.FullName -Raw) | ConvertFrom-Json } catch { }
             if ($null -eq $obj) { try { Remove-Item -LiteralPath $f.FullName -Force } catch { }; continue }
-            $recPid = [int](Get-Prop $obj 'pid')
-            $psesPid = [int](Get-Prop $obj 'psesPid')
+            $recPid = 0
+            $psesPid = 0
+            try { $recPid = [int](Get-Prop $obj 'pid'); $psesPid = [int](Get-Prop $obj 'psesPid') } catch {
+                Write-SLog ('reap: skipped session record ' + $f.Name + ': its pid or psesPid could not be read as a process id (' +
+                    $_.Exception.Message + '); left in place')
+                continue
+            }
             $sid = [string](Get-Prop $obj 'sessionId')
             $hb = Get-Prop $obj 'heartbeat'
             $hbAge = 99999
@@ -198,8 +215,8 @@ function Invoke-Reap([string]$currentSessionId) {
                     if ($hbAge -ge $staleSec) { try { Remove-Item -LiteralPath $f.FullName -Force } catch { } }
                 }
             }
-        }
-    } catch { Write-SLog ('reap error: ' + $_.Exception.Message) }
+        } catch { Write-SLog ('reap error at session record ' + $f.Name + ': ' + $_.Exception.Message) }
+    }
 }
 
 # ===========================================================================

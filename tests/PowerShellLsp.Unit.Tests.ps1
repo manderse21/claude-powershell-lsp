@@ -3313,8 +3313,42 @@ Describe 'Preflight doctor -- per-check status decisions (dispatch 000036)' {
     }
 
     Context 'Test-DoctorPwsh -- check 1: PowerShell 7 host' {
-        It 'PASS when pwsh 7+ is present' {
-            (Test-DoctorPwsh -Found $true -Version ([version]'7.4.2')).Status | Should -Be 'pass'
+        It 'PASS when pwsh at the supported floor or later is present (REL3-F: 7.4.6, the floor README states, and later)' {
+            # Changed by dispatch 000326 (owner ruling REL3-R2): this test passed 7.4.2, which encoded
+            # "any PowerShell 7 passes". 7.4.2 is below the floor now, so the PASS cases are the floor
+            # itself -- in both version shapes the probe produces (three parts from the in-process host,
+            # four from a Windows file-version resource) -- and versions above it.
+            foreach ($v in @('7.4.6', '7.4.6.0', '7.4.7', '7.5.0', '7.6.11')) {
+                $r = Test-DoctorPwsh -Found $true -Version ([version]$v)
+                $r.Status | Should -Be 'pass' -Because ('pwsh ' + $v + ' is at or above the 7.4.6 floor')
+                $r.Detail | Should -Match ([regex]::Escape('satisfies the supported PowerShell 7 floor (7.4.6 or later)'))
+            }
+        }
+        It 'REL3-F: FAIL, the check''s existing failing status, for a PowerShell 7 below the 7.4.6 floor, naming the floor (any PowerShell 7 passed before)' {
+            # RED at the base of dispatch 000326 (4ab8250): there every one of these passed.
+            foreach ($v in @('7.0.0', '7.2.24', '7.3.12', '7.4.0', '7.4.2', '7.4.5', '7.4.5.500')) {
+                $r = Test-DoctorPwsh -Found $true -Version ([version]$v)
+                $r.Status | Should -BeExactly 'fail' -Because ('pwsh ' + $v + ' is below the 7.4.6 floor README states')
+                $r.Detail | Should -Match ([regex]::Escape('found pwsh ' + $v + ', below the supported PowerShell 7 floor of 7.4.6'))
+                $r.Remediation | Should -Match 'winget upgrade Microsoft\.PowerShell'
+            }
+        }
+        It 'REL3-F control: the floor changes no other row -- absent, older than 7 and undeterminable keep their status and detail' {
+            # Passes at the base and at the head: the rows the floor does not touch keep their status and detail. (The
+            # undeterminable row's fix now names the floor: the next test.)
+            $absent = Test-DoctorPwsh -Found $false -Version $null
+            $absent.Status | Should -BeExactly 'fail'
+            $absent.Detail | Should -BeExactly 'pwsh was not found on PATH; the plugin hooks launch under pwsh and cannot start without it.'
+            $old = Test-DoctorPwsh -Found $true -Version ([version]'6.2.4')
+            $old.Status | Should -BeExactly 'fail'
+            $old.Detail | Should -BeExactly 'found pwsh 6.2.4 but PowerShell 7+ is required for the hooks (Windows PowerShell 5.1 alone cannot launch them).'
+            $unknown = Test-DoctorPwsh -Found $true -Version $null
+            $unknown.Status | Should -BeExactly 'unknown'
+            $unknown.Detail | Should -BeExactly 'pwsh is on PATH but its version could not be determined.'
+        }
+        It 'REL3-F: the undeterminable row''s fix names the 7.4.6 floor (it said "PowerShell 7 or newer")' {
+            (Test-DoctorPwsh -Found $true -Version $null).Remediation |
+                Should -BeExactly 'Confirm with "pwsh -v" that it reports PowerShell 7.4.6 or newer.'
         }
         It 'FAIL when pwsh is absent (the hooks cannot launch)' {
             $r = Test-DoctorPwsh -Found $false -Version $null
@@ -3351,10 +3385,13 @@ Describe 'Preflight doctor -- per-check status decisions (dispatch 000036)' {
             (Test-DoctorPwsh -Found $true -Version $prior).Status | Should -Be 'fail'
         }
 
-        It 'the FIXED probe prefers the in-process host version on that same Linux shape' {
-            $v = Get-DoctorPwshVersion -HostVersion ([version]'7.4.2') -FileVersion ([version]'0.0.0.0') `
+        It 'the FIXED probe prefers the in-process host version on that same Linux shape (REL3-F: at the 7.4.6 floor)' {
+            # Changed by dispatch 000326 (owner ruling REL3-R2): the host version here was 7.4.2, which is
+            # below the floor now and would fail check 1 -- as 0.0.0.0 does -- so a pass could no longer show
+            # that the in-process version won. 7.4.6, the floor, keeps the test discriminating.
+            $v = Get-DoctorPwshVersion -HostVersion ([version]'7.4.6') -FileVersion ([version]'0.0.0.0') `
                 -IsCoreHost $true -IsSelf $true
-            $v | Should -Be ([version]'7.4.2')
+            $v | Should -Be ([version]'7.4.6')
             (Test-DoctorPwsh -Found $true -Version $v).Status | Should -Be 'pass'
         }
 
@@ -3448,15 +3485,17 @@ Describe 'Preflight doctor -- per-check status decisions (dispatch 000036)' {
             $v.Major | Should -Be ([int]$PSVersionTable.PSVersion.Major)
         }
 
-        It 'the in-process arm fires end-to-end when the host version is not a [version]' {
+        It 'the in-process arm fires end-to-end when the host version is not a [version] (REL3-F: at the 7.4.6 floor)' {
             # The integration this dispatch got wrong twice: every input can be correct while the
             # arm still never fires. Feeds the pure decision the SHAPE a PS 7 host produces -- a
             # coerced non-[version] host version, a 0.0.0.0 file version, Core, IsSelf -- and
             # requires the host version to win.
-            $hv = ConvertTo-DoctorVersion -Value ([pscustomobject]@{ Major = 7; Minor = 4; Patch = 2 })
+            # Changed by dispatch 000326 (owner ruling REL3-R2): 7.4.2 became 7.4.6, the floor; a host
+            # version below it would fail check 1 just as the 0.0.0.0 it must beat does.
+            $hv = ConvertTo-DoctorVersion -Value ([pscustomobject]@{ Major = 7; Minor = 4; Patch = 6 })
             $v = Get-DoctorPwshVersion -HostVersion $hv -FileVersion ([version]'0.0.0.0') `
                 -IsCoreHost $true -IsSelf $true
-            $v | Should -Be ([version]'7.4.2')
+            $v | Should -Be ([version]'7.4.6')
             (Test-DoctorPwsh -Found $true -Version $v).Status | Should -Be 'pass'
         }
 

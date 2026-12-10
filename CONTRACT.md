@@ -581,6 +581,18 @@ cold. None is a contract change; each is banked here deliberately.
   outside the frozen surface: two managed-scan reason codes (`policy-scan-root-aliased`, `policy-settings-path-wildcard`)
   and two stderr warning lines from `lsp-scan.ps1`; `docs/scan-receipt.schema.json` is unchanged. **No knob, no status
   token, no CLI flag, no exit code and no timing constant is added.** Recorded here as a **note, not an amendment**.
+- **Product robustness, doctor and hooks (NOT a Tier-1 frozen surface) -- dispatch 000326.** Doctor check 1 reports a
+  PowerShell 7 below 7.4.6, the floor README states, with the check's existing failing status (owner ruling REL3-R2;
+  before, any PowerShell 7 passed); the native-serve probe counts an answer to initialize as received only when its
+  result is an object carrying a capabilities object, so any other answer takes check 7's existing UNKNOWN row; the
+  doctor stops a probe driver it gave up on, with what the driver started, under Windows PowerShell 5.1 too, and names a
+  stop that fails -- on Windows with each process it left running; the SessionStart reap logs and skips a session record
+  whose pid it cannot read and reaps every record after it; SessionEnd keeps the session record when stopping a verified
+  daemon fails, even if it stopped the recorded PSES child (REL3-R1); the plugin's readers of its own UTF-8 logs read
+  UTF-8 on both hosts; and a managed scan refuses a scan root whose two settings walks disagree in either direction,
+  with the existing reason code `policy-scan-root-aliased` (REL3-R4). Behavior changes recorded in the CHANGELOG. **No
+  knob, no status token, no CLI flag, no doctor check number, no exit code and no reason code is added.** Recorded here
+  as a **note, not an amendment**.
 
 ---
 

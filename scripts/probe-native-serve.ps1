@@ -25,14 +25,23 @@
 # request it could not serve with an `error` member and no `result`. Taking any id=1 response as
 # the init result read a refused initialize as RECEIVED with no static nav -- and the doctor then
 # reported "still gated" for a server that never initialized. So the id=1 response is a RESULT
-# (InitReceived, then the static-nav discriminator) or an ERROR (InitError, with the server's code
-# and message as text in InitErrorCode / InitErrorMessage) -- never both. It is an error when its
+# (InitReceived, then the static-nav discriminator), an ERROR (InitError, with the server's code
+# and message as text in InitErrorCode / InitErrorMessage) or -- since dispatch 000326, below --
+# neither, recorded in Error; never both. It is an error when its
 # `error` member is present and not null, whatever that member holds; when a result and an error
 # object are both present the error wins, as it does in the daemon's response reducer. Only the
 # id=1 response decides: an error with a null id (JSON-RPC's answer to any message the server
 # could not read) is not taken as the answer to initialize, because the driver also sends frames
 # of its own while it waits -- its answers to the server's requests -- so such an error cannot be
 # tied to initialize, and a later id=1 result must still decide (the review's R8).
+#
+# A RESULT IS AN OBJECT CARRYING CAPABILITIES (dispatch 000326, item A; FU2 review R2's remainder).
+# An id=1 response that is not an error is a received initialize only when its `result` is a JSON
+# object holding a `capabilities` object -- what an LSP initialize result is. One with neither a
+# result nor an error, a null result, a result that is not an object, or a result without a
+# capabilities object answered initialize without an initialize result: it is NOT received (and no
+# error either), its Error names what came, and the doctor's existing UNKNOWN row reads it ("did not
+# return an initialize result"), never PASS "still gated".
 #
 # SCOPE / limitation (honest): this reproduces the CC-shaped initialize with a SCRIPTED client, so
 # it detects the STATIC-serving removability path (PSES advertising nav statically under rich caps
@@ -109,6 +118,32 @@ function Read-ResponseError {
     if ($null -ne $code) { $out.Code = [string]$code }
     $message = Get-Prop $member.Value 'message'
     if ($null -ne $message) { $out.Message = [string]$message }
+    return $out
+}
+
+function Read-InitializeResult {
+    # An initialize result (dispatch 000326, item A): @{ Received; Capabilities; Problem }. Received when the response's
+    # `result` member is a JSON object holding a `capabilities` member that is itself a JSON object; Capabilities is that
+    # object. Otherwise Problem says what came instead. Read off the properties themselves (Get-Prop's return unrolls an
+    # array), and a JSON object is what ConvertFrom-Json makes of one on either host: a PSCustomObject.
+    param($Response)
+    $out = @{ Received = $false; Capabilities = $null; Problem = '' }
+    $member = $null
+    if ($null -ne $Response) { $member = $Response.PSObject.Properties['result'] }
+    if ($null -eq $member) { $out.Problem = 'the response to initialize carried neither a result nor an error'; return $out }
+    $result = $member.Value
+    if ($null -eq $result) { $out.Problem = 'the response to initialize carried a null result'; return $out }
+    if (-not ($result -is [System.Management.Automation.PSCustomObject])) {
+        $out.Problem = 'the response to initialize carried a result that is not an object'
+        return $out
+    }
+    $caps = $result.PSObject.Properties['capabilities']
+    if ($null -eq $caps -or $null -eq $caps.Value -or -not ($caps.Value -is [System.Management.Automation.PSCustomObject])) {
+        $out.Problem = 'the response to initialize carried a result without a capabilities object'
+        return $out
+    }
+    $out.Received = $true
+    $out.Capabilities = $caps.Value
     return $out
 }
 
@@ -210,16 +245,25 @@ try {
             $flat.InitErrorCode = $initError.Code
             $flat.InitErrorMessage = $initError.Message
         } else {
-            $flat.InitReceived = $true
-            # Static-serving discriminator: does the init RESULT advertise the nav providers itself?
-            # (definitionProvider + hoverProvider + referencesProvider in result.capabilities). Under a
-            # CC-shaped rich-caps client PSES v4.6.0 defers these to client/registerCapability, so today
-            # this is FALSE (gated); it flips TRUE only when native serve completes statically.
-            $rcaps = Get-Prop (Get-Prop $initResponse 'result') 'capabilities'
-            $flat.InitHasStaticNav = ($null -ne $rcaps) -and `
-                ($rcaps.PSObject.Properties.Name -contains 'definitionProvider') -and `
-                ($rcaps.PSObject.Properties.Name -contains 'hoverProvider') -and `
-                ($rcaps.PSObject.Properties.Name -contains 'referencesProvider')
+            $initResult = Read-InitializeResult $initResponse
+            if ($initResult.Received) {
+                $flat.InitReceived = $true
+                # Static-serving discriminator: does the init RESULT advertise the nav providers itself?
+                # (definitionProvider + hoverProvider + referencesProvider in result.capabilities). Under a
+                # CC-shaped rich-caps client PSES v4.6.0 defers these to client/registerCapability, so today
+                # this is FALSE (gated); it flips TRUE only when native serve completes statically.
+                # The capability names are read off the property list itself (dispatch 000326, item A): under
+                # StrictMode, `.Name` over an EMPTY property list throws, so an empty capabilities object made the
+                # driver record an exception as its Error and skip its graceful teardown.
+                $capNames = @($initResult.Capabilities.PSObject.Properties | ForEach-Object { [string]$_.Name })
+                $flat.InitHasStaticNav = ($capNames -contains 'definitionProvider') -and `
+                    ($capNames -contains 'hoverProvider') -and `
+                    ($capNames -contains 'referencesProvider')
+            } else {
+                # No initialize result (dispatch 000326, item A): not received, not an error -- the doctor's
+                # existing UNKNOWN row applies, and this names what came in place of a result.
+                $flat.Error = ('probe: ' + $initResult.Problem)
+            }
         }
     }
     $flat.InterceptsSeen = @($seen | Select-Object -Unique)
