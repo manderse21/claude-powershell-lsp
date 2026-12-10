@@ -148,7 +148,7 @@ that asked for "whatever the current recommendation is".
 
 The value is used as-is as the host executable and is resolved on `PATH`; any resolvable
 PowerShell host is accepted, so this is not a fixed two-value enum. The two **recommended and
-supported** values are `pwsh` (PowerShell 7+, the default, and the only combination tested in
+supported** values are `pwsh` (PowerShell 7.4.6 or later, the default, and the only combination tested in
 CI) and `powershell` (Windows PowerShell 5.1). If the preferred executable cannot be resolved,
 the plugin falls back through `pwsh` then `powershell`.
 

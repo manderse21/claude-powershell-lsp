@@ -85,7 +85,9 @@ function Read-StatsLines {
     param([string] $File)
     if (-not (Test-Path -LiteralPath $File)) { return @() }
     $out = @()
-    foreach ($line in @(Get-Content -LiteralPath $File -ErrorAction SilentlyContinue)) {
+    # UTF-8 on both hosts (dispatch 000326, item E): stats.jsonl and the capture log are written as
+    # BOM-less UTF-8, which a bare Get-Content on Windows PowerShell 5.1 decodes with the ANSI code page.
+    foreach ($line in @(Get-Content -LiteralPath $File -Encoding UTF8 -ErrorAction SilentlyContinue)) {
         if ([string]::IsNullOrWhiteSpace($line)) { continue }
         try { $out += ($line | ConvertFrom-Json) } catch { }
     }

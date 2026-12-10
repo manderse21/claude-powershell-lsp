@@ -167,7 +167,7 @@ scan exits `4` with `executionSuccessful=false`:
 | `analysis-empty` | the target holds no PowerShell file, so nothing shows the policy was applied (an unmanaged scan of such a target still exits `0`) |
 | `policy-settings-nested` | the scanned tree holds a `PSScriptAnalyzerSettings.psd1` in a subdirectory below the scan root, so the settings the repository declared did not govern every file ([below](#which-settings-file-governs-a-scan-owner-rulings-q07-and-rv-01)) |
 | `policy-settings-above-root` | no repository root (a directory holding a `.git` entry) lies at or above the scan root, so the settings lookup stops at the scan root, and a `PSScriptAnalyzerSettings.psd1` in a directory above the scan root -- which a scanned file has no nearer settings file than -- was not consulted; the warning names it ([below](#which-settings-file-governs-a-scan-owner-rulings-q07-and-rv-01)) |
-| `policy-scan-root-aliased` | the scan root is reached through a junction, a symbolic link or a substituted or mapped drive, and the settings walk from its final path finds a repository root or a settings file that the walk from the path as given does not -- or its final path could not be read; the warning names both paths ([below](#a-scan-root-reached-through-a-link-and-a-settings-path-read-as-a-wildcard-owner-rulings-rel2-r4-and-rel2-r5)) |
+| `policy-scan-root-aliased` | the scan root is reached through a junction, a symbolic link or a substituted or mapped drive, and the settings walk from its final path and the walk from the path as given disagree in either direction -- one finds a repository root or a settings file that the other does not -- or its final path could not be read; the warning names both paths and what each walk found ([below](#a-scan-root-reached-through-a-link-and-a-settings-path-read-as-a-wildcard-owner-rulings-rel2-r4-and-rel2-r5)) |
 | `policy-settings-path-wildcard` | the settings file path the daemon handed PSES holds `*`, `?`, `[` or `]`, which PSScriptAnalyzer reads as a wildcard, because no copy of the file at a path without one could be made -- so the file that governed may not be the one resolved ([below](#a-scan-root-reached-through-a-link-and-a-settings-path-read-as-a-wildcard-owner-rulings-rel2-r4-and-rel2-r5)) |
 | `policy-evidence-missing` | a file's receipt carries no application record from the hook or the daemon -- or the daemon's record says it has applied nothing: still `pending`, or `settings-unresolved` (its settings resolution threw, so nothing was handed to PSES), or it carries no settings verdict |
 | `policy-disagreement` | the hook or the daemon applied a policy whose identity differs from the declared one |
@@ -232,8 +232,9 @@ to the repository root, or, where no repository root lies at or above the scan r
 re-surfaced from every analyzed file, whatever its name holds
 ([configuration](configuration.md#prohibitedsuppressions----forbidding-a-suppression-enforced-two-ways-dispatch-000294)); and
 -- since dispatch 000325 -- that the scan root is not one whose final path leads the settings walk to a repository root or
-a settings file the path as given does not, and that the settings file PSES was handed is the file the daemon resolved,
-whatever its path holds ([below](#a-scan-root-reached-through-a-link-and-a-settings-path-read-as-a-wildcard-owner-rulings-rel2-r4-and-rel2-r5)). What
+a settings file the path as given does not (and -- since dispatch 000326 -- nor one whose path as given leads it to a
+repository root or a settings file its final path does not), and that the settings file PSES was handed is the file the
+daemon resolved, whatever its path holds ([below](#a-scan-root-reached-through-a-link-and-a-settings-path-read-as-a-wildcard-owner-rulings-rel2-r4-and-rel2-r5)). What
 the merged settings do for a required rule is this: it is named in `IncludeRules` when the merged file has one -- by the name
 PSScriptAnalyzer matches, the bare `Measure-Name` for a custom rule written `Module\Measure-Name` in
 `RequiredRules` (dispatch 000307, review finding B1b-OOB2-R02); it is taken out of a repository's
@@ -291,12 +292,6 @@ It does NOT prove:
   reads the root's final path only, and a link further down was not examined or measured; nor, on Windows, a scan root
   reached through a symbolic link (not measured: creating one needs a privilege the measuring run lacked; a junction, a
   substituted drive and a mapped drive were measured);
-- that a scan root reached through a link is refused when the walk from the path AS GIVEN finds a settings file or a
-  repository root that the walk from its final path does not -- the reverse of the case that is refused: a link inside
-  a repository, from below a directory's settings file to a directory below none, or a link inside a repository to a
-  directory outside any repository with no settings file above it, is scanned under the settings the walk from the path
-  as given finds, and a managed scan certifies (measured on both hosts; dispatch 000325's independent review, finding R1, left for the owner to rule on:
-  ruling REL2-R4 refuses only the other direction). Scan the final path;
 - that a `CustomRulePath` entry is read as written when its path holds `[` or `]`: the copy the daemon hands PSES
   holds the settings file's own bytes, so such an entry reaches PSScriptAnalyzer as the repository wrote it, and whether
   PSScriptAnalyzer reads it as a wildcard was not measured;
@@ -388,9 +383,17 @@ scan root <given> is reached through a junction, a symbolic link or a substitute
 <final>, and the settings walk from there finds ...`), a managed scan is NOT CERTIFIED with `policy-scan-root-aliased`,
 and an unmanaged scan proceeds as before. A root whose final path cannot be read is treated the same way, the warning
 naming why. When both walks find the same -- a plain root, a link inside the repository onto its own `src`, a drive
-mapped or substituted onto the repository root -- nothing changes. The reverse -- the walk from the path as given finds
-a repository root or a settings file that the walk from the final path does not -- is not refused, which ruling REL2-R4
-does not cover ([above](#policy-the-full-main-pass-and-managed-scans), under 'It does NOT prove'). Scan the final path. On
+mapped or substituted onto the repository root -- nothing changes. **The reverse is refused too** (owner ruling
+REL3-R4, dispatch 000326): when the walk from the path as given finds a repository root or a settings file that the walk
+from the final path does not -- a link inside a repository, from below a directory's settings file to a directory that
+settings file does not govern, or a link inside a repository to a directory outside any repository -- what governed the
+scan may not govern the files where the file system holds them: before this, a managed scan of either link certified
+with that settings file's rules (measured on both hosts by dispatch 000325's independent review, finding R1). Every scan
+now says so on stderr, naming what the walk from the path as given finds (`..., and the settings walk from the scan root
+as given finds ..., which the walk from its final path does not, so what governed this scan may not govern these files
+where the file system holds them.`), a managed scan is NOT CERTIFIED with the same reason code,
+`policy-scan-root-aliased`, and an unmanaged scan proceeds as before -- also when only a repository root differs and both
+walks reach the same settings file. When the walks disagree both ways, the warning names both. Scan the final path. On
 Windows the final path is read with `GetFinalPathNameByHandleW`, compiled once per scan (the first call took 0.4 to 0.8 s
 under either PowerShell in five fresh processes each on the measuring laptop, longer under load, and later calls a few
 milliseconds); on Linux and macOS each symbolic link on the way is followed, so macOS's `/var`, a link to `/private/var`,

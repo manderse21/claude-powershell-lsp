@@ -232,11 +232,13 @@ $repositoryRoot = Get-ScanRepositoryRoot -Root $root
 $settingsBound = $(if ($repositoryRoot -ne '') { $repositoryRoot } else { $root })
 $settingsAboveRoot = ''
 if ($repositoryRoot -eq '') { $settingsAboveRoot = Get-ScanSettingsAboveRoot -Files $files -Root $root }
-# AN ALIASED SCAN ROOT (dispatch 000325, REL2; owner ruling REL2-R4). The walk above is lexical, from the root as given, so a
-# root reached through a junction, a symbolic link or a substituted or mapped drive missed the repository root and the
-# settings file its final path leads to. When the walk from the final path finds a repository root or a settings file the
-# walk from the given path does not -- or the final path cannot be read -- every scan names both on stderr, a managed scan is
-# NOT CERTIFIED (policy-scan-root-aliased), and an unmanaged scan proceeds as before. When both walks agree nothing changes.
+# AN ALIASED SCAN ROOT (dispatch 000325, REL2; owner ruling REL2-R4; dispatch 000326, REL3, owner ruling REL3-R4). The walk
+# above is lexical, from the root as given, so a root reached through a junction, a symbolic link or a substituted or mapped
+# drive missed the repository root and the settings file its final path leads to -- or found ones its final path does not
+# lead to. When the walk from the final path and the walk from the given path disagree, in either direction -- one finds a
+# repository root or a settings file the other does not -- or the final path cannot be read, every scan names both paths
+# on stderr, a managed scan is NOT CERTIFIED (policy-scan-root-aliased), and an unmanaged scan proceeds as before. When both
+# walks agree nothing changes.
 $rootAlias = Get-ScanRootAlias -Root $root -Target $full
 $rootAliased = @()
 if ([bool]$rootAlias.Aliased) { $rootAliased = @([string]$rootAlias.Given) }

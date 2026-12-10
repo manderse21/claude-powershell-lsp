@@ -191,7 +191,9 @@ function Read-LifecycleLog {
     foreach ($lp in @($LogPaths)) {
         if ([string]::IsNullOrWhiteSpace($lp) -or -not (Test-Path -LiteralPath $lp -PathType Leaf)) { continue }
         $n = 0
-        foreach ($line in @(Get-Content -LiteralPath $lp -ErrorAction SilentlyContinue)) {
+        # UTF-8 on both hosts (dispatch 000326, item E): Add-LifecycleLedgerEntries writes BOM-less UTF-8,
+        # which a bare Get-Content on Windows PowerShell 5.1 decodes with the ANSI code page.
+        foreach ($line in @(Get-Content -LiteralPath $lp -Encoding UTF8 -ErrorAction SilentlyContinue)) {
             if ([string]::IsNullOrWhiteSpace($line)) { continue }
             $o = $null
             try { $o = $line | ConvertFrom-Json } catch { $skipped++; continue }

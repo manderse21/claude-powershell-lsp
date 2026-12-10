@@ -103,7 +103,11 @@ function Read-DogfoodLog {
     $out = @()
     foreach ($file in $files) {
         if (-not (Test-Path -LiteralPath $file)) { continue }
-        foreach ($line in @(Get-Content -LiteralPath $file -ErrorAction SilentlyContinue)) {
+        # UTF-8 on BOTH hosts (dispatch 000326, item E; A2's census): the client writes the capture log
+        # as BOM-less UTF-8 (Add-DiagnosticCaptureEntries), and a bare Get-Content on Windows PowerShell
+        # 5.1 decodes a BOM-less file with the ANSI code page, so a non-ASCII message, snippet or file
+        # path came back garbled there.
+        foreach ($line in @(Get-Content -LiteralPath $file -Encoding UTF8 -ErrorAction SilentlyContinue)) {
             if ([string]::IsNullOrWhiteSpace($line)) { continue }
             try { $out += ($line | ConvertFrom-Json) } catch { }
         }
@@ -118,7 +122,8 @@ function Read-DogfoodAnnotations {
     param([string] $AnnotationsPath)
     $map = @{}
     if ([string]::IsNullOrWhiteSpace($AnnotationsPath) -or -not (Test-Path -LiteralPath $AnnotationsPath)) { return $map }
-    foreach ($line in @(Get-Content -LiteralPath $AnnotationsPath -ErrorAction SilentlyContinue)) {
+    # UTF-8 on both hosts (dispatch 000326, item E): Add-DogfoodAnnotation below writes BOM-less UTF-8.
+    foreach ($line in @(Get-Content -LiteralPath $AnnotationsPath -Encoding UTF8 -ErrorAction SilentlyContinue)) {
         if ([string]::IsNullOrWhiteSpace($line)) { continue }
         try {
             $o = $line | ConvertFrom-Json
@@ -606,7 +611,8 @@ function Test-DogfoodLogNonEmpty {
     if ($files.Count -eq 0) { $files = @($LogPath) }
     foreach ($file in $files) {
         if (-not (Test-Path -LiteralPath $file)) { continue }
-        foreach ($line in @(Get-Content -LiteralPath $file -ErrorAction SilentlyContinue)) {
+        # UTF-8 on both hosts, as Read-DogfoodLog reads the same files (dispatch 000326, item E).
+        foreach ($line in @(Get-Content -LiteralPath $file -Encoding UTF8 -ErrorAction SilentlyContinue)) {
             if (-not [string]::IsNullOrWhiteSpace($line)) { return $true }
         }
     }
