@@ -59,7 +59,8 @@ fails a host it passed; no knob, status token, CLI flag, doctor check number, ex
 PSScriptAnalyzer 1.25.0 refuses to load below it, so its installer fails in every session there. A PowerShell 7 below
 7.4.6 now reads FAIL -- the check's existing failing status -- naming the floor, with `winget upgrade
 Microsoft.PowerShell` as its fix (REL3-R2); 7.4.6 and later pass as before, and a pwsh below 7, a missing pwsh and an
-undeterminable version keep their status and detail (the last one's fix now names 7.4.6). **Check 7**
+undeterminable version keep their status and detail (the last one's fix now names 7.4.6); its fixes point to README's
+Prerequisites section, not a Requirements section README does not have. **Check 7**
 (`-ProbeNativeServe`): `scripts/probe-native-serve.ps1` counted any id-1 response that was not an
 error as a received initialize, so one with neither a result nor an error, a null result, or a result without
 capabilities read PASS "still GATED" (dispatch 000317's review, R2). A response is now received only when its result is
@@ -68,11 +69,13 @@ initialize result"), its detail naming what came. A result whose capabilities ob
 driver no longer throws reading it (it recorded the exception as its error and skipped its graceful teardown).
 **Process stops.** `Get-DoctorNativeServeObservation` stopped a probe driver past its wait with `Process.Kill($true)`,
 which does not exist on .NET Framework: under Windows PowerShell 5.1 the call threw, was swallowed, and the driver and
-what it had started kept running. `Stop-DoctorProcessTree` now stops the tree on either host: on Windows it lists the
-tree (Win32_Process, each process keyed by pid and creation time) and stops exactly those processes, then names in
-check 7's detail each one still running 2 s later -- or says the tree could not be listed again to confirm it; where
-the tree cannot be listed, or off Windows, the runtime's `Kill($true)`, else `taskkill /T /F`, judged by the error it
-reports and whether the driver still runs; `Kill()` last. A failed stop is no longer swallowed. Of the
+what it had started kept running. `Stop-DoctorProcessTree` now stops the tree on either host with the fallback the
+test harness's `Stop-SvProcessTree` carries -- `Kill($true)` where the runtime has it, else `taskkill /T /F`, then
+`Kill()` -- and judges the stop by what still runs: on Windows it lists the tree first (Win32_Process, each process
+keyed by pid and creation time) and names in check 7's detail each process of it still running 2 s after the stop,
+with the stop's own error, or says the stop was not confirmed when the tree could not be listed again; elsewhere an
+exception from `Kill($true)` is named. A failed stop is no longer swallowed, and a `taskkill` error for a process that
+ended by itself is not one. Of the
 `Kill($true)` calls under `scripts/`, that was the one a .NET Framework host reaches without a fallback (the census is
 in the dispatch record). **The SessionStart reap** (`Invoke-Reap`) held its whole loop in one try, so the first session
 record whose pid or psesPid could not be read as a process id ended it, and every record after it -- other sessions'
