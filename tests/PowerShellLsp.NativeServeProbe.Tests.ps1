@@ -714,9 +714,10 @@ Describe 'Native-serve probe against the scripted stand-in -- an answer to initi
 # that run is the control. Every other test is a unit of Stop-DoctorProcessTree or of its caller, both new in this leg (so
 # each fails at the base on every host it runs on): the caller's two wordings, with the function mocked; an exited process,
 # which reports nothing; and on Windows the judgment -- a process of the listed tree still running is named (on 5.1 a real
-# one, taskkill.exe mocked to stop only the root; on both hosts through a listing that still shows it), a tree that cannot
-# be listed again is unconfirmed -- also when an earlier listing still showed a process of it, which is named as seen --
-# a taskkill error for a tree that did stop is no failure (5.1), and with no listing 5.1
+# one, taskkill.exe mocked to stop only the root; on both hosts through a listing that still shows it), the judgment waits
+# for the 2 s mark -- a process still going when the stop returns and gone by then is no failure -- a tree that cannot be
+# listed again at the 2 s mark is unconfirmed, naming the pids still in use, a taskkill error for a tree that did stop is
+# no failure (5.1), and with no listing 5.1
 # falls back to judging taskkill by the root. Whatever a case leaves running is stopped by this file, by pid, only when its
 # command line names the case's own directory. -FullNameFilter '*REL3-B*'.
 
@@ -933,10 +934,11 @@ Describe 'The doctor stops a probe driver it gave up on, with what it started (d
         }
     }
 
-    It 'REL3-B: on Windows a process of the listed tree that a listing still shows after the stop is named, on this host (a unit of a function new in this leg; the listing after the stop mocked)' -Skip:(-not $script:OnWindows) {
+    It 'REL3-B: on Windows a process of the listed tree still in use at the 2 s mark and still listed then is named, on this host (a unit of a function new in this leg; the pid check and the listing after the stop mocked)' -Skip:(-not $script:OnWindows) {
         # The judgment on either Windows host -- PowerShell 7 included, whose tree kill cannot be made to leave a process: the
         # stop runs for real (Kill($true), or taskkill on 5.1) on a stand-in driver this test starts, with its child; the
-        # first listing is a real one, and every listing after the stop still shows the child, as it would a survivor.
+        # first listing is a real one; the runtime's pid list is made to show the child's pid still in use, so the tree is
+        # listed again at the 2 s mark, and that listing still shows the child, as it would a survivor.
         $case = New-R3bCase
         try {
             $root = Start-R3bDriverDirectly -Case $case
@@ -948,8 +950,11 @@ Describe 'The doctor stops a probe driver it gave up on, with what it started (d
             $script:R3bChildRow | Should -Not -BeNullOrEmpty -Because 'the real listing shows the child'
             $script:R3bListCalls = 0
             Mock Get-DoctorProcessKeys { $script:R3bListCalls++; if ($script:R3bListCalls -eq 1) { return $script:R3bSnapshot }; return @($script:R3bChildRow) }
+            Mock Get-DoctorLivePids { return @($script:R3bChildPid) }
+            $sw = [System.Diagnostics.Stopwatch]::StartNew()
             $r = Stop-DoctorProcessTree -Process $root
-            $script:R3bListCalls | Should -BeGreaterOrEqual 2 -Because 'the tree was listed before the stop and again after it'
+            $script:R3bListCalls | Should -Be 2 -Because 'the tree was listed before the stop and once again, at the 2 s mark'
+            $sw.ElapsedMilliseconds | Should -BeGreaterOrEqual 2000 -Because 'the judgment waits for the 2 s mark'
             $r.Stopped | Should -BeTrue
             $r.Failed | Should -BeTrue
             ([string]$r.Detail).Contains('pid ' + $script:R3bChildPid + ', in the tree of pid ' + $script:R3bRootPid + ', was still running after it') |
@@ -959,31 +964,12 @@ Describe 'The doctor stops a probe driver it gave up on, with what it started (d
         }
     }
 
-    It 'REL3-B: on Windows a stop whose tree cannot be listed again afterwards is reported as not confirmed, never as a clean stop or a failed one (a unit of a function new in this leg; the second listing mocked to fail)' -Skip:(-not $script:OnWindows) {
-        # The leg's review, round 3, T2: a listing that failed after the stop read as "nothing survived". The first listing is
-        # a real one taken here; every listing after it fails. The stop's own error, if it reported one, comes first.
-        $p = Start-R3bSleeper
-        try {
-            $script:R3bSnapshot = Get-DoctorProcessKeys
-            $script:R3bSnapshot | Should -Not -BeNullOrEmpty -Because 'the real listing works on this host'
-            $script:R3bListCalls = 0
-            Mock Get-DoctorProcessKeys { $script:R3bListCalls++; if ($script:R3bListCalls -eq 1) { return $script:R3bSnapshot }; return $null }
-            $r = Stop-DoctorProcessTree -Process $p
-            $script:R3bListCalls | Should -BeGreaterOrEqual 2 -Because 'the tree was listed before the stop and again after it'
-            $r.Stopped | Should -BeTrue
-            $r.Failed | Should -BeFalse -Because 'nothing is known to have outlived the stop'
-            [string]$r.Detail | Should -Match ('(^|; )the process tree of pid ' + $p.Id + ' could not be listed again to confirm it stopped$')
-            [string]$r.Detail | Should -Not -Match 'was still running'
-        } finally {
-            if (-not $p.HasExited) { try { $p.Kill() } catch { } }
-            [void]$p.WaitForExit(15000)
-        }
-    }
-
-    It 'REL3-B: on Windows a listing that fails after an earlier one still showed a process of the tree leaves the stop not confirmed, naming what was seen, never a failed stop (a unit of a function new in this leg; the listings after the stop mocked; the leg''s review, V1)' -Skip:(-not $script:OnWindows) {
-        # The leg's review, round 5, V1: what the first listing after the stop still showed -- a process of the tree that
-        # may yet be ending -- was reported as a failure when the next listing failed. Here the first listing is a real
-        # one, the second still shows the child of a stand-in driver this test starts, and every one after it fails.
+    It 'REL3-B: on Windows a process of the tree still going when the stop returns is judged at the 2 s mark, not on a listing taken at once -- gone by then, it is no failed stop (a unit of a function new in this leg; the pid check and the listings mocked; the leg''s review, X1)' -Skip:(-not $script:OnWindows) {
+        # The leg's review, round 7, X1: one Win32_Process listing takes seconds on a busy host, and the stop used to be judged
+        # on the first listing after it, which can still show a process of the tree that is ending. Here the first listing is
+        # real; the runtime's pid list shows the child of a stand-in driver this test starts for 600 ms after the stop and then
+        # no more; any listing after the stop would still show it. The child is gone by the 2 s mark, so the tree is not
+        # listed again and nothing is reported.
         $case = New-R3bCase
         try {
             $root = Start-R3bDriverDirectly -Case $case
@@ -994,17 +980,67 @@ Describe 'The doctor stops a probe driver it gave up on, with what it started (d
             $script:R3bChildRow = @($script:R3bSnapshot | Where-Object { $_.Id -eq $script:R3bChildPid }) | Select-Object -First 1
             $script:R3bChildRow | Should -Not -BeNullOrEmpty -Because 'the real listing shows the child'
             $script:R3bListCalls = 0
-            Mock Get-DoctorProcessKeys {
-                $script:R3bListCalls++
-                if ($script:R3bListCalls -eq 1) { return $script:R3bSnapshot }
-                if ($script:R3bListCalls -eq 2) { return @($script:R3bChildRow) }
-                return $null
+            Mock Get-DoctorProcessKeys { $script:R3bListCalls++; if ($script:R3bListCalls -eq 1) { return $script:R3bSnapshot }; return @($script:R3bChildRow) }
+            $script:R3bClock = $null
+            Mock Get-DoctorLivePids {
+                if ($null -eq $script:R3bClock) { $script:R3bClock = [System.Diagnostics.Stopwatch]::StartNew() }
+                if ($script:R3bClock.ElapsedMilliseconds -lt 600) { return @($script:R3bChildPid) }
+                return @(0)
             }
             $r = Stop-DoctorProcessTree -Process $root
-            $script:R3bListCalls | Should -BeGreaterOrEqual 3 -Because 'the tree was listed before the stop, once after it with the child, and once more, failing'
+            $script:R3bListCalls | Should -Be 1 -Because 'every listed pid was gone before the 2 s mark, so the tree was not listed again'
+            $r.Stopped | Should -BeTrue
+            $r.Failed | Should -BeFalse
+            [string]$r.Detail | Should -BeExactly '' -Because 'the process that was still going when the stop returned was gone 2 s after it'
+        } finally {
+            (Stop-R3bLeftovers -Case $case) | Should -BeTrue -Because 'whatever this case started is gone after it'
+        }
+    }
+
+    It 'REL3-B: on Windows a stop whose tree cannot be listed again at the 2 s mark is reported as not confirmed, never as a clean stop or a failed one (a unit of a function new in this leg; the pid check and the second listing mocked)' -Skip:(-not $script:OnWindows) {
+        # The leg's review, round 3, T2: a listing that failed after the stop read as "nothing survived". The first listing is
+        # a real one taken here; the runtime's pid list is made to show the stopped process's pid still in use, so the tree
+        # is listed again at the 2 s mark, and that listing fails. The stop's own error, if it reported one, comes first.
+        $p = Start-R3bSleeper
+        try {
+            $script:R3bSleeperPid = $p.Id
+            $script:R3bSnapshot = Get-DoctorProcessKeys
+            $script:R3bSnapshot | Should -Not -BeNullOrEmpty -Because 'the real listing works on this host'
+            $script:R3bListCalls = 0
+            Mock Get-DoctorProcessKeys { $script:R3bListCalls++; if ($script:R3bListCalls -eq 1) { return $script:R3bSnapshot }; return $null }
+            Mock Get-DoctorLivePids { return @($script:R3bSleeperPid) }
+            $r = Stop-DoctorProcessTree -Process $p
+            $script:R3bListCalls | Should -Be 2 -Because 'the tree was listed before the stop and again at the 2 s mark'
             $r.Stopped | Should -BeTrue
             $r.Failed | Should -BeFalse -Because 'nothing is known to have outlived the stop'
-            [string]$r.Detail | Should -Match ('pid ' + $script:R3bChildPid + ', in the tree of pid ' + $script:R3bRootPid + ', was still running \d+ ms after it; the process tree of pid ' + $script:R3bRootPid + ' could not be listed again to confirm it stopped$')
+            [string]$r.Detail | Should -Match ('(^|; )pid ' + $p.Id + ' may still be running 2 s after it; the process tree of pid ' + $p.Id + ' could not be listed again to confirm it stopped$')
+            [string]$r.Detail | Should -Not -Match 'was still running'
+        } finally {
+            if (-not $p.HasExited) { try { $p.Kill() } catch { } }
+            [void]$p.WaitForExit(15000)
+        }
+    }
+
+    It 'REL3-B: on Windows, a pid of the tree still in use at the 2 s mark when the listing then fails leaves the stop not confirmed, naming that pid, never a failed stop (a unit of a function new in this leg; the pid check and the listing mocked; the leg''s review, V1)' -Skip:(-not $script:OnWindows) {
+        # The leg's review, round 5, V1: what was still seen after the stop -- a process of the tree that may yet be ending --
+        # was reported as a failure when the next listing failed. Here the first listing is a real one, the runtime's pid
+        # list shows the child of a stand-in driver this test starts still in use, and the listing at the 2 s mark fails.
+        $case = New-R3bCase
+        try {
+            $root = Start-R3bDriverDirectly -Case $case
+            $script:R3bRootPid = $root.Id
+            $script:R3bChildPid = Read-R3bPid $case.ChildPidPath
+            $script:R3bChildPid | Should -BeGreaterThan 0 -Because 'the stand-in started its child (the case was exercised)'
+            $script:R3bSnapshot = @(Get-DoctorProcessKeys)
+            ($script:R3bSnapshot | Where-Object { $_.Id -eq $script:R3bChildPid }) | Should -Not -BeNullOrEmpty -Because 'the real listing shows the child'
+            $script:R3bListCalls = 0
+            Mock Get-DoctorProcessKeys { $script:R3bListCalls++; if ($script:R3bListCalls -eq 1) { return $script:R3bSnapshot }; return $null }
+            Mock Get-DoctorLivePids { return @($script:R3bChildPid) }
+            $r = Stop-DoctorProcessTree -Process $root
+            $script:R3bListCalls | Should -Be 2 -Because 'the tree was listed before the stop and again at the 2 s mark, failing'
+            $r.Stopped | Should -BeTrue
+            $r.Failed | Should -BeFalse -Because 'nothing is known to have outlived the stop'
+            [string]$r.Detail | Should -Match ('pid ' + $script:R3bChildPid + ', in the tree of pid ' + $script:R3bRootPid + ', may still be running 2 s after it; the process tree of pid ' + $script:R3bRootPid + ' could not be listed again to confirm it stopped$')
         } finally {
             (Stop-R3bLeftovers -Case $case) | Should -BeTrue -Because 'whatever this case started is gone after it'
         }

@@ -25,8 +25,9 @@
 # request it could not serve with an `error` member and no `result`. Taking any id=1 response as
 # the init result read a refused initialize as RECEIVED with no static nav -- and the doctor then
 # reported "still gated" for a server that never initialized. So the id=1 response is a RESULT
-# (InitReceived, then the static-nav discriminator) or an ERROR (InitError, with the server's code
-# and message as text in InitErrorCode / InitErrorMessage) -- never both. It is an error when its
+# (InitReceived, then the static-nav discriminator), an ERROR (InitError, with the server's code
+# and message as text in InitErrorCode / InitErrorMessage) or -- since dispatch 000326, below --
+# neither, recorded in Error; never both. It is an error when its
 # `error` member is present and not null, whatever that member holds; when a result and an error
 # object are both present the error wins, as it does in the daemon's response reducer. Only the
 # id=1 response decides: an error with a null id (JSON-RPC's answer to any message the server

@@ -1792,6 +1792,20 @@ function Get-DoctorProcessTreeKeys {
     return $keys.ToArray()
 }
 
+function Get-DoctorLivePids {
+    # The pid of every running process, from the runtime's own process list: fast (no WMI), and enough to say
+    # a pid is gone -- a process gone; a pid present may be a reused one, which only Get-DoctorProcessKeys'
+    # creation times tell (the leg's review, X1). $null when the list cannot be read. Never throws.
+    try {
+        $ids = New-Object System.Collections.Generic.List[int]
+        foreach ($p in [System.Diagnostics.Process]::GetProcesses()) {
+            try { $ids.Add($p.Id) } catch { }
+            try { $p.Dispose() } catch { }
+        }
+        return , $ids.ToArray()
+    } catch { return $null }
+}
+
 function Stop-DoctorProcessTree {
     # Stop a process the doctor started AND every process it started, on either host (dispatch 000326, item B;
     # A2's census, FU2 review R6). Process.Kill($true) -- the tree kill -- exists only on .NET Core 3.0+; under
@@ -1808,8 +1822,9 @@ function Stop-DoctorProcessTree {
     # while the tree goes (the leg's review, R1, S1, T2, U1). On Windows the tree is listed first
     # (Win32_Process: every process the root started, transitively, keyed by pid and creation time, a "child"
     # older than its parent left out as a reused pid's); every process of it still running 2 s after the stop
-    # is named, after the stop's own error; when a later listing fails before that is known, the stop is
-    # reported as not confirmed, with what an earlier listing still showed.
+    # is named, after the stop's own error -- the runtime's fast pid list is watched until then, and the tree
+    # is listed again only if a pid of it is still in use at the 2 s mark; when that listing fails, the stop
+    # is reported as not confirmed, naming the pids still in use.
     # Where the tree cannot be listed, or off Windows, an exception from the tree kill is a failure (the only
     # sign it left something running), and taskkill is judged by whether the root still runs 2 s after it.
     # NOT JUDGED (the leg's review, W3, recorded): a process the tree starts after the listing. Both tree stops
@@ -1849,37 +1864,42 @@ function Stop-DoctorProcessTree {
             } finally { $ErrorActionPreference = $prevEap }
         }
         if ($before.Count -gt 0) {
-            $survivors = $null
-            $listFailed = $false
-            $seenMs = 0
+            # Judged at the 2 s mark, never on a listing taken while the tree is still going (the leg's review, X1:
+            # one Win32_Process listing takes seconds on a busy host). The runtime's own pid list -- fast -- is read
+            # until no listed pid is present or 2 s have passed; a pid gone is a process gone. A pid still present
+            # may be a reused one, so only then is the tree listed again, at or after the 2 s, and its pid and
+            # creation-time keys decide.
+            $beforePids = @($before | ForEach-Object { [int](($_ -split '\|')[0]) })
+            $present = $null
             $sw = [System.Diagnostics.Stopwatch]::StartNew()
             while ($true) {
-                $now = Get-DoctorProcessKeys
-                if ($null -eq $now) { $listFailed = $true; break }
-                $live = @($now | ForEach-Object { $_.Key })
-                $survivors = @($before | Where-Object { $live -contains $_ })
-                $seenMs = [int]$sw.ElapsedMilliseconds
-                if ($survivors.Count -eq 0 -or $sw.ElapsedMilliseconds -ge 2000) { break }
+                $pids = Get-DoctorLivePids
+                if ($null -ne $pids) { $present = @($beforePids | Where-Object { $pids -contains $_ }) }
+                if (($null -ne $present -and $present.Count -eq 0) -or $sw.ElapsedMilliseconds -ge 2000) { break }
                 Start-Sleep -Milliseconds 200
             }
-            if ($listFailed) {
-                # A listing failed before the outcome was known: not confirmed either way (the leg's review, T2
-                # and V1) -- what an earlier listing still showed is named, as seen then, not as a failure.
-                if ($stopError -ne '') { $unconfirmed.Add($stopError) }
-                if ($null -ne $survivors) {
-                    foreach ($s in $survivors) {
-                        $sid = ($s -split '\|')[0]
-                        if ($sid -eq [string]$Process.Id) { $unconfirmed.Add('pid ' + $sid + ' was still running ' + [string]$seenMs + ' ms after it') }
-                        else { $unconfirmed.Add('pid ' + $sid + ', in the tree of pid ' + [string]$Process.Id + ', was still running ' + [string]$seenMs + ' ms after it') }
+            if ($null -eq $present -or $present.Count -gt 0) {
+                $now = Get-DoctorProcessKeys
+                if ($null -eq $now) {
+                    # Not confirmed either way (the leg's review, T2, V1): what the pid check still saw is named as
+                    # that -- a pid in use, perhaps by another process -- not as a failure.
+                    if ($stopError -ne '') { $unconfirmed.Add($stopError) }
+                    foreach ($pp in @($present | Where-Object { $null -ne $_ })) {
+                        if ($pp -eq $Process.Id) { $unconfirmed.Add('pid ' + [string]$pp + ' may still be running 2 s after it') }
+                        else { $unconfirmed.Add('pid ' + [string]$pp + ', in the tree of pid ' + [string]$Process.Id + ', may still be running 2 s after it') }
                     }
-                }
-                $unconfirmed.Add('the process tree of pid ' + [string]$Process.Id + ' could not be listed again to confirm it stopped')
-            } elseif ($survivors.Count -gt 0) {
-                if ($stopError -ne '') { $failures.Add($stopError) }
-                foreach ($s in $survivors) {
-                    $sid = ($s -split '\|')[0]
-                    if ($sid -eq [string]$Process.Id) { $failures.Add('pid ' + $sid + ' was still running after it') }
-                    else { $failures.Add('pid ' + $sid + ', in the tree of pid ' + [string]$Process.Id + ', was still running after it') }
+                    $unconfirmed.Add('the process tree of pid ' + [string]$Process.Id + ' could not be listed again to confirm it stopped')
+                } else {
+                    $live = @($now | ForEach-Object { $_.Key })
+                    $survivors = @($before | Where-Object { $live -contains $_ })
+                    if ($survivors.Count -gt 0) {
+                        if ($stopError -ne '') { $failures.Add($stopError) }
+                        foreach ($s in $survivors) {
+                            $sid = ($s -split '\|')[0]
+                            if ($sid -eq [string]$Process.Id) { $failures.Add('pid ' + $sid + ' was still running after it') }
+                            else { $failures.Add('pid ' + $sid + ', in the tree of pid ' + [string]$Process.Id + ', was still running after it') }
+                        }
+                    }
                 }
             }
         } elseif ($hasTreeKill) {
