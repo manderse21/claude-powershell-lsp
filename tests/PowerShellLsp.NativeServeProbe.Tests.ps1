@@ -696,9 +696,10 @@ Describe 'Native-serve probe against the scripted stand-in -- an answer to initi
 # swallowed it, and the driver -- with whatever it had started -- outlived the doctor (A2's census at scripts/doctor.ps1;
 # FU2 review R6). Stop-DoctorProcessTree now stops the tree with the fallback tests/ScanHarness.Common.ps1's
 # Stop-SvProcessTree carries -- Kill($true) where the runtime has it, else taskkill /T /F, then Kill() -- and judges the
-# stop by what still runs: on Windows it lists the tree first and names each process of it still running 2 s after the
-# stop (with the stop's own error), or says the tree could not be listed again; a taskkill error for a process that ended
-# by itself is no failure. The caller names a failed stop in the probe's error, and an unconfirmed one as unconfirmed.
+# stop by what still runs: on Windows it lists the tree first (within 30 s) and names each process of it still running
+# 2 s after the stop (with the stop's own error), or says the tree could not be listed again -- or at all, keeping a
+# taskkill error (the leg's review, Z1); a taskkill error for a process of a listed tree that ended by itself is no
+# failure. The caller names a failed stop in the probe's error, and an unconfirmed one as unconfirmed.
 #
 # THE INSTRUMENT. The observation starts its driver from -ScriptsDir, so each case hands it a directory of its own whose
 # probe-native-serve.ps1 is a STAND-IN DRIVER: it records its pid, starts one child of its own (a PowerShell sleeper whose
@@ -718,8 +719,10 @@ Describe 'Native-serve probe against the scripted stand-in -- an answer to initi
 # for the 2 s mark -- a process still going when the stop returns and gone by then is no failure -- a tree that cannot be
 # listed again at the 2 s mark is unconfirmed, naming the pids still in use, a taskkill error for a tree that did stop is
 # no failure (5.1), and with no listing 5.1
-# falls back to judging taskkill by the root. Whatever a case leaves running is stopped by this file, by pid, only when its
-# command line names the case's own directory. -FullNameFilter '*REL3-B*'.
+# falls back to judging taskkill by the root, while on both Windows hosts the stop of a tree that could not be listed at
+# all is not confirmed, taskkill's error kept (the leg's review, Z1; RED over c0d55a4's scripts, where it read as a clean
+# stop). Whatever a case leaves running is stopped by this file, by pid, only when its command line names the case's own
+# directory. -FullNameFilter '*REL3-B*'.
 
 Describe 'The doctor stops a probe driver it gave up on, with what it started (dispatch 000326, REL3-B; A2 census, FU2 review R6)' -Skip:$script:SkipProbe {
     BeforeAll {
@@ -905,13 +908,14 @@ Describe 'The doctor stops a probe driver it gave up on, with what it started (d
         [string]$script:R3bStopOfExited.Detail | Should -BeExactly '' -Because 'a process that had already exited was not a failed stop, on either host'
     }
 
-    It 'REL3-B: on Windows the doctor''s process listing is bounded -- Get-CimInstance gets an operation timeout, and a listing that times out reads as no listing (a unit of a function new in this leg; Get-CimInstance mocked; the leg''s review, Y1)' -Skip:(-not $script:OnWindows) {
+    It 'REL3-B: on Windows the doctor''s process listing is bounded at 30 s -- Get-CimInstance gets an operation timeout of 30 s, and a listing that times out reads as no listing (a unit of a function new in this leg; Get-CimInstance mocked; the leg''s review, Y1, Z1 and Z2)' -Skip:(-not $script:OnWindows) {
         # The leg's review, round 8, Y1: the listing before the stop took about 5 s on the leg's host and had no bound, so a
-        # wedged WMI service would have held the doctor before anything was stopped.
+        # wedged WMI service would have held the doctor before anything was stopped. Round 9, Z1 and Z2: the first bound,
+        # 10 s, was too near a listing of 5 to 9 s on that host, so the bound is 30 s.
         Mock Get-CimInstance -ParameterFilter { $ClassName -eq 'Win32_Process' } { throw 'simulated by the REL3-B test: the WMI operation timed out' }
         $r = Get-DoctorProcessKeys
         ($null -eq $r) | Should -BeTrue -Because 'a listing that fails or times out is no listing'
-        Should -Invoke Get-CimInstance -Times 1 -Exactly -ParameterFilter { $ClassName -eq 'Win32_Process' -and $OperationTimeoutSec -ge 1 -and $OperationTimeoutSec -le 30 }
+        Should -Invoke Get-CimInstance -Times 1 -Exactly -ParameterFilter { $ClassName -eq 'Win32_Process' -and $OperationTimeoutSec -eq 30 }
     }
 
     It 'REL3-B: on Windows PowerShell 5.1 a process of the listed tree that taskkill left running -- a child, its root stopped -- is named (a unit of a function new in this leg; taskkill.exe mocked to stop only the root)' -Skip:($PSVersionTable.PSEdition -ne 'Desktop') {
@@ -1084,7 +1088,9 @@ Describe 'The doctor stops a probe driver it gave up on, with what it started (d
 
     It 'REL3-B: where the tree cannot be listed, Windows PowerShell 5.1 judges taskkill /T /F by the root: a taskkill that stops nothing is named with the root it left running, which Kill() then stops (a unit of a function new in this leg; the listing and taskkill.exe mocked)' -Skip:($PSVersionTable.PSEdition -ne 'Desktop') {
         # Get-DoctorProcessKeys is mocked to fail, so nothing is listed; this host -- with no tree kill -- runs taskkill /T /F,
-        # here a mock that stops nothing and exits 1. (On PowerShell 7 the runtime's tree kill is used: skipped there.)
+        # here a mock that stops nothing and exits 1. (On PowerShell 7 the runtime's tree kill is used: skipped there.) The
+        # tree was never listed, so the detail also says the stop of what the root started was not confirmed (the leg's
+        # review, Z1).
         Mock Get-DoctorProcessKeys { return $null }
         Mock taskkill.exe { $global:LASTEXITCODE = 1; 'ERROR: simulated by the REL3-B test' }
         $p = Start-R3bSleeper
@@ -1093,11 +1099,49 @@ Describe 'The doctor stops a probe driver it gave up on, with what it started (d
             Should -Invoke taskkill.exe -Times 1 -Exactly
             $r.Stopped | Should -BeTrue -Because 'the Kill() fallback stops the process itself'
             $r.Failed | Should -BeTrue
-            [string]$r.Detail | Should -BeExactly ('taskkill /T /F exited 1: ERROR: simulated by the REL3-B test; pid ' + $p.Id + ' was still running after it')
+            [string]$r.Detail | Should -BeExactly ('taskkill /T /F exited 1: ERROR: simulated by the REL3-B test; pid ' + $p.Id + ' was still running after it; the process tree of pid ' + $p.Id + ' could not be listed, so the stop of the processes it started was not confirmed')
             $p.HasExited | Should -BeTrue
         } finally {
             if (-not $p.HasExited) { try { $p.Kill() } catch { } }
             [void]$p.WaitForExit(15000)
+        }
+    }
+
+    It 'REL3-B: on Windows a stop whose tree could not be listed at all is reported as not confirmed, never as a clean stop -- on Windows PowerShell 5.1 with the taskkill error that names the child it left running (a unit of a function new in this leg; the listing mocked to fail, and on 5.1 taskkill.exe mocked to stop only the root; the leg''s review, Z1)' -Skip:(-not $script:OnWindows) {
+        # The leg's review, round 9, Z1: when the first listing failed, the stop was judged by the root alone, and on 5.1 a
+        # taskkill error was dropped once the root had stopped -- the reviewer's case, a stand-in driver this test starts with
+        # its child: at c0d55a4 it read Stopped, not Failed, Detail '' while the child still ran. Get-DoctorProcessKeys is
+        # mocked to fail, so nothing is listed. On 5.1 the mocked taskkill stops only the root, prints taskkill's line for a
+        # child it could not end, and exits 1; on PowerShell 7 the runtime's tree kill stops both for real, and the stop is
+        # still not confirmed: the tree was never listed.
+        $case = New-R3bCase
+        try {
+            $root = Start-R3bDriverDirectly -Case $case
+            $script:R3bRootPid = $root.Id
+            $script:R3bChildPid = Read-R3bPid $case.ChildPidPath
+            $script:R3bChildPid | Should -BeGreaterThan 0 -Because 'the stand-in started its child (the case was exercised)'
+            Mock Get-DoctorProcessKeys { return $null }
+            Mock taskkill.exe {
+                Microsoft.PowerShell.Management\Stop-Process -Id $script:R3bRootPid -Force
+                $global:LASTEXITCODE = 1
+                ('ERROR: The process with PID ' + $script:R3bChildPid + ' (child process of PID ' + $script:R3bRootPid + ') could not be terminated.')
+            }
+            $r = Stop-DoctorProcessTree -Process $root
+            $unlisted = 'the process tree of pid ' + $script:R3bRootPid + ' could not be listed, so the stop of the processes it started was not confirmed'
+            Should -Invoke Get-DoctorProcessKeys -Times 1 -Exactly -Because 'the tree was listed once, before the stop, and that listing failed'
+            $r.Stopped | Should -BeTrue -Because 'the root was stopped'
+            $r.Failed | Should -BeFalse -Because 'nothing is known to have outlived the stop'
+            if ($PSVersionTable.PSEdition -eq 'Desktop') {
+                Should -Invoke taskkill.exe -Times 1 -Exactly
+                [string]$r.Detail | Should -BeExactly ('taskkill /T /F exited 1: ERROR: The process with PID ' + $script:R3bChildPid + ' (child process of PID ' + $script:R3bRootPid + ') could not be terminated.; ' + $unlisted)
+                (Test-LspDoubleProcessAlive -ProcessIdValue $script:R3bChildPid) | Should -BeTrue -Because 'the detail is warranted: the child still runs'
+            } else {
+                Should -Invoke taskkill.exe -Times 0 -Exactly -Because 'the runtime has the tree kill'
+                [string]$r.Detail | Should -BeExactly $unlisted
+                (Wait-R3bGone -ProcessIdValue $script:R3bChildPid) | Should -BeTrue -Because 'the tree kill stopped the child'
+            }
+        } finally {
+            (Stop-R3bLeftovers -Case $case) | Should -BeTrue -Because 'this file stops the child the mocked taskkill left running'
         }
     }
 

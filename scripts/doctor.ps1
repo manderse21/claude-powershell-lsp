@@ -1754,10 +1754,11 @@ function Get-DoctorProcessKeys {
     # Every running process on Windows as Win32_Process records it, keyed '<pid>|<creation time ticks>' so a pid
     # reused by another process never matches; ParentProcessId alongside. A process with no creation time reads
     # as created at DateTime.MinValue (a cast of $null to [datetime] throws). $null when the processes cannot be
-    # listed -- also when WMI does not answer within 10 s: one listing takes seconds on a busy host, and a wedged
-    # WMI service must not hold the doctor's stop (the leg's review, Y1). Never throws.
+    # listed -- also when WMI does not answer within 30 s: a wedged WMI service must not hold the doctor's stop (the
+    # leg's review, Y1), and one listing takes 5 to 9 s on a busy host, too near the first bound of 10 s (the leg's
+    # review, Z1 and Z2). Never throws.
     try {
-        return @(Get-CimInstance -ClassName Win32_Process -OperationTimeoutSec 10 -ErrorAction Stop | ForEach-Object {
+        return @(Get-CimInstance -ClassName Win32_Process -OperationTimeoutSec 30 -ErrorAction Stop | ForEach-Object {
                 $created = [datetime]::MinValue
                 if ($null -ne $_.CreationDate) { $created = [datetime]$_.CreationDate }
                 [pscustomobject]@{ Key = ([string][int]$_.ProcessId + '|' + [string]$created.Ticks)
@@ -1819,8 +1820,8 @@ function Stop-DoctorProcessTree {
     # the tree kill, that, the base's call -- an exception from it is reported, not retried with taskkill as
     # Stop-SvProcessTree would; then, on every path, a plain Kill() of the process if it still runs. A process
     # that has already exited is left alone. On Windows the stop runs after the tree is listed (below), so it
-    # comes a few seconds later than the base's on a busy host, never more than the listing's 10 s bound (the
-    # leg's review, Y1).
+    # comes a few seconds later than the base's on a busy host, never more than the listing's 30 s bound (the
+    # leg's review, Y1 and Z1).
     # THE JUDGMENT is by what still runs -- not by the stop's exit status, nor by a process that ends by itself
     # while the tree goes (the leg's review, R1, S1, T2, U1). On Windows the tree is listed first
     # (Win32_Process: every process the root started, transitively, keyed by pid and creation time, a "child"
@@ -1830,12 +1831,15 @@ function Stop-DoctorProcessTree {
     # is reported as not confirmed, naming the pids still in use.
     # Where the tree cannot be listed, or off Windows, an exception from the tree kill is a failure (the only
     # sign it left something running), and taskkill is judged by whether the root still runs 2 s after it.
+    # On Windows a tree that could not be listed is also reported as not confirmed, since only its root could
+    # be judged, and a taskkill error is kept when the root did stop: it may name a process the stop left
+    # running, or one that ended by itself, so it is no failure (the leg's review, Z1).
     # NOT JUDGED (the leg's review, W3, recorded): a process the tree starts after the listing. Both tree stops
     # enumerate at stop time, so it is stopped with the tree, but if its stop fails it is not named.
     # Returns @{ Stopped; Failed; Detail }: Stopped when the process has exited within 5 s; Failed when a
     # process of the tree is known to have outlived the stop, or the tree kill failed where nothing could be
-    # listed; Detail '' when the whole tree stopped, else what failed or could not be confirmed, which the
-    # caller reports instead of swallowing it. Never throws.
+    # listed; Detail '' when nothing failed and nothing is left unconfirmed, else what failed or could not be
+    # confirmed, which the caller reports instead of swallowing it. Never throws.
     param([Parameter(Mandatory = $true)][System.Diagnostics.Process] $Process)
     $failures = New-Object System.Collections.Generic.List[string]
     $unconfirmed = New-Object System.Collections.Generic.List[string]
@@ -1843,9 +1847,11 @@ function Stop-DoctorProcessTree {
     try { $gone = $Process.HasExited } catch { $gone = $false }
     if (-not $gone) {
         $before = @()
+        $unlisted = $false
         if (Test-OnWindows) {
             $listed = Get-DoctorProcessKeys
             if ($null -ne $listed) { $before = @(Get-DoctorProcessTreeKeys -All $listed -RootId $Process.Id) }
+            else { $unlisted = $true }
         }
         $stopError = ''
         $hasTreeKill = $null -ne [System.Diagnostics.Process].GetMethod('Kill', [type[]]@([bool]))
@@ -1913,7 +1919,14 @@ function Stop-DoctorProcessTree {
             if (-not $rootGone) {
                 if ($stopError -ne '') { $failures.Add($stopError) }
                 $failures.Add('pid ' + [string]$Process.Id + ' was still running after it')
+            } elseif ($unlisted -and $stopError -ne '') {
+                # The root stopped and the tree was never listed: taskkill's error may name a process of it left
+                # running, or one that ended by itself -- kept as not confirmed, never dropped (the leg's review, Z1).
+                $unconfirmed.Add($stopError)
             }
+        }
+        if ($unlisted) {
+            $unconfirmed.Add('the process tree of pid ' + [string]$Process.Id + ' could not be listed, so the stop of the processes it started was not confirmed')
         }
     }
     $killError = ''
