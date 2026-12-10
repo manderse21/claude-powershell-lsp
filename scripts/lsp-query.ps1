@@ -152,10 +152,17 @@ if ([string]::IsNullOrWhiteSpace($pipeName)) { exit 3 }
 
 # Send the file as an ABSOLUTE path: the daemon's working directory is its own, not the caller's,
 # so a relative path would resolve against the wrong root and report "file not found" about a file
-# that is plainly there.
+# that is plainly there. A ROOTED -File is used as given (dispatch 000325, REL2, item C): Join-Path put the
+# working directory in front of it, PowerShell 7 took <cwd>\C:\... for a path, and the daemon answered
+# "file not found" about the file named (exit 4, measured at the base); Windows PowerShell 5.1 threw there and
+# fell back to the path as given, so it worked by accident.
 $fileArg = $File
 if (-not [string]::IsNullOrWhiteSpace($File)) {
-    try { $fileArg = [System.IO.Path]::GetFullPath((Join-Path (Get-Location).Path $File)) } catch { $fileArg = $File }
+    $candidate = $File
+    $rooted = $false
+    try { $rooted = [System.IO.Path]::IsPathRooted($File) } catch { $rooted = $false }
+    if (-not $rooted) { $candidate = Join-Path (Get-Location).Path $File }
+    try { $fileArg = [System.IO.Path]::GetFullPath($candidate) } catch { $fileArg = $File }
 } else {
     # No file named. Resolving '' against the cwd would send the daemon the DIRECTORY, and
     # "file not found" about a path the caller never typed is a confusing way to be refused.

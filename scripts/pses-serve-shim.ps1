@@ -155,11 +155,20 @@ Add-ProcessArguments $psi @(
     '-LogPath', $pseLog, '-LogLevel', 'Information',
     '-SessionDetailsPath', $sess,
     '-Stdio')
+# A Windows PowerShell 5.1 PSES gets this shim's module path without PowerShell 7's directories (dispatch 000325, ruling
+# REL2-R2; Get-WindowsPowerShellModulePath, lib/lsp-common.ps1). The shim runs under pwsh (the lspServers command), so with
+# ps_host powershell its PSES child inherited them, as the daemon's did. For a pwsh PSES the value is unchanged.
+$childModulePath = [string]$env:PSModulePath
+if (Test-WindowsPowerShellHost -HostExe $hostExe) { $childModulePath = Get-WindowsPowerShellModulePath -ModulePath $childModulePath }
+if ($childModulePath -cne [string]$env:PSModulePath) {
+    $psi.EnvironmentVariables['PSModulePath'] = $childModulePath
+    Write-ShimLog 'PSES child (Windows PowerShell 5.1): PowerShell 7 module directories taken out of its PSModulePath'
+}
 # Make the vendored PSScriptAnalyzer visible to the PSES child (mirrors the daemon). Harmless
 # when absent: nav is AST/symbol-derived and settings-independent, so it never blocks serve.
 $pssaDir = Get-PssaModuleDir
 if (Test-Path -LiteralPath $pssaDir) {
-    $psi.EnvironmentVariables['PSModulePath'] = $pssaDir + [System.IO.Path]::PathSeparator + $env:PSModulePath
+    $psi.EnvironmentVariables['PSModulePath'] = $pssaDir + [System.IO.Path]::PathSeparator + $childModulePath
 }
 
 $proc = $null

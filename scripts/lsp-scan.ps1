@@ -232,6 +232,14 @@ $repositoryRoot = Get-ScanRepositoryRoot -Root $root
 $settingsBound = $(if ($repositoryRoot -ne '') { $repositoryRoot } else { $root })
 $settingsAboveRoot = ''
 if ($repositoryRoot -eq '') { $settingsAboveRoot = Get-ScanSettingsAboveRoot -Files $files -Root $root }
+# AN ALIASED SCAN ROOT (dispatch 000325, REL2; owner ruling REL2-R4). The walk above is lexical, from the root as given, so a
+# root reached through a junction, a symbolic link or a substituted or mapped drive missed the repository root and the
+# settings file its final path leads to. When the walk from the final path finds a repository root or a settings file the
+# walk from the given path does not -- or the final path cannot be read -- every scan names both on stderr, a managed scan is
+# NOT CERTIFIED (policy-scan-root-aliased), and an unmanaged scan proceeds as before. When both walks agree nothing changes.
+$rootAlias = Get-ScanRootAlias -Root $root -Target $full
+$rootAliased = @()
+if ([bool]$rootAlias.Aliased) { $rootAliased = @([string]$rootAlias.Given) }
 $childPolicyPath = $(if ($null -ne $declaredPolicy) { $OrgPolicyPath } else { '' })
 $childPolicyMode = $(if ([string]$policyModeInfo.source -eq 'cli') { [string]$policyModeInfo.resolved } else { '' })
 $policyReported = ($managed -or $null -ne $declaredPolicy)
@@ -244,11 +252,11 @@ $policyReported = ($managed -or $null -ne $declaredPolicy)
 if ($files.Count -eq 0) {
     # A directory the listing could not read (dispatch 000313) may hold the very files this branch did not
     # find: it is named as not analyzed and the scan exits 4; with none, this branch is exactly as before.
-    $emptyCert = Test-ScanPolicyCertification -Mode ([string]$policyModeInfo.resolved) -Declared $declaredPolicy -Ambient $ambientOptions
+    $emptyCert = Test-ScanPolicyCertification -Mode ([string]$policyModeInfo.resolved) -Declared $declaredPolicy -Ambient $ambientOptions -RootAliased $rootAliased
     if ($unlisted.Count -gt 0 -and [bool]$emptyCert.Managed) {
         # Nothing was analyzed (analysis-empty, the verdict without the directories) AND each directory is an
         # entry with no receipt (analysis-incomplete): the managed verdict names both (review finding R6).
-        $dirCert = Test-ScanPolicyCertification -Mode ([string]$policyModeInfo.resolved) -Declared $declaredPolicy -Ambient $ambientOptions -Files $unlistedEvidence
+        $dirCert = Test-ScanPolicyCertification -Mode ([string]$policyModeInfo.resolved) -Declared $declaredPolicy -Ambient $ambientOptions -Files $unlistedEvidence -RootAliased $rootAliased
         $emptyCert = [pscustomobject]@{
             Mode       = $emptyCert.Mode
             Managed    = $true
@@ -283,6 +291,7 @@ if ($files.Count -eq 0) {
     } else {
         [Console]::Error.WriteLine('lsp-scan: no PowerShell files (.ps1/.psm1/.psd1) under ' + $full + ' (' + $skipped + ' other file(s) skipped).')
     }
+    if ([bool]$rootAlias.Aliased) { [Console]::Error.WriteLine((Get-ScanRootAliasWarning -Alias $rootAlias)) }
     Write-ScanPolicyVerdict -Certification $emptyCert -ModeInfo $policyModeInfo -Declared $declaredPolicy -FileCount 0
     if (-not $emptyOk) { exit 4 }
     exit 0
@@ -399,6 +408,14 @@ if ($bomInvalidLine -ne '') { [Console]::Error.WriteLine($bomInvalidLine) }
 # on stderr by every scan, managed or not, in the same words; a managed scan is NOT CERTIFIED over it
 # (policy-settings-above-root), and an unmanaged scan proceeds as before.
 if ($settingsAboveRoot -ne '') { [Console]::Error.WriteLine((Get-ScanSettingsAboveRootWarning -SettingsPath $settingsAboveRoot -Root $root)) }
+# A scan root whose final path leads the settings walk elsewhere (dispatch 000325, ruling REL2-R4; computed above) is named on
+# stderr by every scan, managed or not, in the same words; a managed scan is NOT CERTIFIED (policy-scan-root-aliased).
+if ([bool]$rootAlias.Aliased) { [Console]::Error.WriteLine((Get-ScanRootAliasWarning -Alias $rootAlias)) }
+# A settings path the daemon handed PSES that PSScriptAnalyzer reads as a wildcard -- no copy at a path without such a
+# character could be made (dispatch 000325, ruling REL2-R5) -- is named on stderr by every scan, managed or not; a managed
+# scan is NOT CERTIFIED over it (policy-settings-path-wildcard).
+$pathWildcardLine = Get-ScanSettingsPathWildcardWarning -Files @($fileEvidence)
+if ($pathWildcardLine -ne '') { [Console]::Error.WriteLine($pathWildcardLine) }
 
 # --- the managed verdict (dispatch 000305) -----------------------------------------------------------
 # Unmanaged: Managed=$false and nothing changes. Managed: certified only on a usable declared policy AND
@@ -406,7 +423,7 @@ if ($settingsAboveRoot -ne '') { [Console]::Error.WriteLine((Get-ScanSettingsAbo
 # CERTIFIED -- executionSuccessful=false and exit 4, with every reason named.
 $policyCert = Test-ScanPolicyCertification -Mode ([string]$policyModeInfo.resolved) -Declared $declaredPolicy `
     -Ambient $ambientOptions -SuppressionPass $suppressionPass -Files (@($fileEvidence) + @($unlistedEvidence)) -NestedSettings $nestedSettings `
-    -SettingsAboveRoot @($settingsAboveRoot | Where-Object { -not [string]::IsNullOrWhiteSpace([string]$_) })
+    -SettingsAboveRoot @($settingsAboveRoot | Where-Object { -not [string]::IsNullOrWhiteSpace([string]$_) }) -RootAliased $rootAliased
 $certOk = (-not [bool]$policyCert.Managed) -or [bool]$policyCert.Certified
 $policyReport = $null
 if ($policyReported) {

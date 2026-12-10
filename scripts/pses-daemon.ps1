@@ -476,11 +476,21 @@ function Start-PsesProcess {
         '-LogPath', $pseLog, '-LogLevel', 'Information',
         '-SessionDetailsPath', $sess,
         '-Stdio')
+    # A Windows PowerShell 5.1 PSES gets this daemon's module path without PowerShell 7's directories (dispatch 000325,
+    # ruling REL2-R2; Get-WindowsPowerShellModulePath, lib/lsp-common.ps1). A daemon started as the plugin starts it already
+    # holds none; this keeps a 5.1 PSES clean whatever its daemon inherited. For a pwsh PSES, and when there is nothing to
+    # take out, the value is this daemon's own, exactly as before.
+    $childModulePath = [string]$env:PSModulePath
+    if (Test-WindowsPowerShellHost -HostExe $hostExe) { $childModulePath = Get-WindowsPowerShellModulePath -ModulePath $childModulePath }
+    if ($childModulePath -cne [string]$env:PSModulePath) {
+        $psi.EnvironmentVariables['PSModulePath'] = $childModulePath
+        Write-DLog 'PSES child (Windows PowerShell 5.1): PowerShell 7 module directories taken out of its PSModulePath'
+    }
     # Make the vendored PSScriptAnalyzer visible to PSES so the analyzer pass runs.
     $pssaDir = Get-PssaModuleDir
     if (Test-Path -LiteralPath $pssaDir) {
         $script:pssaAvailable = $true
-        $psi.EnvironmentVariables['PSModulePath'] = $pssaDir + [System.IO.Path]::PathSeparator + $env:PSModulePath
+        $psi.EnvironmentVariables['PSModulePath'] = $pssaDir + [System.IO.Path]::PathSeparator + $childModulePath
         Write-DLog ('prepended vendored PSSA to child PSModulePath: ' + $pssaDir)
     } else {
         # R6-surfaced (000022): record the reduced capability so every pass this daemon
@@ -622,12 +632,20 @@ function Start-Pses {
     if (-not (Start-PsesProcess)) { return $false }
     if (-not (Invoke-LspPump -Until { $script:respSeen.ContainsKey('1') } -MaxMs $InitTimeoutMs)) {
         Write-DLog 'initialize response not received before deadline'
+        # A RESPAWN WHOSE INITIALIZE TIMES OUT IS A FAILED RESPAWN (dispatch 000325, REL2, item D; review of dispatch
+        # 000315). Start-PsesProcess set the state to the first start's 'initializing', and the loop's first-start path
+        # (Complete-PsesInit) took the session over: it pumped a server Restart-Pses had already stopped and released, and
+        # the daemon EXITED after one attempt (measured at the base on both hosts, with the stand-in server: "re-spawn
+        # attempt 1 FAILED", then "main loop ended"). Back to 'respawning', so the loop's next Restart-Pses spends the
+        # existing budget, and an exhausted budget leaves the daemon up serving 'incomplete' ('degraded'), as for any
+        # other failed respawn. No timing changes.
+        $script:psesState = 'respawning'
         return $false
     }
     # An initialize answered with an error is a failed bring-up, not a handshake (dispatch 000315, ER3-R3) -- and on a
     # respawn it is as PERMANENT as on a first start (review finding R3): the server said it cannot start, and starting
     # it again changes nothing. Serve 'unavailable' for the rest of the session, stop that server, and spend no more of
-    # the re-spawn budget on it. (A respawn that TIMES OUT is unchanged: Complete-PsesInit still declares it.)
+    # the re-spawn budget on it. (A respawn that TIMES OUT is a failed respawn and spends the budget: above.)
     if ($script:respError.ContainsKey('1')) {
         Write-DLog ('respawned PSES answered initialize with an error (' + (Format-LspResponseError $script:respError['1']) +
             '); serving unavailable (permanent this session)')
@@ -1258,6 +1276,20 @@ function Initialize-PssaSettings {
             if ($validation -eq 'none') { Write-DLog 'PSSA settings: none resolved (default rules)' }
             else { Write-DLog ('PSSA settings: falling back to PSES default rules (' + $validation + ' settings, ' + $validationDetail + ')') }
             return
+        }
+        # THE FILE PSES IS HANDED IS EXACTLY THE ONE RESOLVED (dispatch 000325, REL2; owner rulings REL2-R5 and REL1-RC2).
+        # PSScriptAnalyzer opens the settings path PSES hands it as a wildcard pattern, so a repository directory p[1] beside a
+        # sibling p1 was governed by p1's settings file and a managed scan certified (dispatch 000324, rows
+        # r7-bracket-decoy-*, both hosts). A path holding *, ?, [ or ] is handed as a copy of the same bytes under the data
+        # root (Get-LiteralPssaSettingsPath, lib/lsp-common.ps1), and every record below names and hashes the file PSES
+        # reads. Any other path is handed as it is, as before. When no copy can be made the path goes as it is and the
+        # record shows a path holding such a character, which a managed scan refuses (policy-settings-path-wildcard).
+        $literal = Get-LiteralPssaSettingsPath -Path $toSend -DataRoot $DataRoot
+        if ([bool]$literal.Copied) {
+            Write-DLog ('PSSA settings: ' + $toSend + ' holds a character PSScriptAnalyzer reads as a wildcard; PSES is handed a copy of its bytes, ' + [string]$literal.Path)
+            $toSend = [string]$literal.Path
+        } elseif (-not [bool]$literal.Literal) {
+            Write-DLog ('PSSA settings: WARNING -- ' + $toSend + ' holds a character PSScriptAnalyzer reads as a wildcard, and ' + [string]$literal.Detail + '; it is handed to PSES as it is')
         }
         $script:settingsPathInUse = $toSend
         Send-Lsp @{ jsonrpc = '2.0'; method = 'workspace/didChangeConfiguration'
@@ -1988,7 +2020,19 @@ function Get-FormatSuggestion {
         try { $settings = Resolve-PssaSettingsPath -EditedFilePath $full -ProjectRoot $root -Override $SettingsPath } catch { $settings = '' }
         $resp['settingsPath'] = $settings
         $text = [System.IO.File]::ReadAllText($full)
-        $fmt = Invoke-RepoFormatter -Text $text -SettingsPath $settings
+        # Invoke-Formatter opens -Settings as a wildcard pattern too (dispatch 000325, ruling REL2-R5; measured on both hosts):
+        # it is handed exactly the resolved file -- a copy of its bytes when its path holds *, ?, [ or ]
+        # (Get-LiteralPssaSettingsPath). The answer still names the resolved file. When no such copy can be made, the
+        # formatter is not run at all (review finding R4): another file could govern it, so the answer is the fail-safe
+        # 'error' this function returns for any failure, and the client suggests nothing.
+        $fmtLiteral = Get-LiteralPssaSettingsPath -Path $settings -DataRoot $DataRoot
+        $fmtSettings = [string]$fmtLiteral.Path
+        if (-not [bool]$fmtLiteral.Literal) {
+            Write-DLog ('format: NOT run -- ' + $settings + ' holds a character PSScriptAnalyzer reads as a wildcard, and ' + [string]$fmtLiteral.Detail)
+            $resp['formatStatus'] = 'error'; $resp['error'] = ('the settings file path holds a character PSScriptAnalyzer reads as a wildcard, and ' + [string]$fmtLiteral.Detail); return $resp
+        }
+        if ([bool]$fmtLiteral.Copied) { Write-DLog ('format: ' + $settings + ' holds a character PSScriptAnalyzer reads as a wildcard; Invoke-Formatter is handed a copy of its bytes, ' + $fmtSettings) }
+        $fmt = Invoke-RepoFormatter -Text $text -SettingsPath $fmtSettings
         if (-not $fmt.ok) {
             Write-DLog ('format: formatter degraded (' + [string]$fmt.reason + '): ' + [string]$fmt.error)
             $resp['formatStatus'] = 'error'; $resp['error'] = [string]$fmt.error; return $resp
@@ -2044,7 +2088,17 @@ function Invoke-FormatApply {
         $resp['settingsPath'] = $settings
         # Decode for the formatter exactly as suggest does (ReadAllText: BOM-aware, UTF-8 default).
         $text = [System.IO.File]::ReadAllText($full)
-        $fmt = Invoke-RepoFormatter -Text $text -SettingsPath $settings
+        # Exactly the resolved settings file, as suggest hands it (dispatch 000325, ruling REL2-R5) -- and, as there, no
+        # format at all when no copy at a path without a wildcard character can be made (review finding R4): nothing is
+        # written, and the answer is the fail-safe 'error'.
+        $fmtLiteral = Get-LiteralPssaSettingsPath -Path $settings -DataRoot $DataRoot
+        $fmtSettings = [string]$fmtLiteral.Path
+        if (-not [bool]$fmtLiteral.Literal) {
+            Write-DLog ('format-apply: NOT run -- ' + $settings + ' holds a character PSScriptAnalyzer reads as a wildcard, and ' + [string]$fmtLiteral.Detail)
+            $resp['formatStatus'] = 'error'; $resp['error'] = ('the settings file path holds a character PSScriptAnalyzer reads as a wildcard, and ' + [string]$fmtLiteral.Detail); return $resp
+        }
+        if ([bool]$fmtLiteral.Copied) { Write-DLog ('format-apply: ' + $settings + ' holds a character PSScriptAnalyzer reads as a wildcard; Invoke-Formatter is handed a copy of its bytes, ' + $fmtSettings) }
+        $fmt = Invoke-RepoFormatter -Text $text -SettingsPath $fmtSettings
         if (-not $fmt.ok) {
             Write-DLog ('format-apply: formatter degraded (' + [string]$fmt.reason + '): ' + [string]$fmt.error)
             $resp['formatStatus'] = 'error'; $resp['error'] = [string]$fmt.error; return $resp
