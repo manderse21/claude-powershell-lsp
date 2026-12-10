@@ -31,6 +31,8 @@ child host, so:
   `$null` for exactly this reason; mirror that when a function may return zero items.
 - **BOM-tolerant stdin.** Hook stdin may arrive with or without a BOM; the framing code
   tolerates both. Do not assume a clean UTF-8 stream.
+- **`Process.Kill($true)` does not exist on .NET Framework** (dispatch 000326, REL3-B): under 5.1 the call throws a MethodException, and a bare `catch` around it stops nothing. Stop a tree with `Kill($true)`, else `taskkill /T /F`, else `Kill()` (`Stop-DoctorProcessTree`, `Stop-ScanProcessTree`), and report a stop that fails; dispatch 000326's record holds the census of every `Kill($true)` under `scripts/`.
+- **`Get-Content` without `-Encoding` reads a BOM-less file in the ANSI code page on 5.1** (dispatch 000326, REL3-E): read every file the plugin writes as UTF-8 with `-Encoding UTF8` (`[System.IO.File]::ReadAllText(path)` is UTF-8 on both hosts already); dispatch 000326's record holds the census of every read under `scripts/`.
 
 ## Never write to stdout on the daemon/LSP path
 
@@ -104,6 +106,10 @@ to one request, a publication at a chosen moment, a second one later -- stage th
 through the data-root bundle path the daemon already reads; never add a daemon parameter, environment
 variable or branch for a test's sake.
 
+The native-serve probe (`scripts/probe-native-serve.ps1`, doctor check 7) is held to the same rule, and the stand-in drives it too:
+
+- **An initialize result is an object carrying a capabilities object** (dispatch 000326, REL3-A): the native-serve probe counts no other answer to initialize as received, so check 7 reads it UNKNOWN. Under StrictMode, `.Name` over an EMPTY property list throws -- read names with `@($o.PSObject.Properties | ForEach-Object { $_.Name })`.
+
 ## Lifecycle rules: one installer at a time, a bounded request, an acknowledged shutdown
 
 From dispatch 000316 (ER4); each is guarded through real processes on both Windows hosts.
@@ -163,6 +169,8 @@ From dispatch 000316 (ER4); each is guarded through real processes on both Windo
   `CreateNoWindow`) and set `[Console]::InputEncoding` to UTF-8 without a BOM around the launch.
   Otherwise the child's console starts at the OEM code page, the parent's byte order mark is not
   recognised, and the hook reads no session id.
+- **The SessionStart reap handles each session record in its own try** (dispatch 000326, REL3-C): a record whose pid or psesPid cannot be read as a process id is logged (`reap: skipped session record <file>: ...`) and left in place, and the reap goes on; one try around the loop used to end the reap at the first such record.
+- **SessionEnd keeps the record of a verified daemon whose kill failed** (dispatch 000326, owner ruling REL3-R1), even when it stopped the recorded PSES child. To reach that branch in a test, run the unchanged hook through a wrapper that defines a global function `Stop-Process` failing for one pid: PowerShell resolves a function before a cmdlet.
 
 ## PSES (v4.6.0) quirks
 
@@ -177,6 +185,7 @@ From dispatch 000316 (ER4); each is guarded through real processes on both Windo
 - **Native `.lsp.json` registration is inert** for plugin-provided servers through Claude
   Code 2.1.183 (re-probed; see the README). The hook is the product; native registration
   is a future bonus, which is why `pses-stdio.ps1` exists but no root `.lsp.json` ships.
+- **PSScriptAnalyzer 1.25.0 refuses to load on PowerShell 7 below 7.4.6, and doctor check 1 says so** (dispatch 000326, owner ruling REL3-R2): `Test-DoctorPwsh` fails a PowerShell 7 below the floor README states, so a test that feeds it a version expecting a pass uses 7.4.6 or later.
 
 ## The dependency download fails closed -- and CI egress flakes
 
@@ -429,7 +438,7 @@ and never parse it a second way. Things that bite when you change this path:
 - **lsp-query.ps1 uses a rooted `-File` as given** (dispatch 000325): `Join-Path (Get-Location) 'C:\x'` gives `<cwd>\C:\x`, which PowerShell 7's `GetFullPath` accepts as a path that does not exist (5.1 throws and fell back).
 - **A respawn that times out must leave the state 'respawning'** (dispatch 000325): `Start-PsesProcess` sets 'initializing', and the loop's first-start path (`Complete-PsesInit`) then pumped a released server under StrictMode and the daemon exited; `Start-Pses` now puts the state back, so `Restart-Pses` spends the budget.
 - **A cache hit already carries its pass's status** (dispatch 000325, measured not reproduced): a parser-only daemon's hit says `degraded` and the edit path renders it; an unsettled pass is never stored, so never served as a hit.
-- **A scan root is compared by its final path** (dispatch 000325, REL2-R4): `Get-ScanRootAlias` reads it with `GetFinalPathNameByHandleW` (Windows, `Add-Type` once per scan) or a realpath walk (POSIX) and refuses a root whose final walk finds a repository root or settings file the given walk does not (`policy-scan-root-aliased`); the reverse disagreement is not refused (the leg's review finding R1, left for the owner).
+- **A scan root is compared by its final path** (dispatch 000325, REL2-R4): `Get-ScanRootAlias` reads it with `GetFinalPathNameByHandleW` (Windows, `Add-Type` once per scan) or a realpath walk (POSIX) and refuses a root whose final walk finds a repository root or settings file the given walk does not (`policy-scan-root-aliased`); since dispatch 000326 (owner ruling REL3-R4, REL2's review finding R1) the reverse disagreement is refused too, with the same code -- `Found` names what only the final walk finds, `GivenOnly` what only the walk as given finds, and the warning names both.
 - **PSScriptAnalyzer resolves a settings PATH as a wildcard** (dispatch 000325, REL2-R5; measured on both hosts): `p[1]\PSScriptAnalyzerSettings.psd1` beside `p1\` reads `p1`'s; the daemon hands PSES and `Invoke-Formatter` `Get-LiteralPssaSettingsPath`'s copy under `orgpolicy-settings/` instead (`policy-settings-path-wildcard` when no copy can be made, and then the formatter is not run at all); the records name the copy, the format answer the resolved file.
 - **A merged settings file writes every number with its type.** PSScriptAnalyzer evaluates a cast only
   to a .NET primitive, so `[decimal]'1.5'` and `[string]'x'` are REFUSED (measured, both hosts):

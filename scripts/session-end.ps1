@@ -5,7 +5,8 @@
 # its PSES child and exits, removing its own session file. If the pipe is
 # unreachable, fall back to a verified-pid kill (recorded pid only), and remove the
 # session file only when that stopped a verified process (dispatch 000318, ruling
-# FU5-R1). Silent on stdout; logs to CLAUDE_PLUGIN_DATA/logs.
+# FU5-R1) -- and never when the kill of a verified daemon failed (dispatch 000326,
+# ruling REL3-R1). Silent on stdout; logs to CLAUDE_PLUGIN_DATA/logs.
 #
 # Author: Mike Andersen / powershell-lsp plugin.
 
@@ -140,11 +141,15 @@ try {
     # not read), the record stays and the log says why (dispatch 000318, owner ruling FU5-R1,
     # consistent with ER4-R6, which keeps it when no acknowledgement arrives): it may be all that
     # still names a live daemon -- one whose single pipe instance stayed busy past the connect
-    # timeout, say, and whose command line could not be read. The reap at a later SessionStart
-    # removes it once its pid is gone or its heartbeat is stale (all but a record whose pid it
-    # cannot read, at which that reap stops -- see below). What is killed is unchanged.
+    # timeout, say, and whose command line could not be read. And when stopping a verified daemon
+    # FAILS, the record stays even if the recorded PSES child was stopped (dispatch 000326, owner
+    # ruling REL3-R1): the daemon is still running, and the record is what names it, so the reap at
+    # a later SessionStart retries it. The reap removes a record once its pid is gone or its
+    # heartbeat is stale (all but a record whose pid it cannot read, which that reap logs and skips
+    # -- see below). What is killed is unchanged.
     if (Test-Path -LiteralPath $sessionFile) {
         $stopped = $false
+        $daemonKillFailed = $false
         $why = 'the session record could not be read'
         $obj = $null
         try { $obj = (Get-Content -LiteralPath $sessionFile -Raw) | ConvertFrom-Json } catch { }
@@ -154,9 +159,9 @@ try {
         if ($null -ne $obj) {
             # A pid that cannot be read as a process id leaves nothing in the record to verify, so
             # nothing is stopped -- as before, when this cast threw ahead of any kill and the hook
-            # ended in its fail-safe line (review R4 of 000318). The reap at SessionStart casts the
-            # same way and stops at such a record, so this line does not promise it (review R6; that
-            # reap is another hook's, unchanged here).
+            # ended in its fail-safe line (review R4 of 000318). The reap at SessionStart cannot read
+            # such a record either -- it logs it and skips it (dispatch 000326, item C) -- so this line
+            # does not promise it.
             try { $recPid = [int](Get-Prop $obj 'pid'); $psesPid = [int](Get-Prop $obj 'psesPid') } catch {
                 $obj = $null
                 $why = 'the session record''s pid or psesPid could not be read as a process id'
@@ -169,6 +174,7 @@ try {
                 try { Stop-Process -Id $recPid -Force -ErrorAction Stop; $stopped = $true } catch {
                     Write-ELog ('fallback kill failed: ' + $_.Exception.Message)
                     $why = 'the kill of daemon pid ' + $recPid + ' failed'
+                    $daemonKillFailed = $true
                 }
             } elseif ($recPid -le 0) {
                 $why = 'the session record names no daemon pid'
@@ -179,8 +185,11 @@ try {
             }
             if (Stop-OrphanPses $psesPid) { $stopped = $true }
         }
-        if ($stopped) {
+        if ($stopped -and -not $daemonKillFailed) {
             try { Remove-Item -LiteralPath $sessionFile -Force } catch { }
+        } elseif ($stopped) {
+            # The PSES child was stopped, the verified daemon was not (ruling REL3-R1): the record stays.
+            Write-ELog ('fallback stopped the recorded PSES child but not the daemon (' + $why + '); session record ' + $after + ': ' + $sessionFile)
         } else {
             Write-ELog ('fallback stopped nothing (' + $why + '); session record ' + $after + ': ' + $sessionFile)
         }

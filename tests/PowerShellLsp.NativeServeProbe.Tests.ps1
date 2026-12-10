@@ -423,3 +423,449 @@ Describe 'Native-serve probe against the scripted stand-in -- an initialize answ
         $script:FuWideDriverLeft | Should -Be 0 -Because 'the driver the in-process observation started has exited'
     }
 }
+
+# ===========================================================================
+# An answer to initialize without an initialize result is not a received initialize (dispatch 000326, REL3-A; FU2 review R2)
+# ===========================================================================
+# FU2's review R2, its remainder: an id-1 response with neither a result nor an error, a null result, or a result without
+# capabilities still read as RECEIVED, and check 7 said PASS "still gated" about a server that sent no initialize result.
+# The driver now counts a response as received only when its result is a JSON object carrying a capabilities object (FU2
+# review R2's suggested fix). The rest are neither received nor errors: the driver's Error names what came, and the
+# doctor's existing UNKNOWN row reads them -- "did not return an initialize result".
+#
+# THE INSTRUMENT is FU2's (the Describe above): the scripted stand-in staged as the PSES bundle of a fresh data root,
+# answering initialize in its 'raw' mode with each shape below; per case the SHIPPED driver (scripts/probe-native-serve.ps1,
+# under pwsh, as the doctor runs it) and the SHIPPED doctor (doctor.ps1 -ProbeNativeServe -Json, under the host running
+# this file). The children get CLAUDE_PLUGIN_DATA naming the case's root and no PSES_BUNDLE_PATH.
+#
+# RED AT BASE: every no-result case fails at the base of dispatch 000326 (4ab8250), where the driver records InitReceived
+# and the doctor's row reads PASS "still GATED". CONTROL (passes at base and head): a result whose capabilities object is
+# empty -- the boundary of the rule -- is still received and still PASS "still gated"; FU2's controls above are unchanged.
+#
+# Every stand-in and every driver these runs start is proven gone after its run. Run via tests/run-tests.ps1;
+# -FullNameFilter '*REL3-A*' selects these tests.
+
+Describe 'Native-serve probe against the scripted stand-in -- an answer to initialize without an initialize result (dispatch 000326, REL3-A, FU2 review R2)' -Skip:$script:SkipProbe {
+    BeforeAll {
+        $script:R3aRepo = Split-Path -Parent $PSScriptRoot
+        $script:R3aScripts = Join-Path $script:R3aRepo 'scripts'
+        . (Join-Path $script:R3aScripts 'lib/lsp-common.ps1')
+        . (Join-Path $PSScriptRoot 'Integration.Common.ps1')
+        . (Join-Path $PSScriptRoot 'LspDouble.Common.ps1')
+        $script:R3aLauncher = Join-Path $script:R3aScripts 'pses-stdio.ps1'
+        $script:R3aDriver = Join-Path $script:R3aScripts 'probe-native-serve.ps1'
+        $script:R3aCtxs = New-Object System.Collections.ArrayList
+
+        function Invoke-R3aChild {
+            # One child with CLAUDE_PLUGIN_DATA naming -Root and no PSES_BUNDLE_PATH: @{ Exit; Out; Err }. Streams read
+            # asynchronously; a child past -CapMs is stopped (it is ours).
+            param([string] $FileName, [string] $Root, [string[]] $ArgList, [int] $CapMs = 120000)
+            $psi = New-Object System.Diagnostics.ProcessStartInfo
+            $psi.FileName = $FileName
+            $psi.UseShellExecute = $false
+            $psi.RedirectStandardInput = $true
+            $psi.RedirectStandardOutput = $true
+            $psi.RedirectStandardError = $true
+            $psi.CreateNoWindow = $true
+            Add-ProcessArguments $psi $ArgList
+            $psi.EnvironmentVariables['CLAUDE_PLUGIN_DATA'] = $Root
+            if ($psi.EnvironmentVariables.ContainsKey('PSES_BUNDLE_PATH')) { $psi.EnvironmentVariables.Remove('PSES_BUNDLE_PATH') }
+            $p = [System.Diagnostics.Process]::Start($psi)
+            $p.StandardInput.Close()
+            $so = $p.StandardOutput.ReadToEndAsync()
+            $se = $p.StandardError.ReadToEndAsync()
+            if (-not $p.WaitForExit($CapMs)) {
+                try { $p.Kill() } catch { }
+                [void]$p.WaitForExit(5000)
+                return @{ Exit = -1; Out = ''; Err = ($FileName + ' did not exit within ' + $CapMs + ' ms') }
+            }
+            [void]$so.Wait(5000)
+            [void]$se.Wait(5000)
+            return @{ Exit = $p.ExitCode; Out = [string]$so.Result; Err = [string]$se.Result }
+        }
+
+        function Confirm-R3aStandInGone {
+            # The stand-in pid recorded in this root by the last run: @{ Pid; Gone }. One still alive after 5 s is stopped
+            # only when its command line names this tree's pses-stdio.ps1, and reads as not gone.
+            param($Ctx)
+            $standInPid = 0
+            if (Test-Path -LiteralPath $Ctx.PidPath) {
+                try { $standInPid = [int]([System.IO.File]::ReadAllText($Ctx.PidPath).Trim()) } catch { $standInPid = 0 }
+            }
+            if ($standInPid -le 0) { return @{ Pid = 0; Gone = $true } }
+            $sw = [System.Diagnostics.Stopwatch]::StartNew()
+            while ($sw.ElapsedMilliseconds -lt 5000 -and (Test-LspDoubleProcessAlive -ProcessIdValue $standInPid)) { Start-Sleep -Milliseconds 100 }
+            if (Test-LspDoubleProcessAlive -ProcessIdValue $standInPid) {
+                $cl = ''
+                try { $cl = [string](Get-ProcessCommandLine $standInPid) } catch { $cl = '' }
+                if ($cl.IndexOf($script:R3aLauncher, [System.StringComparison]::OrdinalIgnoreCase) -ge 0) {
+                    try { Stop-Process -Id $standInPid -Force -ErrorAction Stop } catch { }
+                }
+                return @{ Pid = $standInPid; Gone = $false }
+            }
+            return @{ Pid = $standInPid; Gone = $true }
+        }
+
+        function Confirm-R3aDriverGone {
+            # Any probe driver still running for this case's root (its command line names the root and
+            # probe-native-serve.ps1) is stopped -- it is ours -- and counted.
+            param($Ctx)
+            $found = @()
+            try {
+                if (Test-OnWindows) {
+                    $found = @(Get-CimInstance -ClassName Win32_Process -Filter "Name = 'pwsh.exe' OR Name = 'powershell.exe'" -ErrorAction SilentlyContinue |
+                            ForEach-Object { [pscustomobject]@{ Id = [int]$_.ProcessId; CommandLine = [string]$_.CommandLine } })
+                } else {
+                    $found = @(Get-Process -Name 'pwsh' -ErrorAction SilentlyContinue |
+                            ForEach-Object { [pscustomobject]@{ Id = $_.Id; CommandLine = [string](Get-ProcessCommandLine $_.Id) } })
+                }
+            } catch { $found = @() }
+            $mine = @($found | Where-Object {
+                    $_.Id -ne $PID -and $_.CommandLine.IndexOf([string]$Ctx.Root, [System.StringComparison]::OrdinalIgnoreCase) -ge 0 -and
+                    $_.CommandLine.IndexOf('probe-native-serve.ps1', [System.StringComparison]::OrdinalIgnoreCase) -ge 0 })
+            foreach ($m in $mine) {
+                try { Stop-Process -Id $m.Id -Force -ErrorAction Stop } catch { }
+                $sw = [System.Diagnostics.Stopwatch]::StartNew()
+                while ($sw.ElapsedMilliseconds -lt 5000 -and (Test-LspDoubleProcessAlive -ProcessIdValue $m.Id)) { Start-Sleep -Milliseconds 100 }
+            }
+            return $mine.Count
+        }
+
+        function Get-R3aInitSends {
+            # The modes of every answer the stand-in SENT to initialize (its own event log), then a fresh log.
+            param($Ctx)
+            $modes = @(Read-LspDoubleEvents -Ctx $Ctx | Where-Object {
+                    [string](Get-Prop $_ 'dir') -eq 'send' -and [string](Get-Prop $_ 'method') -eq 'initialize' } |
+                    ForEach-Object { [string](Get-Prop $_ 'mode') })
+            Remove-Item -LiteralPath $Ctx.EventsPath -Force -ErrorAction SilentlyContinue
+            Remove-Item -LiteralPath $Ctx.PidPath -Force -ErrorAction SilentlyContinue
+            return $modes
+        }
+
+        function Invoke-R3aCase {
+            # One answer to initialize through both shipped paths: the driver (its raw result) and the doctor (its check-7 row).
+            # -Answer is the JSON the stand-in sends. (Not named Raw: PowerShell variable names ignore case, and a [string]
+            # parameter $Raw would turn the parsed result below into text.)
+            param([string] $Answer)
+            $ctx = New-LspDoubleRoot -Scenario @{ initialize = @{ mode = 'raw'; raw = $Answer }; lifetimeSec = 180 } -Tag 'rel3a'
+            [void]$script:R3aCtxs.Add($ctx)
+            $resultPath = Join-Path $ctx.Root 'probe-result.json'
+            $drv = Invoke-R3aChild -FileName 'pwsh' -Root $ctx.Root -ArgList @('-NoLogo', '-NoProfile', '-ExecutionPolicy', 'Bypass',
+                '-File', $script:R3aDriver, '-DataRoot', $ctx.Root, '-ResultPath', $resultPath, '-InitTimeoutMs', '20000')
+            $raw = $null
+            if (Test-Path -LiteralPath $resultPath) { $raw = [System.IO.File]::ReadAllText($resultPath) | ConvertFrom-Json }
+            if ($null -ne $raw -and $raw -is [string]) { throw 'the driver result was read as text, not parsed' }
+            $driverGone = Confirm-R3aStandInGone -Ctx $ctx
+            $driverLeft = Confirm-R3aDriverGone -Ctx $ctx
+            $driverSends = Get-R3aInitSends -Ctx $ctx
+            $doc = Invoke-R3aChild -FileName (Get-LspDoubleHost) -Root $ctx.Root -ArgList @('-NoLogo', '-NoProfile', '-ExecutionPolicy', 'Bypass',
+                '-File', (Join-Path $script:R3aScripts 'doctor.ps1'), '-ProbeNativeServe', '-Json')
+            $row = $null
+            try {
+                $row = @((($doc.Out) | ConvertFrom-Json).checks | Where-Object { [string]$_.component -eq 'Native-serve removability (opt-in probe)' }) |
+                    Select-Object -First 1
+            } catch { $row = $null }
+            $doctorGone = Confirm-R3aStandInGone -Ctx $ctx
+            $doctorDriverLeft = Confirm-R3aDriverGone -Ctx $ctx
+            $doctorSends = Get-R3aInitSends -Ctx $ctx
+            return [pscustomobject]@{
+                Raw = $raw; DriverExit = $drv.Exit; DriverErr = $drv.Err; DriverGone = $driverGone; DriverSends = $driverSends; DriverLeft = $driverLeft
+                Row = $row; DoctorExit = $doc.Exit; DoctorErr = $doc.Err; DoctorGone = $doctorGone; DoctorSends = $doctorSends; DoctorDriverLeft = $doctorDriverLeft
+            }
+        }
+
+        # Each shape, and what the driver must say came in place of an initialize result. The shapes with nav providers
+        # put them where a reader that took any id-1 answer would look for none, so a wrong reading is "still gated".
+        $script:R3aShapes = [ordered]@{
+            'no-result'          = @{ Raw = '{"jsonrpc":"2.0","id":@@ID@@}'; Problem = 'the response to initialize carried neither a result nor an error' }
+            'null-result'        = @{ Raw = '{"jsonrpc":"2.0","id":@@ID@@,"result":null}'; Problem = 'the response to initialize carried a null result' }
+            'no-capabilities'    = @{ Raw = ('{"jsonrpc":"2.0","id":@@ID@@,"result":{"serverInfo":{"name":"lsp-double","version":"0"},' +
+                    '"hoverProvider":true,"definitionProvider":true,"referencesProvider":true}}'); Problem = 'the response to initialize carried a result without a capabilities object' }
+            'null-capabilities'  = @{ Raw = '{"jsonrpc":"2.0","id":@@ID@@,"result":{"capabilities":null}}'; Problem = 'the response to initialize carried a result without a capabilities object' }
+            'array-capabilities' = @{ Raw = '{"jsonrpc":"2.0","id":@@ID@@,"result":{"capabilities":[]}}'; Problem = 'the response to initialize carried a result without a capabilities object' }
+            'string-result'      = @{ Raw = '{"jsonrpc":"2.0","id":@@ID@@,"result":"initialized"}'; Problem = 'the response to initialize carried a result that is not an object' }
+        }
+        $script:R3aRuns = @{}
+        foreach ($name in @($script:R3aShapes.Keys)) {
+            $script:R3aRuns[$name] = Invoke-R3aCase -Answer $script:R3aShapes[$name].Raw
+        }
+        # The control: a result whose capabilities object holds no nav provider -- received, PASS "still gated", at the
+        # base and the head. And the boundary: a result whose capabilities object is EMPTY is received too.
+        $script:R3aGatedCaps = Invoke-R3aCase -Answer '{"jsonrpc":"2.0","id":@@ID@@,"result":{"capabilities":{"textDocumentSync":1}}}'
+        $script:R3aEmptyCaps = Invoke-R3aCase -Answer '{"jsonrpc":"2.0","id":@@ID@@,"result":{"capabilities":{}}}'
+        foreach ($name in @(@($script:R3aShapes.Keys) + @('gated-capabilities', 'empty-capabilities'))) {
+            $o = $(if ($name -eq 'empty-capabilities') { $script:R3aEmptyCaps } elseif ($name -eq 'gated-capabilities') { $script:R3aGatedCaps } else { $script:R3aRuns[$name] })
+            $st = if ($null -ne $o.Row) { [string]$o.Row.status } else { '(none)' }
+            $rcv = if ($null -ne $o.Raw) { [string]$o.Raw.InitReceived } else { '(no result file)' }
+            Write-Host ('[REL3-A ' + $name + '] driver exit=' + $o.DriverExit + ' received=' + $rcv + ' sends=' + ($o.DriverSends -join ',') +
+                ' | doctor exit=' + $o.DoctorExit + ' sends=' + ($o.DoctorSends -join ',') + ' check7=' + $st)
+        }
+    }
+
+    AfterAll {
+        foreach ($ctx in @($script:R3aCtxs)) {
+            if ($null -eq $ctx) { continue }
+            [void](Confirm-R3aStandInGone -Ctx $ctx)
+            [void](Confirm-R3aDriverGone -Ctx $ctx)
+            Remove-LspDoubleRoot -Ctx $ctx
+        }
+    }
+
+    It 'REL3-A: the stand-in sent each shape to both the driver and the doctor (the cases were exercised, not assumed)' {
+        foreach ($name in @($script:R3aShapes.Keys)) {
+            ($script:R3aRuns[$name].DriverSends -join ',') | Should -BeExactly 'raw' -Because ($name + ': the driver run')
+            ($script:R3aRuns[$name].DoctorSends -join ',') | Should -BeExactly 'raw' -Because ($name + ': the doctor run')
+        }
+        foreach ($o in @($script:R3aGatedCaps, $script:R3aEmptyCaps)) {
+            ($o.DriverSends -join ',') | Should -BeExactly 'raw'
+            ($o.DoctorSends -join ',') | Should -BeExactly 'raw'
+        }
+    }
+
+    It 'REL3-A: the driver records an answer without an initialize result as NOT received and not an error, naming what came (<Name>)' -ForEach @(
+        @{ Name = 'no-result' }, @{ Name = 'null-result' }, @{ Name = 'no-capabilities' },
+        @{ Name = 'null-capabilities' }, @{ Name = 'array-capabilities' }, @{ Name = 'string-result' }
+    ) {
+        $o = $script:R3aRuns[$Name]
+        $o.Raw | Should -Not -BeNullOrEmpty -Because ('the driver must write its result file; stderr: ' + $o.DriverErr)
+        $o.DriverExit | Should -Be 0
+        [bool]$o.Raw.InitReceived | Should -BeFalse -Because 'an answer without a result object carrying capabilities is not an initialize result'
+        [bool]$o.Raw.InitHasStaticNav | Should -BeFalse
+        [bool]$o.Raw.InitError | Should -BeFalse -Because 'it is not an error response either'
+        [string]$o.Raw.Error | Should -BeExactly ('probe: ' + $script:R3aShapes[$Name].Problem)
+    }
+
+    It 'REL3-A: the real doctor reads it with check 7''s existing UNKNOWN row, naming what came -- never PASS (<Name>)' -ForEach @(
+        @{ Name = 'no-result' }, @{ Name = 'null-result' }, @{ Name = 'no-capabilities' },
+        @{ Name = 'null-capabilities' }, @{ Name = 'array-capabilities' }, @{ Name = 'string-result' }
+    ) {
+        $o = $script:R3aRuns[$Name]
+        $o.Row | Should -Not -BeNullOrEmpty -Because ('doctor -ProbeNativeServe -Json must carry the check-7 row; stderr: ' + $o.DoctorErr)
+        [string]$o.Row.status | Should -BeExactly 'unknown'
+        [string]$o.Row.detail | Should -Match 'did not return an initialize result within 20 s'
+        ([string]$o.Row.detail).Contains('(probe: ' + $script:R3aShapes[$Name].Problem + ')') | Should -BeTrue -Because ([string]$o.Row.detail)
+        [string]$o.Row.detail | Should -Not -Match 'still GATED'
+        [string]$o.Row.detail | Should -Not -Match 'can be REMOVED'
+        [string]$o.Row.detail | Should -Not -Match 'answered initialize with an error'
+    }
+
+    It 'REL3-A control: a result whose capabilities object holds no nav provider is still received and still PASS "still gated", as before' {
+        $o = $script:R3aGatedCaps
+        $o.Raw | Should -Not -BeNullOrEmpty -Because ('stderr: ' + $o.DriverErr)
+        [bool]$o.Raw.InitReceived | Should -BeTrue
+        [bool]$o.Raw.InitHasStaticNav | Should -BeFalse
+        [bool]$o.Raw.InitError | Should -BeFalse
+        [string]$o.Raw.Error | Should -BeExactly ''
+        [bool]$o.Raw.Exited | Should -BeTrue -Because 'the driver reached its graceful teardown'
+        [string]$o.Row.status | Should -BeExactly 'pass'
+        [string]$o.Row.detail | Should -Match 'still GATED'
+    }
+
+    It 'REL3-A: a result whose capabilities object is EMPTY is received -- the boundary of the rule -- and the driver records no exception for it (at the base it threw reading the empty property list, and skipped its teardown)' {
+        $o = $script:R3aEmptyCaps
+        $o.Raw | Should -Not -BeNullOrEmpty -Because ('stderr: ' + $o.DriverErr)
+        [bool]$o.Raw.InitReceived | Should -BeTrue
+        [bool]$o.Raw.InitHasStaticNav | Should -BeFalse
+        [bool]$o.Raw.InitError | Should -BeFalse
+        [string]$o.Raw.Error | Should -BeExactly '' -Because 'an empty capabilities object is a valid one'
+        [bool]$o.Raw.Exited | Should -BeTrue -Because 'the driver reached its graceful teardown'
+        [string]$o.Row.status | Should -BeExactly 'pass'
+        [string]$o.Row.detail | Should -Match 'still GATED'
+    }
+
+    It 'REL3-A: every stand-in and every probe driver these runs started is gone after its run' {
+        foreach ($o in @(@($script:R3aShapes.Keys | ForEach-Object { $script:R3aRuns[$_] }) + @($script:R3aGatedCaps, $script:R3aEmptyCaps))) {
+            foreach ($g in @($o.DriverGone, $o.DoctorGone)) {
+                $g.Pid | Should -BeGreaterThan 0 -Because 'each run starts exactly one stand-in, which records its pid'
+                $g.Gone | Should -BeTrue -Because ('stand-in pid ' + $g.Pid + ' outlived its run')
+            }
+            $o.DriverLeft | Should -Be 0 -Because 'the driver run directly has exited'
+            $o.DoctorDriverLeft | Should -Be 0 -Because 'the driver the doctor started for itself has exited'
+        }
+    }
+}
+
+# ===========================================================================
+# The doctor stops a probe driver it gave up on, and what that driver started, on both hosts (dispatch 000326, REL3-B)
+# ===========================================================================
+# Get-DoctorNativeServeObservation waits InitTimeoutMs + 30 s for its driver and then stopped it with $p.Kill($true) in a
+# bare catch. Process.Kill(bool) does not exist on .NET Framework, so under Windows PowerShell 5.1 the call threw, the catch
+# swallowed it, and the driver -- with whatever it had started -- outlived the doctor (A2's census at scripts/doctor.ps1;
+# FU2 review R6). Stop-DoctorProcessTree now stops the tree on either host -- Kill($true), else taskkill /T /F, else Kill(),
+# the fallback tests/ScanHarness.Common.ps1's Stop-SvProcessTree carries -- and a stop that fails is named in the probe's
+# error instead of swallowed.
+#
+# THE INSTRUMENT. The observation starts its driver from -ScriptsDir, so each case hands it a directory of its own whose
+# probe-native-serve.ps1 is a STAND-IN DRIVER: it records its pid, starts one child of its own (a PowerShell sleeper whose
+# command line names that directory) and records that pid, then sleeps -- a driver that never finishes. The data root is a
+# fresh lsp-double root (the PSES bundle check needs a start script there); CLAUDE_PLUGIN_DATA names it, and
+# PSES_BUNDLE_PATH is absent, only around the one in-process call, both restored. -InitTimeoutMs -20000 shortens the
+# doctor's wait (InitTimeoutMs + 30000 ms) to 10 s; the stand-in ignores its arguments.
+#
+# RED AT BASE on Windows PowerShell 5.1 (4ab8250): the driver and its child are both alive after the observation returns.
+# On PowerShell 7 Kill($true) exists, so the base passes there too: that run is the control. The failure-report test mocks
+# Stop-DoctorProcessTree, a function new in this leg, so it fails at the base on both hosts. Whatever a case leaves running
+# is stopped by this file, by pid, only when its command line names the case's own directory. -FullNameFilter '*REL3-B*'.
+
+Describe 'The doctor stops a probe driver it gave up on, with what it started (dispatch 000326, REL3-B; A2 census, FU2 review R6)' -Skip:$script:SkipProbe {
+    BeforeAll {
+        $script:R3bRepo = Split-Path -Parent $PSScriptRoot
+        $script:R3bScripts = Join-Path $script:R3bRepo 'scripts'
+        . (Join-Path $script:R3bScripts 'lib/lsp-common.ps1')
+        . (Join-Path $PSScriptRoot 'Integration.Common.ps1')
+        . (Join-Path $PSScriptRoot 'LspDouble.Common.ps1')
+        . (Join-Path $script:R3bScripts 'doctor.ps1')   # dot-source safe: defines the functions, runs no check
+        $script:R3bCtxs = New-Object System.Collections.ArrayList
+
+        function New-R3bCase {
+            # A data root with a PSES start script, and a scripts directory whose probe-native-serve.ps1 never finishes.
+            $ctx = New-LspDoubleRoot -Scenario @{ initialize = @{ mode = 'silent' }; lifetimeSec = 60 } -Tag 'rel3b'
+            [void]$script:R3bCtxs.Add($ctx)
+            $dir = Join-Path $ctx.Root 'fake-scripts'
+            New-Item -ItemType Directory -Force -Path $dir | Out-Null
+            $sleeper = Join-Path $dir 'child-sleeper.ps1'
+            [System.IO.File]::WriteAllText($sleeper, "Start-Sleep -Seconds 300`n", (New-Object System.Text.UTF8Encoding($false)))
+            $driverText = @(
+                '# A stand-in probe driver (dispatch 000326, REL3-B): it records its pid, starts one child, records that pid, and sleeps.'
+                '$dir = $PSScriptRoot'
+                '[System.IO.File]::WriteAllText((Join-Path $dir ''driver.pid''), [string]$PID)'
+                '$psi = New-Object System.Diagnostics.ProcessStartInfo'
+                '$psi.FileName = (Get-Process -Id $PID).Path'
+                '$psi.Arguments = ''-NoLogo -NoProfile -ExecutionPolicy Bypass -File "'' + (Join-Path $dir ''child-sleeper.ps1'') + ''"'''
+                '$psi.UseShellExecute = $false'
+                '$psi.CreateNoWindow = $true'
+                '$c = [System.Diagnostics.Process]::Start($psi)'
+                '[System.IO.File]::WriteAllText((Join-Path $dir ''child.pid''), [string]$c.Id)'
+                'Start-Sleep -Seconds 300') -join "`n"
+            [System.IO.File]::WriteAllText((Join-Path $dir 'probe-native-serve.ps1'), ($driverText + "`n"), (New-Object System.Text.UTF8Encoding($false)))
+            return [pscustomobject]@{ Ctx = $ctx; Dir = $dir; DriverPidPath = (Join-Path $dir 'driver.pid'); ChildPidPath = (Join-Path $dir 'child.pid') }
+        }
+
+        function Read-R3bPid([string]$Path) {
+            if (-not (Test-Path -LiteralPath $Path)) { return 0 }
+            try { return [int]([System.IO.File]::ReadAllText($Path).Trim()) } catch { return 0 }
+        }
+
+        function Wait-R3bGone([int]$ProcessIdValue, [int]$TimeoutMs = 10000) {
+            # $true when no process has the pid within the wait.
+            if ($ProcessIdValue -le 0) { return $true }
+            $sw = [System.Diagnostics.Stopwatch]::StartNew()
+            while ($sw.ElapsedMilliseconds -lt $TimeoutMs -and (Test-LspDoubleProcessAlive -ProcessIdValue $ProcessIdValue)) { Start-Sleep -Milliseconds 100 }
+            return (-not (Test-LspDoubleProcessAlive -ProcessIdValue $ProcessIdValue))
+        }
+
+        function Stop-R3bLeftovers {
+            # Stop what a case left running -- by pid, only when the command line names the case's own directory -- and say
+            # whether all of it is gone.
+            param($Case)
+            $allGone = $true
+            foreach ($pidPath in @($Case.ChildPidPath, $Case.DriverPidPath)) {
+                $p = Read-R3bPid $pidPath
+                if ($p -le 0 -or -not (Test-LspDoubleProcessAlive -ProcessIdValue $p)) { continue }
+                $cl = ''
+                try { $cl = [string](Get-ProcessCommandLine $p) } catch { $cl = '' }
+                if ($cl.IndexOf([string]$Case.Dir, [System.StringComparison]::OrdinalIgnoreCase) -ge 0) {
+                    try { Stop-Process -Id $p -Force -ErrorAction Stop } catch { }
+                }
+                if (-not (Wait-R3bGone -ProcessIdValue $p -TimeoutMs 10000)) { $allGone = $false }
+            }
+            return $allGone
+        }
+
+        function Invoke-R3bObservation {
+            # The doctor's own observation, in this process, against the case's root and stand-in driver.
+            param($Case)
+            $savedData = $env:CLAUDE_PLUGIN_DATA
+            $savedBundle = $env:PSES_BUNDLE_PATH
+            try {
+                $env:CLAUDE_PLUGIN_DATA = $Case.Ctx.Root
+                if ($null -ne $savedBundle) { Remove-Item -LiteralPath 'Env:PSES_BUNDLE_PATH' }
+                return (Get-DoctorNativeServeObservation -ScriptsDir $Case.Dir -InitTimeoutMs -20000)
+            } finally {
+                if ($null -eq $savedData) { Remove-Item -LiteralPath 'Env:CLAUDE_PLUGIN_DATA' -ErrorAction SilentlyContinue } else { $env:CLAUDE_PLUGIN_DATA = $savedData }
+                if ($null -ne $savedBundle) { $env:PSES_BUNDLE_PATH = $savedBundle }
+            }
+        }
+    }
+
+    AfterAll {
+        foreach ($ctx in @($script:R3bCtxs)) { if ($null -ne $ctx) { Remove-LspDoubleRoot -Ctx $ctx } }
+    }
+
+    It 'REL3-B: a driver past the doctor''s wait is stopped with the child it started, on this host -- both are gone' {
+        $case = New-R3bCase
+        try {
+            $obs = Invoke-R3bObservation -Case $case
+            $driverPid = Read-R3bPid $case.DriverPidPath
+            $childPid = Read-R3bPid $case.ChildPidPath
+            Write-Host ('[REL3-B ' + $PSVersionTable.PSEdition + '] driver=' + $driverPid + ' child=' + $childPid + " error='" + [string]$obs.Error + "'")
+            $driverPid | Should -BeGreaterThan 0 -Because 'the stand-in driver ran and recorded its pid (the case was exercised)'
+            $childPid | Should -BeGreaterThan 0 -Because 'the stand-in driver started its child before the doctor gave up on it'
+            [bool]$obs.Determinable | Should -BeTrue
+            [string]$obs.Error | Should -BeExactly 'the probe subprocess timed out' -Because 'the stop worked, so nothing is added to the timeout'
+            (Wait-R3bGone -ProcessIdValue $driverPid) | Should -BeTrue -Because ('the driver pid ' + $driverPid + ' must be stopped by the doctor on ' + $PSVersionTable.PSEdition)
+            (Wait-R3bGone -ProcessIdValue $childPid) | Should -BeTrue -Because ('the child pid ' + $childPid + ' must go with its driver''s tree on ' + $PSVersionTable.PSEdition)
+        } finally {
+            (Stop-R3bLeftovers -Case $case) | Should -BeTrue -Because 'whatever this case started is gone after it'
+        }
+    }
+
+    It 'REL3-B: a stop that fails is named in the probe''s error, not swallowed (a unit of a function new in this leg, so it fails at the base)' {
+        $case = New-R3bCase
+        try {
+            Mock Stop-DoctorProcessTree { return [pscustomobject]@{ Stopped = $false; Detail = 'Kill($true): simulated; taskkill /T /F exited 1: simulated' } }
+            $obs = Invoke-R3bObservation -Case $case
+            Should -Invoke Stop-DoctorProcessTree -Times 1 -Exactly
+            [string]$obs.Error | Should -BeExactly 'the probe subprocess timed out, and stopping it failed: Kill($true): simulated; taskkill /T /F exited 1: simulated'
+            $row = Test-DoctorNativeServe -Determinable $obs.Determinable -Reason $obs.Reason -InitReceived $obs.InitReceived -HasStaticNav $obs.HasStaticNav `
+                -ProbeError $obs.Error -ElapsedMs $obs.ElapsedMs -TimeoutMs 20000 -InitError $obs.InitError -InitErrorCode $obs.InitErrorCode -InitErrorMessage $obs.InitErrorMessage
+            [string]$row.Status | Should -BeExactly 'unknown'
+            ([string]$row.Detail).Contains('stopping it failed: Kill($true): simulated') | Should -BeTrue -Because ([string]$row.Detail)
+        } finally {
+            (Stop-R3bLeftovers -Case $case) | Should -BeTrue -Because 'the mock stopped nothing, so this file stops what the case started'
+        }
+    }
+
+    It 'REL3-B: Stop-DoctorProcessTree on a process that has already exited reports it stopped and does not throw (a unit of a function new in this leg, so it fails at the base)' {
+        $psi = New-Object System.Diagnostics.ProcessStartInfo
+        $psi.FileName = (Get-Process -Id $PID).Path
+        $psi.Arguments = '-NoLogo -NoProfile -Command exit'
+        $psi.UseShellExecute = $false
+        $psi.CreateNoWindow = $true
+        $p = [System.Diagnostics.Process]::Start($psi)
+        $p.WaitForExit(60000) | Should -BeTrue
+        $script:R3bStopOfExited = $null
+        { $script:R3bStopOfExited = Stop-DoctorProcessTree -Process $p } | Should -Not -Throw
+        $script:R3bStopOfExited.Stopped | Should -BeTrue
+    }
+
+    It 'REL3-B control: a driver that finishes inside the doctor''s wait is read, not stopped -- as before' {
+        # Passes at the base and at the head on both hosts: the stop is reached only past the wait.
+        $case = New-R3bCase
+        $finishing = @(
+            'param([string]$DataRoot, [string]$ResultPath, [string]$InitTimeoutMs)'
+            '[System.IO.File]::WriteAllText((Join-Path $PSScriptRoot ''driver.pid''), [string]$PID)'
+            '$r = ''{"Launched":true,"InitReceived":true,"InitHasStaticNav":false,"InitError":false,"InitErrorCode":"","InitErrorMessage":"","InitElapsedMs":7,"InterceptsSeen":[],"Exited":true,"Error":""}'''
+            '[System.IO.File]::WriteAllText($ResultPath, $r, (New-Object System.Text.UTF8Encoding($false)))') -join "`n"
+        [System.IO.File]::WriteAllText((Join-Path $case.Dir 'probe-native-serve.ps1'), ($finishing + "`n"), (New-Object System.Text.UTF8Encoding($false)))
+        try {
+            $savedData = $env:CLAUDE_PLUGIN_DATA
+            $savedBundle = $env:PSES_BUNDLE_PATH
+            try {
+                $env:CLAUDE_PLUGIN_DATA = $case.Ctx.Root
+                if ($null -ne $savedBundle) { Remove-Item -LiteralPath 'Env:PSES_BUNDLE_PATH' }
+                $obs = Get-DoctorNativeServeObservation -ScriptsDir $case.Dir -InitTimeoutMs 20000
+            } finally {
+                if ($null -eq $savedData) { Remove-Item -LiteralPath 'Env:CLAUDE_PLUGIN_DATA' -ErrorAction SilentlyContinue } else { $env:CLAUDE_PLUGIN_DATA = $savedData }
+                if ($null -ne $savedBundle) { $env:PSES_BUNDLE_PATH = $savedBundle }
+            }
+            (Read-R3bPid $case.DriverPidPath) | Should -BeGreaterThan 0 -Because 'the finishing driver ran'
+            [bool]$obs.Determinable | Should -BeTrue
+            [bool]$obs.InitReceived | Should -BeTrue -Because 'the result file it wrote was read'
+            [int]$obs.ElapsedMs | Should -Be 7
+            [string]$obs.Error | Should -BeExactly ''
+        } finally {
+            (Stop-R3bLeftovers -Case $case) | Should -BeTrue
+        }
+    }
+}

@@ -476,3 +476,175 @@ Describe 'FU5 shutdown-ack fallback: with the pipe unreachable, SessionEnd keeps
         } finally { Stop-SeProcess $pses; Stop-SeProcess $other }
     }
 }
+
+Describe 'REL3 shutdown-ack fallback: when stopping a verified daemon fails, SessionEnd keeps the session record even if it stopped the PSES child (dispatch 000326, REL3-D, owner ruling REL3-R1)' {
+    # FU5 review R5: with the pipe unreachable, a verified daemon whose kill FAILED while its recorded PSES child was stopped
+    # had its record removed -- "stopped something" counted the child -- so nothing named the daemon that was still running.
+    # Ruling REL3-R1: the record stays, so the reap at a later SessionStart retries the daemon.
+    #
+    # THE SEAM, and it changes no behaviour: the real session-end.ps1 kills the daemon with an unqualified Stop-Process, and
+    # PowerShell resolves a FUNCTION before a cmdlet of the same name. So each case runs the unchanged hook through a small
+    # wrapper that defines a global function Stop-Process -- which fails for the one pid it is given and passes every other
+    # call to Microsoft.PowerShell.Management\Stop-Process unchanged -- and then invokes the hook with & and exits with its
+    # exit code. Nothing in scripts/ knows the wrapper exists, and with no pid given the wrapper changes nothing (the control
+    # below). Stdin is the wrapper's, which the hook reads as it reads Claude Code's.
+    #
+    # RED AT BASE (4ab8250): the record is removed. CONTROLS (pass at base and head): the same wrapper with no failing pid
+    # stops the daemon and the child and removes the record, as before; a failed daemon kill with no PSES child to stop
+    # keeps the record with 'fallback stopped nothing', as before. -FullNameFilter '*REL3-D*' selects these tests.
+    BeforeAll {
+        $script:R3dWrapper = @(
+            '# The REL3-D seam (dispatch 000326): Stop-Process fails for -FailPid only; the hook itself is unchanged.'
+            'param([string]$Hook, [int]$FailPid = 0)'
+            'function global:Stop-Process {'
+            '    [CmdletBinding()]'
+            '    param([Parameter(Position = 0)][int[]]$Id, [switch]$Force)'
+            '    if ($FailPid -gt 0 -and @($Id) -contains $FailPid) { throw (''simulated by the REL3-D seam: cannot stop pid '' + $FailPid + '': access is denied'') }'
+            '    Microsoft.PowerShell.Management\Stop-Process @PSBoundParameters'
+            '}'
+            '& $Hook'
+            'exit $LASTEXITCODE')
+
+        function script:Start-R3dSleeper {
+            # A PowerShell process that only sleeps; -Name, when given, is the file name of the script it runs, so its
+            # command line names that file (pses-daemon.ps1 / Start-EditorServices.ps1 -- what the fallback verifies).
+            param([string]$Root, [string]$Name)
+            $dir = Join-Path $Root ('double-' + [guid]::NewGuid().ToString('N').Substring(0, 6))
+            New-Item -ItemType Directory -Force -Path $dir | Out-Null
+            $src = Join-Path $dir $Name
+            Set-Content -LiteralPath $src -Value 'Start-Sleep -Seconds 120' -Encoding ascii
+            $psi = New-Object System.Diagnostics.ProcessStartInfo
+            $psi.FileName = $script:SeHost
+            $psi.UseShellExecute = $false
+            $psi.CreateNoWindow = $true
+            Add-ProcessArguments $psi @('-NoLogo', '-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', $src)
+            $p = [System.Diagnostics.Process]::Start($psi)
+            [void]$script:SeChildren.Add($p)
+            return $p
+        }
+
+        function script:New-R3dCase {
+            # A data root for a fresh session id with nobody on its pipe, and the wrapper beside it.
+            param([string]$Tag)
+            $root = Join-Path ([IO.Path]::GetTempPath()) ('psls-rel3d-se-' + $Tag + '-' + [guid]::NewGuid().ToString('N').Substring(0, 8))
+            New-Item -ItemType Directory -Force -Path (Join-Path $root 'session') | Out-Null
+            Set-PslsOwnerMarker -DataRoot $root -MintingFile 'tests/PowerShellLsp.SessionEndAck.Tests.ps1'
+            [void]$script:SeRoots.Add($root)
+            $wrapper = Join-Path $root 'rel3d-wrapper.ps1'
+            Set-Content -LiteralPath $wrapper -Value $script:R3dWrapper -Encoding ascii
+            $sid = 'rel3dse' + [guid]::NewGuid().ToString('N').Substring(0, 10)
+            return [pscustomobject]@{ Root = $root; Sid = $sid; Pipe = (Get-DaemonPipeName -SessionId $sid); Wrapper = $wrapper; Record = ''
+                Session = (Join-Path (Join-Path $root 'session') ($sid + '.json')) }
+        }
+
+        function script:Set-R3dRecord {
+            # A record shaped like the daemon's, naming the two processes.
+            param($Case, [int]$DaemonPid, [string]$PsesPid = 'null')
+            $Case.Record = '{"sessionId":"' + $Case.Sid + '","pid":' + $DaemonPid + ',"pipe":"' + $Case.Pipe + '","state":"ready","heartbeat":"' +
+                (Get-Date -Format 'o') + '","psesPid":' + $PsesPid + '}'
+            [System.IO.File]::WriteAllText($Case.Session, $Case.Record, (New-Object System.Text.UTF8Encoding($false)))
+        }
+
+        function script:Invoke-R3dSessionEnd {
+            # The real SessionEnd hook through the wrapper: JSON on stdin, as Claude Code gives it. -FailPid 0 arms nothing.
+            param($Case, [int]$FailPid)
+            $psi = New-Object System.Diagnostics.ProcessStartInfo
+            $psi.FileName = $script:SeHost
+            $psi.UseShellExecute = $false
+            $psi.RedirectStandardInput = $true
+            $psi.RedirectStandardOutput = $true
+            $psi.RedirectStandardError = $true
+            # No CreateNoWindow for a stdin-fed child, and a BOM-free input encoding on a 5.1 parent: see Invoke-SeSessionEnd.
+            Add-ProcessArguments $psi @('-NoLogo', '-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', $Case.Wrapper,
+                '-Hook', (Join-Path $script:SeRepo 'scripts/session-end.ps1'), '-FailPid', [string]$FailPid)
+            $psi.EnvironmentVariables['CLAUDE_PLUGIN_DATA'] = $Case.Root
+            $prevInput = $null
+            if ($PSVersionTable.PSEdition -ne 'Core') {
+                try { $prevInput = [Console]::InputEncoding; [Console]::InputEncoding = New-Object System.Text.UTF8Encoding($false) } catch { $prevInput = $null }
+            }
+            try {
+                $p = [System.Diagnostics.Process]::Start($psi)
+                [void]$script:SeChildren.Add($p)
+                $o = $p.StandardOutput.ReadToEndAsync()
+                $e = $p.StandardError.ReadToEndAsync()
+                $bytes = (New-Object System.Text.UTF8Encoding($false)).GetBytes('{"session_id":"' + $Case.Sid + '","hook_event_name":"SessionEnd"}')
+                $p.StandardInput.BaseStream.Write($bytes, 0, $bytes.Length)
+                $p.StandardInput.BaseStream.Flush()
+                $p.StandardInput.Close()
+            } finally {
+                if ($null -ne $prevInput) { try { [Console]::InputEncoding = $prevInput } catch { } }
+            }
+            $done = $p.WaitForExit(60000)
+            if (-not $done) { try { $p.Kill() } catch { } }
+            [void]$o.Wait(5000); [void]$e.Wait(5000)
+            $log = ''
+            $lp = Join-Path (Join-Path $Case.Root 'logs') 'session-end.log'
+            if (Test-Path -LiteralPath $lp) { $log = [System.IO.File]::ReadAllText($lp) }
+            $code = -999
+            if ($done) { $code = $p.ExitCode }
+            return [pscustomobject]@{ ExitCode = $code; Log = $log; Stdout = [string]$o.Result; Stderr = [string]$e.Result; RecordKept = (Test-Path -LiteralPath $Case.Session) }
+        }
+
+        function script:Stop-R3dProcess {
+            # Stop exactly a process this file started, and prove it is gone.
+            param($Process)
+            if ($null -eq $Process) { return }
+            if (-not $Process.HasExited) { try { $Process.Kill() } catch { } }
+            [void]$Process.WaitForExit(15000)
+            Get-Process -Id $Process.Id -ErrorAction SilentlyContinue | Should -BeNullOrEmpty
+        }
+    }
+
+    It 'REL3-D: the daemon''s kill fails and its PSES child is stopped -- the record stays, and the log says the daemon was not stopped' {
+        $case = New-R3dCase -Tag 'kept'
+        $daemon = Start-R3dSleeper -Root $case.Root -Name 'pses-daemon.ps1'
+        $pses = Start-R3dSleeper -Root $case.Root -Name 'Start-EditorServices.ps1'
+        try {
+            Set-R3dRecord -Case $case -DaemonPid $daemon.Id -PsesPid ([string]$pses.Id)
+            $r = Invoke-R3dSessionEnd -Case $case -FailPid $daemon.Id
+            $r.ExitCode | Should -Be 0 -Because ('stderr: ' + $r.Stderr)
+            $r.Stdout | Should -BeNullOrEmpty
+            $r.Log | Should -Match 'pipe shutdown failed' -Because 'nobody was on the pipe, so the verified-pid fallback ran'
+            $r.Log | Should -Match ('fallback kill of our daemon pid ' + $daemon.Id + '\b')
+            $r.Log | Should -Match 'fallback kill failed: simulated by the REL3-D seam' -Because 'the branch under test was reached (the seam fired)'
+            $r.Log | Should -Match ('fallback: killed orphaned PSES child pid ' + $pses.Id + '\b')
+            $pses.WaitForExit(15000) | Should -BeTrue -Because 'the fallback stopped the PSES child it verified'
+            $daemon.HasExited | Should -BeFalse -Because 'the daemon''s kill failed, so it is still running'
+            $r.RecordKept | Should -BeTrue -Because 'the record is what still names the running daemon (ruling REL3-R1)'
+            [System.IO.File]::ReadAllText($case.Session) | Should -BeExactly $case.Record -Because 'and it is left as it was'
+            $r.Log | Should -Match ('fallback stopped the recorded PSES child but not the daemon \(the kill of daemon pid ' + $daemon.Id +
+                ' failed\); session record left in place for the reap at a later SessionStart: ' + [regex]::Escape($case.Session))
+        } finally { Stop-R3dProcess $daemon; Stop-R3dProcess $pses }
+    }
+
+    It 'REL3-D control: the same wrapper armed with no pid changes nothing -- the daemon and its PSES child are stopped and the record removed, as before' {
+        $case = New-R3dCase -Tag 'inert'
+        $daemon = Start-R3dSleeper -Root $case.Root -Name 'pses-daemon.ps1'
+        $pses = Start-R3dSleeper -Root $case.Root -Name 'Start-EditorServices.ps1'
+        try {
+            Set-R3dRecord -Case $case -DaemonPid $daemon.Id -PsesPid ([string]$pses.Id)
+            $r = Invoke-R3dSessionEnd -Case $case -FailPid 0
+            $r.ExitCode | Should -Be 0 -Because ('stderr: ' + $r.Stderr)
+            $r.Log | Should -Match ('fallback kill of our daemon pid ' + $daemon.Id + '\b')
+            $r.Log | Should -Not -Match 'fallback kill failed'
+            $daemon.WaitForExit(15000) | Should -BeTrue
+            $pses.WaitForExit(15000) | Should -BeTrue
+            $r.RecordKept | Should -BeFalse -Because 'it stopped the verified daemon, so the record goes, as before'
+        } finally { Stop-R3dProcess $daemon; Stop-R3dProcess $pses }
+    }
+
+    It 'REL3-D control: the daemon''s kill fails with no PSES child recorded -- the record stays with ''fallback stopped nothing'', as before' {
+        $case = New-R3dCase -Tag 'nothing'
+        $daemon = Start-R3dSleeper -Root $case.Root -Name 'pses-daemon.ps1'
+        try {
+            Set-R3dRecord -Case $case -DaemonPid $daemon.Id
+            $r = Invoke-R3dSessionEnd -Case $case -FailPid $daemon.Id
+            $r.ExitCode | Should -Be 0 -Because ('stderr: ' + $r.Stderr)
+            $r.Log | Should -Match 'fallback kill failed: simulated by the REL3-D seam'
+            $daemon.HasExited | Should -BeFalse
+            $r.RecordKept | Should -BeTrue
+            $r.Log | Should -Match ('fallback stopped nothing \(the kill of daemon pid ' + $daemon.Id + ' failed\); session record left in place for the reap at a later SessionStart: ' +
+                [regex]::Escape($case.Session))
+        } finally { Stop-R3dProcess $daemon }
+    }
+}

@@ -126,11 +126,16 @@ function New-DoctorResult {
 }
 
 function Test-DoctorPwsh {
-    # Check 1: PowerShell 7+ (pwsh) is present and new enough. The plugin's hooks launch
-    # under pwsh (README Requirements), so a missing or too-old pwsh means nothing runs.
+    # Check 1: PowerShell 7 (pwsh) is present and at least the supported floor, 7.4.6. The plugin's
+    # hooks launch under pwsh (README Requirements), so a missing or too-old pwsh means nothing runs.
+    # THE FLOOR (dispatch 000326, owner ruling REL3-R2): README states PowerShell 7.4.6 or later,
+    # because the pinned PSScriptAnalyzer 1.25.0 refuses to load on PowerShell 7 below 7.4.6, so its
+    # installer, run there, fails in every session (README: Platform support). An earlier PowerShell
+    # 7 is reported with this check's existing failing status; before, any PowerShell 7 passed.
     # $Found = pwsh on PATH; $Version = its resolved [version] (or $null if undeterminable).
     param([bool] $Found, [version] $Version)
     $component = 'PowerShell 7 (pwsh) host'
+    $floor = [version]'7.4.6'
     $install = 'Install PowerShell 7: "winget install Microsoft.PowerShell" or https://aka.ms/powershell (README: Requirements).'
     if (-not $Found) {
         return (New-DoctorResult -Status fail -Component $component `
@@ -140,15 +145,20 @@ function Test-DoctorPwsh {
     if ($null -eq $Version) {
         return (New-DoctorResult -Status unknown -Component $component `
                 -Detail 'pwsh is on PATH but its version could not be determined.' `
-                -Remediation 'Confirm with "pwsh -v" that it reports PowerShell 7 or newer.')
+                -Remediation 'Confirm with "pwsh -v" that it reports PowerShell 7.4.6 or newer.')
     }
     if ($Version.Major -lt 7) {
         return (New-DoctorResult -Status fail -Component $component `
                 -Detail ('found pwsh ' + $Version.ToString() + ' but PowerShell 7+ is required for the hooks (Windows PowerShell 5.1 alone cannot launch them).') `
                 -Remediation $install)
     }
+    if ($Version -lt $floor) {
+        return (New-DoctorResult -Status fail -Component $component `
+                -Detail ('found pwsh ' + $Version.ToString() + ', below the supported PowerShell 7 floor of 7.4.6 that README states: the pinned PSScriptAnalyzer 1.25.0 refuses to load below it, so its installer fails in every session (README: Platform support).') `
+                -Remediation 'Update PowerShell 7 to 7.4.6 or later: "winget upgrade Microsoft.PowerShell" or https://aka.ms/powershell (README: Requirements).')
+    }
     return (New-DoctorResult -Status pass -Component $component `
-            -Detail ('pwsh ' + $Version.ToString() + ' is present and satisfies the PowerShell 7+ requirement.'))
+            -Detail ('pwsh ' + $Version.ToString() + ' is present and satisfies the supported PowerShell 7 floor (7.4.6 or later).'))
 }
 
 function Test-DoctorPsHost {
@@ -575,11 +585,15 @@ function Test-DoctorNativeServe {
     #   init received, nav advertised STATICALLY                         -> PASS  "removable"
     # The error row comes before every PASS row (dispatch 000317, ER3 review R5, ruling FU2-R1): a
     # server that refused initialize never initialized, so neither "still gated" nor "removable" is
-    # true of it, whatever the other inputs say -- and it is UNKNOWN, never FAIL.
+    # true of it, whatever the other inputs say -- and it is UNKNOWN, never FAIL. An answer that is
+    # neither -- no result and no error, a null result, or a result that is not an object carrying a
+    # capabilities object -- is not a received initialize either (dispatch 000326, item A): the driver
+    # records it as not received, naming what came, so it takes the not-received UNKNOWN row.
     #
     #   $Determinable     : the probe could run (data root known + PSES bootstrapped + pwsh available).
     #   $Reason           : when not determinable, the honest why (for the UNKNOWN detail).
-    #   $InitReceived     : the direct launcher returned an initialize result within $TimeoutMs.
+    #   $InitReceived     : the direct launcher returned an initialize result -- a result object
+    #                       carrying a capabilities object -- within $TimeoutMs.
     #   $HasStaticNav     : that init result advertised hover/definition/references providers STATICALLY.
     #   $ProbeError       : any error string the probe subprocess reported.
     #   $ElapsedMs        : how long the init result took (for the served/gated detail).
@@ -1736,6 +1750,44 @@ function Get-DoctorNativeServeStatusObservation {
     }
 }
 
+function Stop-DoctorProcessTree {
+    # Stop a process the doctor started AND its descendants, on either host (dispatch 000326, item B; A2's
+    # census, FU2 review R6). Process.Kill($true) -- the tree kill -- exists only on .NET Core 3.0+; under
+    # Windows PowerShell 5.1 (.NET Framework) the call throws a MethodException, and the doctor's old
+    # `try { $p.Kill($true) } catch { }` swallowed it and stopped nothing, so a probe driver past the
+    # doctor's wait outlived it with everything it had started. So: the tree kill where it exists, else
+    # `taskkill /T /F` on Windows (the error preference relaxed, because 5.1 turns a native command's
+    # stderr into a terminating error under Stop), and a plain Kill() last -- the fallback
+    # tests/ScanHarness.Common.ps1's Stop-SvProcessTree carries. Returns @{ Stopped; Detail }: Stopped
+    # when the process has exited within 5 s; Detail is '' when the tree stop worked, else what failed,
+    # so the caller reports it instead of swallowing it. Never throws.
+    param([Parameter(Mandatory = $true)][System.Diagnostics.Process] $Process)
+    $problems = New-Object System.Collections.Generic.List[string]
+    $treeStopped = $false
+    $treeProblem = ''
+    try { $Process.Kill($true); $treeStopped = $true } catch { $treeProblem = 'Kill($true): ' + [string]$_.Exception.Message }
+    if (-not $treeStopped -and (Test-OnWindows)) {
+        $prevEap = $ErrorActionPreference
+        $ErrorActionPreference = 'Continue'
+        try {
+            $tkOut = @(& taskkill.exe /PID $Process.Id /T /F 2>&1)
+            if ($LASTEXITCODE -eq 0) { $treeStopped = $true } else {
+                $problems.Add('taskkill /T /F exited ' + [string]$LASTEXITCODE + ': ' + ((@($tkOut) | ForEach-Object { [string]$_ }) -join ' ').Trim())
+            }
+        } catch {
+            $problems.Add('taskkill /T /F: ' + [string]$_.Exception.Message)
+        } finally { $ErrorActionPreference = $prevEap }
+    }
+    if (-not $treeStopped -and $treeProblem -ne '') { $problems.Insert(0, $treeProblem) }
+    try { if (-not $Process.HasExited) { $Process.Kill() } } catch { $problems.Add('Kill(): ' + [string]$_.Exception.Message) }
+    $stopped = $false
+    try { $stopped = $Process.WaitForExit(5000) } catch { $stopped = $false }
+    if (-not $stopped) { $problems.Add('pid ' + [string]$Process.Id + ' was still running 5 s later') }
+    $detail = ''
+    if (-not $treeStopped -or -not $stopped) { $detail = ($problems.ToArray() -join '; ') }
+    return [pscustomobject]@{ Stopped = $stopped; Detail = $detail }
+}
+
 function Get-DoctorNativeServeObservation {
     # Resolve the native-serve removability observation the pure Test-DoctorNativeServe decides on,
     # doing ALL the I/O here (kept out of the pure function so the decision stays unit-testable). It
@@ -1782,8 +1834,11 @@ function Get-DoctorNativeServeObservation {
         $null = $p.StandardOutput.ReadToEndAsync()
         $null = $p.StandardError.ReadToEndAsync()
         if (-not $p.WaitForExit($InitTimeoutMs + 30000)) {
-            try { $p.Kill($true) } catch { }
+            # The driver and everything it started, on either host; a stop that fails is reported, not
+            # swallowed (dispatch 000326, item B).
+            $stop = Stop-DoctorProcessTree -Process $p
             $err = 'the probe subprocess timed out'
+            if (-not [string]::IsNullOrWhiteSpace([string]$stop.Detail)) { $err += ', and stopping it failed: ' + [string]$stop.Detail }
         }
         if (Test-Path -LiteralPath $resultPath) {
             # Read as UTF-8, the encoding the driver writes (dispatch 000317, review R1): Get-Content

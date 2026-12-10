@@ -30,6 +30,56 @@ A pin bump that changes observable diagnostics behavior ships as a MINOR; a pure
 security/patch re-pin with no behavior change ships as a PATCH.
 
 ## [Unreleased]
+PATCH: **The doctor holds PowerShell 7 to the 7.4.6 floor and reads an answer to initialize without an initialize
+result as UNKNOWN; it stops a probe driver it gave up on under Windows PowerShell 5.1 too; the SessionStart reap
+survives a session record it cannot read; SessionEnd keeps the record of a daemon it could not stop; the plugin reads
+its own UTF-8 logs as UTF-8 on Windows PowerShell 5.1; a managed scan refuses a scan root whose two settings walks
+disagree in either direction** (dispatch 000326, leg REL3; owner rulings REL3-R1 to REL3-R4). Classified PATCH by the
+Versioning rules above: each change corrects a behaviour to what the documentation or an owner ruling already states,
+and no knob, status token, CLI flag, doctor check number, exit code or reason code is added. **Doctor check 1**
+(`Test-DoctorPwsh`) passed any PowerShell 7, while README states 7.4.6 or later: the pinned PSScriptAnalyzer 1.25.0
+refuses to load below it, so its installer fails in every session there. A PowerShell 7 below 7.4.6 now reads FAIL --
+the check's existing failing status -- naming the floor, with `winget upgrade Microsoft.PowerShell` as its fix
+(REL3-R2); 7.4.6 and later pass as before, and a pwsh below 7, a missing pwsh and an undeterminable version read as
+before. **Check 7** (`-ProbeNativeServe`): `scripts/probe-native-serve.ps1` counted any id-1 response that was not an
+error as a received initialize, so one with neither a result nor an error, a null result, or a result without
+capabilities read PASS "still GATED" (dispatch 000317's review, R2). A response is now received only when its result is
+an object carrying a capabilities object; any other answer takes check 7's existing UNKNOWN row ("did not return an
+initialize result"), its detail naming what came. A result whose capabilities object is empty is still received, and the
+driver no longer throws reading it (it recorded the exception as its error and skipped its graceful teardown).
+**Process stops.** `Get-DoctorNativeServeObservation` stopped a probe driver past its wait with `Process.Kill($true)`,
+which does not exist on .NET Framework: under Windows PowerShell 5.1 the call threw, was swallowed, and the driver and
+what it had started kept running. `Stop-DoctorProcessTree` now stops the tree on either host -- `Kill($true)`, else
+`taskkill /T /F`, else `Kill()` -- and a stop that fails is named in check 7's detail instead of swallowed. Of the
+`Kill($true)` calls under `scripts/`, that was the one a .NET Framework host reaches without a fallback (the census is
+in the dispatch record). **The SessionStart reap** (`Invoke-Reap`) held its whole loop in one try, so the first session
+record whose pid or psesPid could not be read as a process id ended it, and every record after it -- other sessions'
+stale daemons included -- went unreaped (dispatch 000318's review, R6). Each record now has its own try: such a record
+is logged (`reap: skipped session record <file>: ...`) and left in place, and the reap goes on. **SessionEnd** (REL3-R1):
+when the verified-pid fallback's kill of a verified daemon fails, the session record is now kept even if the recorded
+PSES child was stopped -- the daemon is still running and the record is what names it, so the reap at a later
+SessionStart retries it -- and `session-end.log` says so ("fallback stopped the recorded PSES child but not the daemon
+(the kill of daemon pid <pid> failed); ..."). What is killed, and when, is unchanged. **UTF-8 logs.**
+`Read-DogfoodLog`, `Read-DogfoodAnnotations` and `Test-DogfoodLogNonEmpty` (`scripts/lib/dogfood-reader.psm1`), the
+`Read-StatsLines` of `scripts/export-otel.ps1` and of `scripts/show-stats.ps1`, and `Read-LifecycleLog`
+(`scripts/lib/lifecycle-provenance.ps1`) read the plugin's BOM-less UTF-8 logs with a bare `Get-Content`, which Windows
+PowerShell 5.1 decodes with the ANSI code page, so a non-ASCII message, snippet, path or rule name came back garbled
+there (dispatch 000304's census). They read UTF-8 on both hosts now; every other read under `scripts/` reads a file
+written as ASCII, a shipped file, or reads UTF-8 already (the census is in the dispatch record). **An aliased scan root,
+both directions** (REL3-R4): a link whose walk from the path as given finds a settings file or a repository root that
+the walk from its final path does not -- inside a repository, next to a settings file that does not govern where the
+link leads, or onto a folder outside any repository -- certified with that settings file's rules (dispatch 000325's
+review, R1; measured on both hosts). A managed scan now refuses it with the existing reason code
+`policy-scan-root-aliased`, every scan warns, naming what each walk found, and an unmanaged scan proceeds as before;
+the code's description reads either direction; with only the direction dispatch 000325 refused, the warning's words are
+unchanged. Tests, each named `REL3-<item>`: `tests/PowerShellLsp.NativeServeProbe.Tests.ps1` (A, B),
+`tests/PowerShellLsp.SessionStartReap.Tests.ps1` (C, new), `tests/PowerShellLsp.SessionEndAck.Tests.ps1` (D, which runs
+the unchanged hook through a wrapper whose function `Stop-Process` fails for the daemon's pid only),
+`tests/PowerShellLsp.Utf8Readers.Tests.ps1` (E, new), `tests/PowerShellLsp.Unit.Tests.ps1` (F; three tests that passed
+7.4.2 now use 7.4.6) and `tests/PowerShellLsp.ScanDaemonRobustness.Tests.ps1` (G). Docs:
+[repository scanning](docs/repository-scanning.md#a-scan-root-reached-through-a-link-and-a-settings-path-read-as-a-wildcard-owner-rulings-rel2-r4-and-rel2-r5)
+and [the preflight doctor](docs/preflight-doctor.md).
+
 MINOR: **A Windows PowerShell 5.1 analysis works when PowerShell 7 starts it; a scan root reached through a link that
 hides the repository's settings from the settings walk, and a settings path PSScriptAnalyzer would read as a wildcard,
 no longer certify on the wrong settings; a scan child never
@@ -54,9 +104,9 @@ or the final path cannot be read, every scan names both paths on stderr, a manag
 reason code `policy-scan-root-aliased`, and an unmanaged scan proceeds as before (REL2-R4); when both walks agree --
 a plain root, a link inside the repository onto its own `src`, a drive mapped onto the repository root -- nothing
 changes. The reverse -- the walk from the given path finds a settings file or a repository root that the walk from the
-final path does not -- is not refused: REL2-R4 does not cover it, and `docs/repository-scanning.md` states it under 'It
-does NOT prove' (the leg's independent review, finding R1, left for the owner to rule on). **A settings path read as a
-wildcard.** PSScriptAnalyzer opens the settings path it is handed as a wildcard
+final path does not -- is not refused by this leg: REL2-R4 does not cover it (the leg's independent review, finding R1,
+left for the owner to rule on). [Since dispatch 000326 (ruling REL3-R4, above) the reverse is refused too.]
+**A settings path read as a wildcard.** PSScriptAnalyzer opens the settings path it is handed as a wildcard
 pattern, so in a repository directory named `p[1]` beside a sibling `p1` holding its own settings file, `p1`'s settings
 governed PSES's analysis and the formatter, and a managed scan certified (measured on both hosts: `Invoke-ScriptAnalyzer
 -Settings` and `Invoke-Formatter -Settings` alike; a backtick alone, and a bracket with no matching sibling, are read as
@@ -310,7 +360,8 @@ Which processes it may stop, the 1.5-second connect timeout, the two-second wait
 are unchanged; a kill of the PSES child that fails is now logged as failed rather than as done, and a record whose pid
 or psesPid cannot be read as a process id is kept with its reason, where it used to end the hook in its fail-safe line
 -- nothing it names is stopped, as before -- and its line says the SessionStart reap cannot read it either, so it stays
-until removed by hand (that reap stops at such a record, as at the base; it is another hook, not changed here).
+until removed by hand (that reap stopped at such a record, as at the base; it is another hook, not changed here).
+[Since dispatch 000326 (above) that reap logs and skips such a record and reaps every record after it.]
 `tests/PowerShellLsp.SessionEndAck.Tests.ps1`: ER4's unreachable-pipe control
 now expects the record kept (the one assertion that encoded the old removal, with its title and comment), and a second
 Describe runs the hook against eight records the fallback stops nothing for -- a live process that is not a daemon, a

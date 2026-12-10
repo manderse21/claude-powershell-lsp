@@ -780,6 +780,231 @@ Describe 'An aliased scan root: the walk from its final path is compared with th
     }
 }
 
+# ===========================================================================================================================
+# Both directions (dispatch 000326, leg REL3, item G; owner ruling REL3-R4; REL2 review finding R1)
+# ===========================================================================================================================
+# REL2 (ruling REL2-R4) refused a scan root whose final walk finds a repository root or a settings file the walk from the
+# path as given does not. REL2's review finding R1 measured the reverse certifying, on both hosts: a link whose walk AS
+# GIVEN finds a settings file or a repository root the walk from its final path does not was scanned with that settings
+# file's rules -- REL2's reverse rows rev-in-repo (a link inside a repository, next to a settings file that does not govern
+# the folder it leads to) and rev-outside (a link inside a repository onto a folder outside any). Ruling REL3-R4 refuses
+# any disagreement, REL2's option (a). Units first; then those two rows, their final-path controls and REL2's boundary row
+# (rev-root-settings-refused, refused at the base too) through the real daemon, each managed with a required rule, as REL2's
+# rows probe ran them; the decoy settings file's rule reports 'decoy-ran' on every file it analyzes.
+#
+# RED AT THE BASE (4ab8250): every test named 'REL3-G:' fails there -- the units because the reverse direction is not read
+# (no GivenOnly, not aliased), the daemon rows because they certify with the decoy's rule. The tests named 'REL3-G control'
+# pass at the base and the head. -FullNameFilter '*REL3-G*' selects them.
+
+Describe 'An aliased scan root in either direction: the walk from the path as given finding what the final walk does not is refused too (dispatch 000326 REL3-G, owner ruling REL3-R4)' -Skip:$script:RbUnsupported {
+
+    BeforeAll {
+        $script:RgJunctions = New-Object System.Collections.ArrayList
+        function New-RgLink([string]$Link, [string]$Target) {
+            # A junction on Windows (no privilege needed), a symbolic link elsewhere.
+            if ($script:RbOnWindows) { New-Item -ItemType Junction -Path $Link -Value $Target | Out-Null }
+            else { New-Item -ItemType SymbolicLink -Path $Link -Value $Target | Out-Null }
+            [void]$script:RgJunctions.Add($Link)
+        }
+        # rev-in-repo: repo/a holds a settings file; repo/a/lnk leads to repo/b, which no settings file governs.
+        $t = New-RbTree @{ 'in/repo/.git/' = ''; 'in/repo/a/PSScriptAnalyzerSettings.psd1' = '@{ }'; 'in/repo/b/a.ps1' = 'gci'; 'in/repo/b/b.ps1' = 'gci'
+            'out/repo/.git/' = ''; 'out/repo/PSScriptAnalyzerSettings.psd1' = '@{ }'; 'out/plain/a.ps1' = 'gci'
+            'agree/repo/.git/' = ''; 'agree/repo/PSScriptAnalyzerSettings.psd1' = '@{ }'; 'agree/repo/src/a.ps1' = 'gci' }
+        $script:RgInRepo = Join-Path $t 'in/repo'
+        $script:RgInLink = Join-Path $script:RgInRepo 'a/lnk'
+        New-RgLink -Link $script:RgInLink -Target (Join-Path $script:RgInRepo 'b')
+        # rev-outside: out/repo/lnk leads to out/plain, outside any repository.
+        $script:RgOutRepo = Join-Path $t 'out/repo'
+        $script:RgOutLink = Join-Path $script:RgOutRepo 'lnk'
+        $script:RgOutPlain = Join-Path $t 'out/plain'
+        New-RgLink -Link $script:RgOutLink -Target $script:RgOutPlain
+        # both walks agree: a link inside the repository onto its own src.
+        $script:RgAgreeRepo = Join-Path $t 'agree/repo'
+        $script:RgAgreeLink = Join-Path $script:RgAgreeRepo 'inner'
+        New-RgLink -Link $script:RgAgreeLink -Target (Join-Path $script:RgAgreeRepo 'src')
+    }
+    AfterAll {
+        foreach ($j in @($script:RgJunctions)) { try { if ($script:RbOnWindows) { [System.IO.Directory]::Delete($j) } else { Remove-Item -LiteralPath $j -Force } } catch { } }
+    }
+
+    It 'REL3-G: a link inside a repository next to a settings file that does not govern where it leads (rev-in-repo) -- aliased, naming that settings file' {
+        $a = Get-ScanRootAlias -Root $script:RgInLink
+        $a.Aliased | Should -BeTrue -Because ('final ' + $a.Final + '; found ' + $a.Found)
+        $a.Unreadable | Should -BeFalse
+        [string]$a.Found | Should -BeExactly '' -Because 'the final walk finds nothing the walk as given does not'
+        [string]$a.GivenOnly | Should -Match ('^the settings file .*' + [regex]::Escape([System.IO.Path]::DirectorySeparatorChar + 'a' + [System.IO.Path]::DirectorySeparatorChar + 'PSScriptAnalyzerSettings.psd1') + '$')
+    }
+
+    It 'REL3-G: a link inside a repository onto a folder outside any repository (rev-outside) -- aliased, naming the repository root and its settings file' {
+        $a = Get-ScanRootAlias -Root $script:RgOutLink
+        $a.Aliased | Should -BeTrue
+        [string]$a.Found | Should -BeExactly ''
+        [string]$a.GivenOnly | Should -Match '^the repository root .+ and the settings file .+PSScriptAnalyzerSettings\.psd1$'
+    }
+
+    It 'REL3-G: a single file reached through such a link -- aliased the same way' {
+        $a = Get-ScanRootAlias -Root $script:RgInLink -Target (Join-Path $script:RgInLink 'a.ps1')
+        $a.Aliased | Should -BeTrue
+        [string]$a.GivenOnly | Should -Match '^the settings file '
+    }
+
+    It 'REL3-G control: the final paths themselves, and a link inside a repository onto its own src (both walks agree), are not aliased' {
+        (Get-ScanRootAlias -Root (Join-Path $script:RgInRepo 'b')).Aliased | Should -BeFalse
+        (Get-ScanRootAlias -Root $script:RgOutPlain).Aliased | Should -BeFalse
+        $i = Get-ScanRootAlias -Root $script:RgAgreeLink
+        $i.Final | Should -Not -BeNullOrEmpty
+        $i.Aliased | Should -BeFalse -Because ('final ' + $i.Final)
+    }
+
+    It 'REL3-G: the warning names what the walk from the scan root as given finds and the final walk does not -- alone, and beside REL2''s direction' {
+        $reverse = Get-ScanRootAliasWarning -Alias ([pscustomobject]@{ Aliased = $true; Unreadable = $false; Given = 'X:\repo\a\lnk'; Final = 'X:\repo\b'
+                Found = ''; GivenOnly = 'the settings file X:\repo\a\PSScriptAnalyzerSettings.psd1'; Detail = '' })
+        $reverse | Should -BeExactly ('lsp-scan: warning: the scan root X:\repo\a\lnk is reached through a junction, a symbolic link or a substituted or mapped drive;' +
+            ' its final path is X:\repo\b, and the settings walk from the scan root as given finds the settings file X:\repo\a\PSScriptAnalyzerSettings.psd1,' +
+            ' which the walk from its final path does not, so what governed this scan does not govern these files where the file system holds them.' +
+            ' Scan the final path. See docs/repository-scanning.md.')
+        $both = Get-ScanRootAliasWarning -Alias ([pscustomobject]@{ Aliased = $true; Unreadable = $false; Given = 'X:\repo\a\lnk'; Final = 'X:\repo\b'
+                Found = 'the settings file X:\repo\PSScriptAnalyzerSettings.psd1'; GivenOnly = 'the settings file X:\repo\a\PSScriptAnalyzerSettings.psd1'; Detail = '' })
+        $both | Should -BeExactly ('lsp-scan: warning: the scan root X:\repo\a\lnk is reached through a junction, a symbolic link or a substituted or mapped drive;' +
+            ' its final path is X:\repo\b, and the settings walk from there finds the settings file X:\repo\PSScriptAnalyzerSettings.psd1, which the walk from' +
+            ' the scan root as given does not, while the settings walk from the scan root as given finds the settings file X:\repo\a\PSScriptAnalyzerSettings.psd1,' +
+            ' which the walk from its final path does not, so the settings that govern the repository did not govern this scan.' +
+            ' Scan the final path. See docs/repository-scanning.md.')
+    }
+
+    It 'REL3-G control: with only REL2''s direction the warning''s words are REL2''s, with or without an empty GivenOnly' {
+        $rel2 = 'lsp-scan: warning: the scan root X:\out\alias is reached through a junction, a symbolic link or a substituted or mapped drive; its final path is X:\repo\src, and the settings walk from there finds the repository root X:\repo, which the walk from the scan root as given does not, so the settings that govern the repository did not govern this scan. Scan the final path. See docs/repository-scanning.md.'
+        (Get-ScanRootAliasWarning -Alias ([pscustomobject]@{ Aliased = $true; Unreadable = $false; Given = 'X:\out\alias'; Final = 'X:\repo\src'; Found = 'the repository root X:\repo'; Detail = '' })) | Should -BeExactly $rel2
+        (Get-ScanRootAliasWarning -Alias ([pscustomobject]@{ Aliased = $true; Unreadable = $false; Given = 'X:\out\alias'; Final = 'X:\repo\src'; Found = 'the repository root X:\repo'; GivenOnly = ''; Detail = '' })) | Should -BeExactly $rel2
+    }
+
+    It 'REL3-G: policy-scan-root-aliased is still the one certification code, its description now reading either direction (no new reason code)' {
+        $table = Get-PolicyReasonTable
+        $table.Contains('policy-scan-root-aliased') | Should -BeTrue
+        [string]$table['policy-scan-root-aliased'].Stage | Should -BeExactly 'certification'
+        [string]$table['policy-scan-root-aliased'].Meaning | Should -Match 'disagree in either direction'
+        @($table.Keys | Where-Object { ([string]$_) -match 'alias' }) | Should -Be @('policy-scan-root-aliased')
+    }
+
+    Context 'through the real daemon on this host' {
+        BeforeAll {
+            . (Join-Path $PSScriptRoot 'Integration.Common.ps1')
+            . (Join-Path $PSScriptRoot 'ScanHarness.Common.ps1')
+            $script:RgData = if (-not [string]::IsNullOrWhiteSpace($env:PSLS_TEST_DATA_DIR)) { $env:PSLS_TEST_DATA_DIR } else { Join-Path ([System.IO.Path]::GetTempPath()) 'psls-sarifscan-test-data' }
+            New-Item -ItemType Directory -Force -Path $script:RgData | Out-Null
+            $prov = Resolve-PsHost 'pwsh'
+            if ($null -eq $prov) { $prov = $script:RbHostExe }
+            $prevData = $env:CLAUDE_PLUGIN_DATA; $prevEap = $ErrorActionPreference; $ErrorActionPreference = 'Continue'
+            try {
+                $env:CLAUDE_PLUGIN_DATA = $script:RgData
+                & $prov -NoLogo -NoProfile -ExecutionPolicy Bypass -File (Join-Path $script:RbScripts 'ensure-pses.ps1') 2>&1 | Out-Null
+                & $prov -NoLogo -NoProfile -ExecutionPolicy Bypass -File (Join-Path $script:RbScripts 'ensure-pssa.ps1') 2>&1 | Out-Null
+            } finally { $ErrorActionPreference = $prevEap; $env:CLAUDE_PLUGIN_DATA = $prevData }
+            $script:RgPsHost = $(if ($PSVersionTable.PSEdition -eq 'Desktop') { 'powershell' } else { 'pwsh' })
+            # The decoy's rule reports 'decoy-ran' on every file it analyzes; the module lives outside every repository.
+            $ruleDir = New-RbTree @{ 'Measure-RgDecoy/Measure-RgDecoy.psm1' = ((@(
+                            'function Measure-RgDecoy {'
+                            '    [CmdletBinding()]'
+                            '    [OutputType([Microsoft.Windows.PowerShell.ScriptAnalyzer.Generic.DiagnosticRecord[]])]'
+                            '    param([Parameter(Mandatory = $true)][System.Management.Automation.Language.ScriptBlockAst]$ScriptBlockAst)'
+                            '    if ($null -ne $ScriptBlockAst.Parent) { return @() }'
+                            '    return @([Microsoft.Windows.PowerShell.ScriptAnalyzer.Generic.DiagnosticRecord]@{ Message = ''decoy-ran''; Extent = $ScriptBlockAst.Extent; RuleName = $PSCmdlet.MyInvocation.InvocationName; Severity = ''Warning'' })'
+                            '}'
+                            'Export-ModuleMember -Function Measure-RgDecoy') -join "`n") + "`n") }
+            $crp = Join-Path $ruleDir 'Measure-RgDecoy'
+            $decoy = "@{ CustomRulePath = @('" + $crp.Replace("'", "''") + "'); IncludeDefaultRules = `$true }`n"
+            $sample = "function Get-Items { param() Write-Host 'x' }`ngci`n`$global:RgGlobal = 1`n"
+            # REL2's reverse rows, as rel2-reverse-rows.ps1 builds them (dispatch 000325's artifacts).
+            $t = New-RbTree @{ 'rev-in-repo/repo/.git/' = ''; 'rev-in-repo/repo/a/PSScriptAnalyzerSettings.psd1' = $decoy
+                'rev-in-repo/repo/b/a.ps1' = $sample; 'rev-in-repo/repo/b/b.ps1' = $sample
+                'rev-outside/repo/.git/' = ''; 'rev-outside/repo/PSScriptAnalyzerSettings.psd1' = $decoy
+                'rev-outside/plain/a.ps1' = $sample; 'rev-outside/plain/b.ps1' = $sample
+                'rev-root/repo/.git/' = ''; 'rev-root/repo/PSScriptAnalyzerSettings.psd1' = '@{ }'; 'rev-root/repo/a/PSScriptAnalyzerSettings.psd1' = $decoy
+                'rev-root/repo/b/a.ps1' = $sample; 'rev-root/repo/b/b.ps1' = $sample
+                'pol/global.psd1' = "@{ RequiredRules = @('PSAvoidGlobalVars') }`n" }
+            $script:RgPol = Join-Path $t 'pol/global.psd1'
+            $script:RgDInLink = Join-Path $t 'rev-in-repo/repo/a/lnk'
+            New-RgLink -Link $script:RgDInLink -Target (Join-Path $t 'rev-in-repo/repo/b')
+            $script:RgDInFinal = Join-Path $t 'rev-in-repo/repo/b'
+            $script:RgDOutLink = Join-Path $t 'rev-outside/repo/lnk'
+            New-RgLink -Link $script:RgDOutLink -Target (Join-Path $t 'rev-outside/plain')
+            $script:RgDOutFinal = Join-Path $t 'rev-outside/plain'
+            $script:RgDRootLink = Join-Path $t 'rev-root/repo/a/lnk'
+            New-RgLink -Link $script:RgDRootLink -Target (Join-Path $t 'rev-root/repo/b')
+            $script:RgDInDecoy = Join-Path $t 'rev-in-repo/repo/a/PSScriptAnalyzerSettings.psd1'
+            function Invoke-RgScan([string]$Target, [string]$Policy = '', [string]$Mode = '') {
+                $out = Join-Path $TestDrive ('g-' + [guid]::NewGuid().ToString('N').Substring(0, 8) + '.sarif')
+                $a = @('-NoLogo', '-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', (Join-Path $script:RbScripts 'lsp-scan.ps1'), $Target, '-Format', 'sarif', '-OutputPath', $out, '-PsHost', $script:RgPsHost)
+                if ($Policy -ne '') { $a += @('-OrgPolicyPath', $Policy) }
+                if ($Mode -ne '') { $a += @('-PolicyMode', $Mode) }
+                $run = Invoke-SvChildProcess -HostExe $script:RbHostExe -CapMs 600000 -ArgumentList $a -ExtraEnv @{ CLAUDE_PLUGIN_DATA = $script:RgData } -RemoveEnvPrefix @('CLAUDE_PLUGIN_OPTION_', 'POWERSHELL_LSP_')
+                $text = Read-SvTextFile -Path $out
+                $pol = $null; $msgs = ''
+                if (-not [string]::IsNullOrWhiteSpace($text)) {
+                    $s = $text | ConvertFrom-Json
+                    $msgs = (@(@($s.runs[0].results) | Where-Object { $null -ne $_ } | ForEach-Object { [string]$_.message.text }) -join ' | ')
+                    $inv = $s.runs[0].invocations[0]
+                    if ($null -ne $inv.PSObject.Properties['properties']) { $pol = $inv.properties.policy }
+                }
+                return @{ Exit = [int]$run.ExitCode; Err = [string]$run.Err; Policy = $pol; Msgs = $msgs; Sarif = $text }
+            }
+            $script:RgInM = Invoke-RgScan -Target $script:RgDInLink -Policy $script:RgPol -Mode 'closed'
+            $script:RgInFinal = Invoke-RgScan -Target $script:RgDInFinal -Policy $script:RgPol -Mode 'closed'
+            $script:RgOutM = Invoke-RgScan -Target $script:RgDOutLink -Policy $script:RgPol -Mode 'closed'
+            $script:RgOutFinal = Invoke-RgScan -Target $script:RgDOutFinal -Policy $script:RgPol -Mode 'closed'
+            $script:RgRootM = Invoke-RgScan -Target $script:RgDRootLink -Policy $script:RgPol -Mode 'closed'
+            $script:RgInU = Invoke-RgScan -Target $script:RgDInLink
+            foreach ($pair in @(@('rev-in-repo', $script:RgInM), @('rev-in-repo-final-control', $script:RgInFinal), @('rev-outside', $script:RgOutM),
+                    @('rev-outside-final-control', $script:RgOutFinal), @('rev-root-settings-refused', $script:RgRootM), @('rev-in-repo unmanaged', $script:RgInU))) {
+                $r = $pair[1]
+                $cert = if ($null -ne $r.Policy) { [string]$r.Policy.certification } else { '(none)' }
+                Write-Host ('[REL3-G ' + $pair[0] + '] exit=' + $r.Exit + ' cert=' + $cert + ' decoy=' + $r.Msgs.Contains('decoy-ran'))
+            }
+        }
+
+        It 'every scan ran to its report (this Context cannot pass vacuously)' {
+            foreach ($r in @($script:RgInM, $script:RgInFinal, $script:RgOutM, $script:RgOutFinal, $script:RgRootM, $script:RgInU)) { $r.Sarif | Should -Not -BeNullOrEmpty -Because ('stderr: ' + $r.Err) }
+        }
+
+        It 'REL3-G: a managed scan of rev-in-repo is NOT CERTIFIED with policy-scan-root-aliased, the warning naming the settings file the walk as given finds (it certified with the decoy''s rule at the base)' {
+            $script:RgInM.Exit | Should -Be 4 -Because ('stderr: ' + $script:RgInM.Err)
+            $script:RgInM.Policy.certification | Should -BeExactly 'not-certified'
+            @($script:RgInM.Policy.reasons) | Should -Contain 'policy-scan-root-aliased'
+            $script:RgInM.Err | Should -Match ([regex]::Escape('lsp-scan: warning: the scan root ' + [System.IO.Path]::GetFullPath($script:RgDInLink) + ' is reached through'))
+            $script:RgInM.Err | Should -Match ([regex]::Escape('the settings walk from the scan root as given finds the settings file ' + [System.IO.Path]::GetFullPath($script:RgDInDecoy) + ', which the walk from its final path does not'))
+        }
+
+        It 'REL3-G: a managed scan of rev-outside is NOT CERTIFIED with policy-scan-root-aliased, the warning naming the repository root the walk as given finds (it certified with the decoy''s rule at the base)' {
+            $script:RgOutM.Exit | Should -Be 4 -Because ('stderr: ' + $script:RgOutM.Err)
+            $script:RgOutM.Policy.certification | Should -BeExactly 'not-certified'
+            @($script:RgOutM.Policy.reasons) | Should -Contain 'policy-scan-root-aliased'
+            $script:RgOutM.Err | Should -Match 'the settings walk from the scan root as given finds the repository root '
+        }
+
+        It 'REL3-G: an unmanaged scan of rev-in-repo warns, naming what the walk as given finds, and proceeds as before (exit 0)' {
+            $script:RgInU.Exit | Should -Be 0 -Because ('stderr: ' + $script:RgInU.Err)
+            $script:RgInU.Err | Should -Match ([regex]::Escape('lsp-scan: warning: the scan root ' + [System.IO.Path]::GetFullPath($script:RgDInLink) + ' is reached through'))
+            $script:RgInU.Err | Should -Match 'the settings walk from the scan root as given finds the settings file '
+        }
+
+        It 'REL3-G control: the final-path controls certify, and nothing is named (rev-in-repo-final-control, rev-outside-final-control)' {
+            foreach ($r in @($script:RgInFinal, $script:RgOutFinal)) {
+                $r.Exit | Should -Be 0 -Because ('stderr: ' + $r.Err)
+                $r.Policy.certification | Should -BeExactly 'certified'
+                $r.Err | Should -Not -Match 'final path'
+                $r.Msgs | Should -Not -Match 'decoy-ran'
+            }
+        }
+
+        It 'REL3-G control: with a settings file at the repository root too (rev-root-settings-refused), the final walk finds it -- refused at the base and the head' {
+            $script:RgRootM.Exit | Should -Be 4 -Because ('stderr: ' + $script:RgRootM.Err)
+            $script:RgRootM.Policy.certification | Should -BeExactly 'not-certified'
+            @($script:RgRootM.Policy.reasons) | Should -Contain 'policy-scan-root-aliased'
+            $script:RgRootM.Err | Should -Match 'the settings walk from there finds the settings file '
+        }
+    }
+}
+
 Describe 'The settings file PSES and the formatter are handed is exactly the one resolved (dispatch 000325 REL2-G, owner ruling REL2-R5)' -Skip:$script:RbUnsupported {
 
     BeforeAll {
