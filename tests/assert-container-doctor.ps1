@@ -63,8 +63,10 @@ if (-not (Test-Path -LiteralPath $DoctorPath)) {
 
 # THE EXPECTED CENSUS. Derived by running the doctor in
 # mcr.microsoft.com/powershell:7.5-ubuntu-24.04 as uid 1000, no TTY, no profile, and confirmed
-# identical in shape under :latest (7.4.2). These are the values a change must consciously
-# update, which is the point of pinning them.
+# identical in shape under :latest (7.4.2) before dispatch 000326. Since then check 1 fails a
+# PowerShell 7 below 7.4.6 (the floor README states), so these values hold only on an image at or
+# above it: under :latest (7.4.2) check 1 would read FAIL (by reading the check; not run there).
+# These are the values a change must consciously update, which is the point of pinning them.
 $ExpectedTotal = 14
 $ExpectedRequireProvenExit = 2
 

@@ -586,7 +586,8 @@ cold. None is a contract change; each is banked here deliberately.
   before, any PowerShell 7 passed); the native-serve probe counts an answer to initialize as received only when its
   result is an object carrying a capabilities object, so any other answer takes check 7's existing UNKNOWN row; the
   doctor stops a probe driver it gave up on, with what the driver started, under Windows PowerShell 5.1 too, and names
-  a stop that fails; the SessionStart reap logs and skips a session record whose pid it cannot read and reaps every
+  a stop that fails, with each process it left running; the SessionStart reap logs and skips a session record whose pid
+  it cannot read and reaps every
   record after it; SessionEnd keeps the session record when stopping a verified daemon fails, even if it stopped the
   recorded PSES child (REL3-R1); the plugin's readers of its own UTF-8 logs read UTF-8 on both hosts; and a managed
   scan refuses a scan root whose two settings walks disagree in either direction, with the existing reason code

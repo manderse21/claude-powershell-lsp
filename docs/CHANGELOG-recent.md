@@ -69,7 +69,8 @@ driver no longer throws reading it (it recorded the exception as its error and s
 **Process stops.** `Get-DoctorNativeServeObservation` stopped a probe driver past its wait with `Process.Kill($true)`,
 which does not exist on .NET Framework: under Windows PowerShell 5.1 the call threw, was swallowed, and the driver and
 what it had started kept running. `Stop-DoctorProcessTree` now stops the tree on either host -- `Kill($true)`, else
-`taskkill /T /F`, else `Kill()` -- and a stop that fails is named in check 7's detail instead of swallowed. Of the
+`taskkill /T /F`, else `Kill()` -- and a stop that fails, judged by what of the tree still runs afterwards, is named in
+check 7's detail with each process it left running, instead of swallowed. Of the
 `Kill($true)` calls under `scripts/`, that was the one a .NET Framework host reaches without a fallback (the census is
 in the dispatch record). **The SessionStart reap** (`Invoke-Reap`) held its whole loop in one try, so the first session
 record whose pid or psesPid could not be read as a process id ended it, and every record after it -- other sessions'
@@ -84,7 +85,8 @@ SessionStart retries it -- and `session-end.log` says so ("fallback stopped the 
 (`scripts/lib/lifecycle-provenance.ps1`) read the plugin's BOM-less UTF-8 logs with a bare `Get-Content`, which Windows
 PowerShell 5.1 decodes with the ANSI code page, so a non-ASCII message, snippet, path or rule name came back garbled
 there (dispatch 000304's census). They read UTF-8 on both hosts now; every other read under `scripts/` reads a file
-written as ASCII, a shipped file, or reads UTF-8 already (the census is in the dispatch record). **An aliased scan root,
+written as ASCII, a shipped file, a file the plugin does not write, or reads UTF-8 already (the census is in the
+dispatch record). **An aliased scan root,
 both directions** (REL3-R4): a link whose walk from the path as given finds a settings file or a repository root that
 the walk from its final path does not -- inside a repository, next to a settings file that does not govern where the
 link leads, or onto a folder outside any repository -- certified with that settings file's rules (dispatch 000325's

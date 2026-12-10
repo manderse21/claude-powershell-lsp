@@ -703,12 +703,14 @@ Describe 'Native-serve probe against the scripted stand-in -- an answer to initi
 # doctor's wait (InitTimeoutMs + 30000 ms) to 20 s -- room for a slow runner to start the stand-in and its child; the
 # stand-in ignores its arguments.
 #
-# RED AT BASE on Windows PowerShell 5.1 (4ab8250): the driver and its child are both alive after the observation returns.
-# On PowerShell 7 Kill($true) exists, so the base passes there too: that run is the control. The failure-report test mocks
-# Stop-DoctorProcessTree, a function new in this leg, so it fails at the base on both hosts; the units of that function
-# (an exited process reports nothing; on Windows PowerShell 5.1 a taskkill that fails while the process still runs is
-# named, taskkill.exe mocked) are new too. Whatever a case leaves running is stopped by this file, by pid, only when its
-# command line names the case's own directory. -FullNameFilter '*REL3-B*'.
+# RED AT BASE on Windows PowerShell 5.1 (4ab8250): the driver and its child are both alive after the observation returns,
+# and -- with taskkill.exe mocked to stop nothing -- the error is exactly 'the probe subprocess timed out': the failure was
+# swallowed and taskkill never ran. On PowerShell 7 Kill($true) exists, so the base passes there too: that run is the
+# control. A cross-host unit of the caller mocks Stop-DoctorProcessTree, a function new in this leg (so it fails at the
+# base on both hosts); the units of that function -- an exited process reports nothing; on Windows PowerShell 5.1, with
+# taskkill.exe mocked, a taskkill that stops nothing and one that leaves a child running are named with what still runs
+# -- are new too. Whatever a case leaves running is stopped by this file, by pid, only when its command line names the
+# case's own directory. -FullNameFilter '*REL3-B*'.
 
 Describe 'The doctor stops a probe driver it gave up on, with what it started (dispatch 000326, REL3-B; A2 census, FU2 review R6)' -Skip:$script:SkipProbe {
     BeforeAll {
@@ -813,7 +815,9 @@ Describe 'The doctor stops a probe driver it gave up on, with what it started (d
         }
     }
 
-    It 'REL3-B: a stop that fails is named in the probe''s error, not swallowed (a unit of a function new in this leg, so it fails at the base)' {
+    It 'REL3-B: the observation names whatever detail the stop reports in its error and check 7''s row, on either host (a unit of the caller, Stop-DoctorProcessTree mocked; the command is new in this leg, so it fails at the base)' {
+        # The cross-host half of "a stop that fails is named": Kill($true) exists on PowerShell 7, so a failing stop can only be
+        # made there by mocking the function. The 5.1 tests below make a real one through a mocked taskkill.exe.
         $case = New-R3bCase
         try {
             Mock Stop-DoctorProcessTree { return [pscustomobject]@{ Stopped = $false; Detail = 'Kill($true): simulated; taskkill /T /F exited 1: simulated' } }
@@ -846,10 +850,10 @@ Describe 'The doctor stops a probe driver it gave up on, with what it started (d
         [string]$script:R3bStopOfExited.Detail | Should -BeExactly '' -Because 'a process that had already exited was not a failed stop, on either host'
     }
 
-    It 'REL3-B: on Windows PowerShell 5.1 a taskkill that fails while the process still runs is named in the detail, and Kill() still stops it (a unit of a function new in this leg; taskkill.exe mocked)' -Skip:($PSVersionTable.PSEdition -ne 'Desktop') {
-        # Kill($true) throws on .NET Framework, so this host takes the taskkill fallback; here taskkill.exe is a Pester mock that
-        # stops nothing and exits 1, so the real failure strings of the function are what the caller would report. (On
-        # PowerShell 7 Kill($true) stops the tree and taskkill is never called: skipped there.)
+    It 'REL3-B: on Windows PowerShell 5.1 a taskkill that stops nothing is named in the detail with the process it left running, and Kill() still stops that one (a unit of a function new in this leg; taskkill.exe mocked)' -Skip:($PSVersionTable.PSEdition -ne 'Desktop') {
+        # Kill($true) does not exist on .NET Framework, so this host takes the taskkill fallback; here taskkill.exe is a Pester
+        # mock that stops nothing and exits 1, so the real failure strings of the function are what the caller would report.
+        # (On PowerShell 7 the tree kill exists and taskkill is never called: skipped there.)
         Mock taskkill.exe { $global:LASTEXITCODE = 1; 'ERROR: simulated by the REL3-B test' }
         $psi = New-Object System.Diagnostics.ProcessStartInfo
         $psi.FileName = (Get-Process -Id $PID).Path
@@ -861,11 +865,67 @@ Describe 'The doctor stops a probe driver it gave up on, with what it started (d
             $r = Stop-DoctorProcessTree -Process $p
             Should -Invoke taskkill.exe -Times 1 -Exactly
             $r.Stopped | Should -BeTrue -Because 'the Kill() fallback stops the process itself'
-            [string]$r.Detail | Should -Match ('^Kill\(\$true\): .+; taskkill /T /F exited 1: ERROR: simulated by the REL3-B test$')
+            [string]$r.Detail | Should -Match ('^taskkill /T /F exited 1: ERROR: simulated by the REL3-B test; pid ' + $p.Id + ' was still running after it(;|$)')
             $p.HasExited | Should -BeTrue
         } finally {
             if (-not $p.HasExited) { try { $p.Kill() } catch { } }
             [void]$p.WaitForExit(15000)
+        }
+    }
+
+    It 'REL3-B: on Windows PowerShell 5.1 a process the tree stop left running -- a child, its root stopped -- is named in the detail (a unit of a function new in this leg; taskkill.exe mocked)' -Skip:($PSVersionTable.PSEdition -ne 'Desktop') {
+        # The leg's review, round 2, S1: deciding by the root alone hid a child the stop left running. Here taskkill.exe is a
+        # mock that stops only the root -- a stand-in driver this test starts, which has started a child of its own -- prints
+        # taskkill's line for a child it could not end, and exits 1. Measured at 6f67762: Detail '' with the child alive.
+        $case = New-R3bCase
+        try {
+            $psi = New-Object System.Diagnostics.ProcessStartInfo
+            $psi.FileName = (Get-Process -Id $PID).Path
+            $psi.UseShellExecute = $false
+            $psi.CreateNoWindow = $true
+            Add-ProcessArguments $psi @('-NoLogo', '-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', (Join-Path $case.Dir 'probe-native-serve.ps1'))
+            $root = [System.Diagnostics.Process]::Start($psi)
+            $sw = [System.Diagnostics.Stopwatch]::StartNew()
+            while ((Read-R3bPid $case.ChildPidPath) -le 0 -and $sw.ElapsedMilliseconds -lt 30000) { Start-Sleep -Milliseconds 100 }
+            $script:R3bRootPid = $root.Id
+            $script:R3bChildPid = Read-R3bPid $case.ChildPidPath
+            $script:R3bChildPid | Should -BeGreaterThan 0 -Because 'the stand-in started its child (the case was exercised)'
+            Mock taskkill.exe {
+                Microsoft.PowerShell.Management\Stop-Process -Id $script:R3bRootPid -Force
+                $global:LASTEXITCODE = 1
+                ('ERROR: The process with PID ' + $script:R3bChildPid + ' (child process of PID ' + $script:R3bRootPid + ') could not be terminated.')
+            }
+            $r = Stop-DoctorProcessTree -Process $root
+            Should -Invoke taskkill.exe -Times 1 -Exactly
+            $r.Stopped | Should -BeTrue -Because 'the root was stopped'
+            [string]$r.Detail | Should -Match ('^taskkill /T /F exited 1: ERROR: The process with PID ' + $script:R3bChildPid + ' ')
+            ([string]$r.Detail).Contains('pid ' + $script:R3bChildPid + ', in the tree of pid ' + $script:R3bRootPid + ', was still running after it') |
+                Should -BeTrue -Because ([string]$r.Detail)
+        } finally {
+            (Stop-R3bLeftovers -Case $case) | Should -BeTrue -Because 'this file stops the child the mocked taskkill left running'
+        }
+    }
+
+    It 'REL3-B: on Windows PowerShell 5.1 a driver past the doctor''s wait whose stop fails is named in the probe''s error and check 7''s row, not swallowed (taskkill.exe mocked to stop nothing)' -Skip:($PSVersionTable.PSEdition -ne 'Desktop') {
+        # The leg's review, round 2, S6: the failure the scope names, through the doctor's own observation. At the base the
+        # error is exactly 'the probe subprocess timed out' -- Kill($true) threw, the catch swallowed it, and taskkill was
+        # never run -- with the driver and its child left running.
+        $case = New-R3bCase
+        try {
+            Mock taskkill.exe { $global:LASTEXITCODE = 1; 'ERROR: simulated by the REL3-B test' }
+            $obs = Invoke-R3bObservation -Case $case
+            $driverPid = Read-R3bPid $case.DriverPidPath
+            $childPid = Read-R3bPid $case.ChildPidPath
+            $childPid | Should -BeGreaterThan 0 -Because 'the stand-in driver started its child before the doctor gave up on it'
+            Should -Invoke taskkill.exe -Times 1 -Exactly
+            [string]$obs.Error | Should -Match ('^the probe subprocess timed out, and stopping it failed: taskkill /T /F exited 1: ERROR: simulated by the REL3-B test; ')
+            ([string]$obs.Error).Contains('pid ' + $childPid + ', in the tree of pid ' + $driverPid + ', was still running after it') | Should -BeTrue -Because ([string]$obs.Error)
+            $row = Test-DoctorNativeServe -Determinable $obs.Determinable -Reason $obs.Reason -InitReceived $obs.InitReceived -HasStaticNav $obs.HasStaticNav `
+                -ProbeError $obs.Error -ElapsedMs $obs.ElapsedMs -TimeoutMs 20000 -InitError $obs.InitError -InitErrorCode $obs.InitErrorCode -InitErrorMessage $obs.InitErrorMessage
+            [string]$row.Status | Should -BeExactly 'unknown'
+            ([string]$row.Detail).Contains('stopping it failed: taskkill /T /F exited 1') | Should -BeTrue -Because ([string]$row.Detail)
+        } finally {
+            (Stop-R3bLeftovers -Case $case) | Should -BeTrue -Because 'the mocked taskkill stopped nothing, so this file stops what the case started'
         }
     }
 

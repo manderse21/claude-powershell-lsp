@@ -1750,6 +1750,48 @@ function Get-DoctorNativeServeStatusObservation {
     }
 }
 
+function Get-DoctorProcessKeys {
+    # Every running process on Windows as Win32_Process records it, keyed '<pid>|<creation time ticks>' so a pid
+    # reused by another process never matches; ParentProcessId alongside. A process with no creation time reads
+    # as created at DateTime.MinValue (a cast of $null to [datetime] throws). $null when the processes cannot be
+    # listed. Never throws.
+    try {
+        return @(Get-CimInstance -ClassName Win32_Process -ErrorAction Stop | ForEach-Object {
+                $created = [datetime]::MinValue
+                if ($null -ne $_.CreationDate) { $created = [datetime]$_.CreationDate }
+                [pscustomobject]@{ Key = ([string][int]$_.ProcessId + '|' + [string]$created.Ticks)
+                    Id = [int]$_.ProcessId; ParentId = [int]$_.ParentProcessId; Created = $created }
+            })
+    } catch { return $null }
+}
+
+function Get-DoctorProcessTreeKeys {
+    # The process $RootId and every process it started, transitively (ParentProcessId), from a Get-DoctorProcessKeys
+    # list: their keys, the root's first. A "child" created before its parent is a reused parent pid's, not a child,
+    # and is left out. @() when the root is not in the list.
+    param($All, [int] $RootId)
+    $byParent = @{}
+    foreach ($p in @($All)) {
+        if (-not $byParent.ContainsKey($p.ParentId)) { $byParent[$p.ParentId] = New-Object System.Collections.Generic.List[object] }
+        $byParent[$p.ParentId].Add($p)
+    }
+    $root = @(@($All) | Where-Object { $_.Id -eq $RootId }) | Select-Object -First 1
+    if ($null -eq $root) { return @() }
+    $keys = New-Object System.Collections.Generic.List[string]
+    $seen = New-Object 'System.Collections.Generic.HashSet[string]'
+    $queue = New-Object System.Collections.Generic.Queue[object]
+    $queue.Enqueue($root)
+    while ($queue.Count -gt 0) {
+        $n = $queue.Dequeue()
+        if (-not $seen.Add($n.Key)) { continue }
+        $keys.Add($n.Key)
+        if ($byParent.ContainsKey($n.Id)) {
+            foreach ($c in $byParent[$n.Id]) { if ($c.Id -ne $n.Id -and $c.Created -ge $n.Created) { $queue.Enqueue($c) } }
+        }
+    }
+    return $keys.ToArray()
+}
+
 function Stop-DoctorProcessTree {
     # Stop a process the doctor started AND its descendants, on either host (dispatch 000326, item B; A2's
     # census, FU2 review R6). Process.Kill($true) -- the tree kill -- exists only on .NET Core 3.0+; under
@@ -1759,48 +1801,74 @@ function Stop-DoctorProcessTree {
     # `taskkill /T /F` on Windows (the error preference relaxed, because 5.1 turns a native command's
     # stderr into a terminating error under Stop), and a plain Kill() last -- the fallback
     # tests/ScanHarness.Common.ps1's Stop-SvProcessTree carries. Returns @{ Stopped; Detail }: Stopped
-    # when the process has exited within 5 s; Detail is '' when the tree stop worked, else what failed,
+    # when the process has exited within 5 s; Detail is '' when the whole tree stopped, else what failed,
     # so the caller reports it instead of swallowing it. Never throws.
-    # DECIDED BY OUTCOME, NOT BY TASKKILL'S EXIT STATUS (the leg's review, R1): a process that has already
-    # exited is stopped, with nothing to report -- as Kill($true) returns quietly for one on .NET Core,
-    # while taskkill finds no such process and exits non-zero; and a non-zero taskkill is a failure only
-    # when the process is still running after it (taskkill exits non-zero when a member of the tree had
-    # already gone, too).
+    # DECIDED BY WHAT STILL RUNS (the leg's review, R1 and S1). Where the tree kill exists, any exception it
+    # throws is a failure -- it returns quietly for a process that has already exited, and throws when it
+    # could not stop every process in the tree, even after the root is gone. Under .NET Framework, a process
+    # that has already exited is left alone (taskkill would only say "not found"); otherwise the tree is
+    # listed first (Win32_Process), and taskkill's run is a failure when any process of that tree -- the
+    # root or one it started -- still runs 2 s after it, whatever taskkill's exit status (non-zero for a
+    # member that had already gone, too), each survivor named.
     param([Parameter(Mandatory = $true)][System.Diagnostics.Process] $Process)
     $problems = New-Object System.Collections.Generic.List[string]
-    $treeStopped = $false
-    $treeProblem = ''
-    try { $Process.Kill($true); $treeStopped = $true } catch { $treeProblem = 'Kill($true): ' + [string]$_.Exception.Message }
-    if (-not $treeStopped) {
+    $hasTreeKill = $null -ne [System.Diagnostics.Process].GetMethod('Kill', [type[]]@([bool]))
+    if ($hasTreeKill) {
+        try { $Process.Kill($true) } catch {
+            $e = $_.Exception
+            if ($e -is [System.Management.Automation.MethodInvocationException] -and $null -ne $e.InnerException) { $e = $e.InnerException }
+            $problems.Add('Kill($true): ' + [string]$e.Message)
+        }
+    } elseif (Test-OnWindows) {
         $gone = $false
         try { $gone = $Process.HasExited } catch { $gone = $false }
-        if ($gone) { $treeStopped = $true }   # nothing to stop, and a dead root's tree cannot be walked
-    }
-    if (-not $treeStopped -and (Test-OnWindows)) {
-        $prevEap = $ErrorActionPreference
-        $ErrorActionPreference = 'Continue'
-        try {
-            $tkOut = @(& taskkill.exe /PID $Process.Id /T /F 2>&1)
-            $tkExit = $LASTEXITCODE
-            if ($tkExit -eq 0) { $treeStopped = $true } else {
-                $after = $false
-                try { $after = $Process.WaitForExit(2000) } catch { $after = $false }
-                if ($after) { $treeStopped = $true } else {
-                    $problems.Add('taskkill /T /F exited ' + [string]$tkExit + ': ' + ((@($tkOut) | ForEach-Object { [string]$_ }) -join ' ').Trim())
+        if (-not $gone) {
+            $before = @()
+            $all = Get-DoctorProcessKeys
+            if ($null -ne $all) { $before = @(Get-DoctorProcessTreeKeys -All $all -RootId $Process.Id) }
+            $tkOut = @(); $tkExit = $null; $tkError = ''
+            $prevEap = $ErrorActionPreference
+            $ErrorActionPreference = 'Continue'
+            try {
+                $tkOut = @(& taskkill.exe /PID $Process.Id /T /F 2>&1)
+                $tkExit = $LASTEXITCODE
+            } catch {
+                $tkError = [string]$_.Exception.Message
+            } finally { $ErrorActionPreference = $prevEap }
+            $survivors = @()
+            if ($before.Count -gt 0) {
+                $sw = [System.Diagnostics.Stopwatch]::StartNew()
+                while ($true) {
+                    $now = Get-DoctorProcessKeys
+                    if ($null -eq $now) { $survivors = @(); break }
+                    $live = @($now | ForEach-Object { $_.Key })
+                    $survivors = @($before | Where-Object { $live -contains $_ })
+                    if ($survivors.Count -eq 0 -or $sw.ElapsedMilliseconds -ge 2000) { break }
+                    Start-Sleep -Milliseconds 200
+                }
+            } else {
+                # The tree could not be listed: the root alone decides.
+                $rootGone = $false
+                try { $rootGone = $Process.WaitForExit(2000) } catch { $rootGone = $false }
+                if (-not $rootGone) { $survivors = @([string]$Process.Id + '|?') }
+            }
+            if ($tkError -ne '' -or $survivors.Count -gt 0) {
+                $tkText = $(if ($tkError -ne '') { 'taskkill /T /F: ' + $tkError } else {
+                        'taskkill /T /F exited ' + [string]$tkExit + ': ' + ((@($tkOut) | ForEach-Object { [string]$_ }) -join ' ').Trim() })
+                $problems.Add($tkText)
+                foreach ($s in $survivors) {
+                    $sid = ($s -split '\|')[0]
+                    if ($sid -eq [string]$Process.Id) { $problems.Add('pid ' + $sid + ' was still running after it') }
+                    else { $problems.Add('pid ' + $sid + ', in the tree of pid ' + [string]$Process.Id + ', was still running after it') }
                 }
             }
-        } catch {
-            $problems.Add('taskkill /T /F: ' + [string]$_.Exception.Message)
-        } finally { $ErrorActionPreference = $prevEap }
+        }
     }
-    if (-not $treeStopped -and $treeProblem -ne '') { $problems.Insert(0, $treeProblem) }
     try { if (-not $Process.HasExited) { $Process.Kill() } } catch { $problems.Add('Kill(): ' + [string]$_.Exception.Message) }
     $stopped = $false
     try { $stopped = $Process.WaitForExit(5000) } catch { $stopped = $false }
     if (-not $stopped) { $problems.Add('pid ' + [string]$Process.Id + ' was still running 5 s later') }
-    $detail = ''
-    if (-not $treeStopped -or -not $stopped) { $detail = ($problems.ToArray() -join '; ') }
-    return [pscustomobject]@{ Stopped = $stopped; Detail = $detail }
+    return [pscustomobject]@{ Stopped = $stopped; Detail = ($problems.ToArray() -join '; ') }
 }
 
 function Get-DoctorNativeServeObservation {

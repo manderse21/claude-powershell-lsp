@@ -413,7 +413,8 @@ Describe 'FU5 shutdown-ack fallback: with the pipe unreachable, SessionEnd keeps
     It 'FU5-r1: a record whose PSES pid cannot be read as a process id -- the verified daemon it names is not stopped, as before; the record stays, and the log says the reap cannot read it either' {
         # Review R4 of this leg. Before, the cast threw ahead of any kill and the hook ended in its
         # fail-safe line; the daemon was never stopped, and that is unchanged -- only the log is. The
-        # SessionStart reap stops at such a record (review R6), so the line does not promise it.
+        # SessionStart reap cannot read such a record either -- it logs it and skips it (dispatch 000326, item C; it used to
+        # stop there, review R6) -- so the line does not promise it.
         $case = New-SeFallbackCase -Tag 'badpid'
         $daemon = Start-SeSleeper -Root $case.Root -Name 'pses-daemon.ps1'
         try {

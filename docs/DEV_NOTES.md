@@ -31,7 +31,7 @@ child host, so:
   `$null` for exactly this reason; mirror that when a function may return zero items.
 - **BOM-tolerant stdin.** Hook stdin may arrive with or without a BOM; the framing code
   tolerates both. Do not assume a clean UTF-8 stream.
-- **`Process.Kill($true)` does not exist on .NET Framework** (dispatch 000326, REL3-B): under 5.1 the call throws a MethodException, and a bare `catch` around it stops nothing. Stop a tree with `Kill($true)`, else `taskkill /T /F`, else `Kill()` (`Stop-DoctorProcessTree`, `Stop-ScanProcessTree`), and report a stop that fails -- judged by whether the process still runs, not by taskkill's exit status, which is non-zero for a process already gone; dispatch 000326's record holds the census of every `Kill($true)` under `scripts/`.
+- **`Process.Kill($true)` does not exist on .NET Framework** (dispatch 000326, REL3-B): under 5.1 the call throws a MethodException, and a bare `catch` around it stops nothing. Stop a tree with `Kill($true)`, else `taskkill /T /F`, else `Kill()` (`Stop-DoctorProcessTree`, `Stop-ScanProcessTree`), and report a stop that fails -- judged by what still runs (the process and every process it started, listed before the stop), not by taskkill's exit status, which is non-zero for a process already gone, and on .NET Core by any exception the tree kill throws; dispatch 000326's record holds the census of every `Kill($true)` under `scripts/`.
 - **`Get-Content` without `-Encoding` reads a BOM-less file in the ANSI code page on 5.1** (dispatch 000326, REL3-E): read every file the plugin writes as UTF-8 with `-Encoding UTF8` (`[System.IO.File]::ReadAllText(path)` is UTF-8 on both hosts already); dispatch 000326's record holds the census of every read under `scripts/`.
 
 ## Never write to stdout on the daemon/LSP path
@@ -163,7 +163,8 @@ From dispatch 000316 (ER4); each is guarded through real processes on both Windo
   that budget, so an unanswered shutdown may be cut off before the hook logs it. Either way the
   session record stays, which is the point -- and where the hook runs long enough to reach it (under
   Claude Code it usually does not, below), the unreachable-pipe fallback keeps the record too unless
-  it stopped a verified process, and logs why (dispatch 000318).
+  it stopped a verified process -- and, since dispatch 000326, whenever the kill of a verified daemon
+  failed -- and logs why (dispatch 000318).
 - **The SessionEnd budget, measured (dispatch 000318; Windows, headless; Claude Code 2.1.332, 2.1.263, 2.1.261):** counted from the start of the bash that runs it, a plugin's SessionEnd hook is killed at 1.9 to 2.4 s whether its manifest declares no `timeout`, 5 or 10 (with `--plugin-dir`; no `timeout` or 5 when installed), while a `timeout` declared in settings is honoured for that hook alone (5: killed at 5.3 to 5.5 s on all three clients; 10: at 10.3 s, on 2.1.332, one trial); the hook's first line runs 0.8 to 1.7 s after that start (pwsh itself takes 0.7 to 1.5 s), so the shipped `session-end.ps1`, run as the plugin's hook on 2.1.332, was cut in all 9 trials -- with a stand-in on the pipe it sent the shutdown in 3 of 6, and with nobody there it was cut inside the 1.5 s connect wait or before its first line in all 3, so its fallback never ran.
 - **Testing a stdin-fed hook from Windows PowerShell 5.1:** give the child no window of its own (no
   `CreateNoWindow`) and set `[Console]::InputEncoding` to UTF-8 without a BOM around the launch.

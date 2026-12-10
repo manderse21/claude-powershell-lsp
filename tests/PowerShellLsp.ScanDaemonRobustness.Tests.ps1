@@ -828,6 +828,13 @@ Describe 'An aliased scan root in either direction: the walk from the path as gi
         $script:RgRootOnlyRepo = Join-Path $t2 'rootonly/repo'
         $script:RgRootOnlyLink = Join-Path $script:RgRootOnlyRepo 'lnk'
         New-RgLink -Link $script:RgRootOnlyLink -Target (Join-Path $t2 'rootonly/outside/dir')
+        # both directions, roots only (the leg's review, round 2, S4): bothroots/outer/lnk leads into another repository's
+        # src, which holds the one settings file both walks reach; each walk finds a repository root the other does not.
+        $t3 = New-RbTree @{ 'bothroots/outer/.git/' = ''; 'bothroots/other/repo/.git/' = ''; 'bothroots/other/repo/src/PSScriptAnalyzerSettings.psd1' = '@{ }'; 'bothroots/other/repo/src/a.ps1' = 'gci' }
+        $script:RgBothOuter = Join-Path $t3 'bothroots/outer'
+        $script:RgBothOther = Join-Path $t3 'bothroots/other/repo'
+        $script:RgBothLink = Join-Path $script:RgBothOuter 'lnk'
+        New-RgLink -Link $script:RgBothLink -Target (Join-Path $script:RgBothOther 'src')
     }
     AfterAll {
         foreach ($j in @($script:RgJunctions)) { try { if ($script:RbOnWindows) { [System.IO.Directory]::Delete($j) } else { Remove-Item -LiteralPath $j -Force } } catch { } }
@@ -863,6 +870,20 @@ Describe 'An aliased scan root in either direction: the walk from the path as gi
         [string]$a.GivenOnly | Should -BeExactly ('the repository root ' + [System.IO.Path]::GetFullPath($script:RgRootOnlyRepo))
         (Get-ScanRootAliasWarning -Alias $a) | Should -Match ([regex]::Escape(', and the settings walk from the scan root as given finds the repository root ' +
                 [System.IO.Path]::GetFullPath($script:RgRootOnlyRepo) + ', which the walk from its final path does not, so what governed this scan may not govern these files where the file system holds them.'))
+    }
+
+    It 'REL3-G: each walk finding a repository root the other does not, and both one settings file -- aliased both ways, and the warning hedges' {
+        # The leg's review, round 2, S4: the definite ending ("did not govern") is for a final walk that found a settings file
+        # the other did not; here both reach the same one, so the ending is "may not govern".
+        $a = Get-ScanRootAlias -Root $script:RgBothLink
+        $a.Aliased | Should -BeTrue -Because ('final ' + $a.Final)
+        [string]$a.Found | Should -BeExactly ('the repository root ' + [System.IO.Path]::GetFullPath($script:RgBothOther))
+        [bool]$a.FoundSettings | Should -BeFalse
+        [string]$a.GivenOnly | Should -BeExactly ('the repository root ' + [System.IO.Path]::GetFullPath($script:RgBothOuter))
+        $w = Get-ScanRootAliasWarning -Alias $a
+        $w | Should -Match ([regex]::Escape(', while the settings walk from the scan root as given finds the repository root ' + [System.IO.Path]::GetFullPath($script:RgBothOuter) +
+                ', which the walk from its final path does not, so what governed this scan may not govern these files where the file system holds them.'))
+        $w | Should -Not -Match 'did not govern this scan'
     }
 
     It 'REL3-G control: the final paths themselves, and a link inside a repository onto its own src (both walks agree), are not aliased' {
@@ -949,6 +970,7 @@ Describe 'An aliased scan root in either direction: the walk from the path as gi
             $script:RgDRootLink = Join-Path $t 'rev-root/repo/a/lnk'
             New-RgLink -Link $script:RgDRootLink -Target (Join-Path $t 'rev-root/repo/b')
             $script:RgDInDecoy = Join-Path $t 'rev-in-repo/repo/a/PSScriptAnalyzerSettings.psd1'
+            $script:RgDRootDecoy = Join-Path $t 'rev-root/repo/a/PSScriptAnalyzerSettings.psd1'
             function Invoke-RgScan([string]$Target, [string]$Policy = '', [string]$Mode = '') {
                 $out = Join-Path $TestDrive ('g-' + [guid]::NewGuid().ToString('N').Substring(0, 8) + '.sarif')
                 $a = @('-NoLogo', '-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', (Join-Path $script:RbScripts 'lsp-scan.ps1'), $Target, '-Format', 'sarif', '-OutputPath', $out, '-PsHost', $script:RgPsHost)
@@ -1018,6 +1040,13 @@ Describe 'An aliased scan root in either direction: the walk from the path as gi
             $script:RgRootM.Policy.certification | Should -BeExactly 'not-certified'
             @($script:RgRootM.Policy.reasons) | Should -Contain 'policy-scan-root-aliased'
             $script:RgRootM.Err | Should -Match 'the settings walk from there finds the settings file '
+        }
+
+        It 'REL3-G: there the walks disagree both ways, and the warning names both -- the settings file each finds -- with the definite ending' {
+            # The leg's review, round 2, S4: the both-directions sentence on a real tree. At the base the warning names only
+            # what the final walk finds.
+            $script:RgRootM.Err | Should -Match ([regex]::Escape(', while the settings walk from the scan root as given finds the settings file ' +
+                    [System.IO.Path]::GetFullPath($script:RgDRootDecoy) + ', which the walk from its final path does not, so the settings that govern the repository did not govern this scan.'))
         }
     }
 }

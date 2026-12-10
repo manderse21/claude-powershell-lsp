@@ -466,12 +466,12 @@ function Get-ScanRootAlias {
     # refuses it too: REL2's option (a), adopted. When the final path is the given one, or both walks find the same, the root
     # is not aliased and nothing changes. A final path that cannot be read is ALIASED too, with Unreadable set: whether a
     # link leads elsewhere is then unknown (the charter's pre-authorized fork). Returns
-    # @{ Aliased; Unreadable; Given; Final; Found; GivenOnly; Detail }: Found names what only the final walk found, GivenOnly
-    # what only the walk from the root as given found. Never throws.
+    # @{ Aliased; Unreadable; Given; Final; Found; FoundSettings; GivenOnly; Detail }: Found names what only the final walk
+    # found (FoundSettings: a settings file among it), GivenOnly what only the walk from the root as given found. Never throws.
     param([string]$Root = '', [string]$Target = '')
     $given = $Root
     try { $given = [System.IO.Path]::GetFullPath($Root) } catch { $given = $Root }
-    $out = [pscustomobject]@{ Aliased = $false; Unreadable = $false; Given = $given; Final = ''; Found = ''; GivenOnly = ''; Detail = '' }
+    $out = [pscustomobject]@{ Aliased = $false; Unreadable = $false; Given = $given; Final = ''; Found = ''; FoundSettings = $false; GivenOnly = ''; Detail = '' }
     if ([string]::IsNullOrWhiteSpace($Root)) { return $out }
     $probe = $given
     $isFile = $false
@@ -500,6 +500,7 @@ function Get-ScanRootAlias {
     }
     if ([string]$fromFinal.Settings -ne '' -and -not (Test-ScanSamePlace -A $fromFinal.Settings -B $fromGiven.Settings)) {
         $found.Add('the settings file ' + [string]$fromFinal.Settings)
+        $out.FoundSettings = $true
     }
     # The reverse direction (ruling REL3-R4): what the walk from the root as given finds and the walk from its final path
     # does not.
@@ -523,7 +524,9 @@ function Get-ScanRootAliasWarning {
     # 000325, ruling REL2-R4; dispatch 000326, ruling REL3-R4): a managed scan is also NOT CERTIFIED
     # (policy-scan-root-aliased); an unmanaged scan proceeds as before. Names both paths and what each walk found that the
     # other does not -- or, when the final path could not be read, the path and why. With only the direction REL2 refused,
-    # the words are exactly REL2's.
+    # the words are exactly REL2's. Otherwise the ending is definite ("did not govern") only when the final walk found a
+    # settings file the other did not (FoundSettings); else it is hedged ("may not govern"): when only repository roots
+    # differ, both walks can reach one settings file (the leg's review, R3 and S4).
     param($Alias)
     if ([bool]$Alias.Unreadable) {
         return ('lsp-scan: warning: the final path of the scan root ' + [string]$Alias.Given + ' could not be read (' + [string]$Alias.Detail +
@@ -542,10 +545,12 @@ function Get-ScanRootAliasWarning {
         $text += $(if ([string]::IsNullOrEmpty($found)) { ', and' } else { ', while' })
         $text += ' the settings walk from the scan root as given finds ' + $givenOnly + ', which the walk from its final path does not'
     }
-    if (-not [string]::IsNullOrEmpty($found)) {
+    # An alias object without FoundSettings (one built by hand) reads a non-empty Found as naming a settings file.
+    $foundSettings = -not [string]::IsNullOrEmpty($found)
+    if ($null -ne $Alias.PSObject.Properties['FoundSettings']) { $foundSettings = [bool]$Alias.FoundSettings }
+    if (-not [string]::IsNullOrEmpty($found) -and ([string]::IsNullOrEmpty($givenOnly) -or $foundSettings)) {
         $text += ', so the settings that govern the repository did not govern this scan.'
     } else {
-        # Hedged (the leg's review, R3): when only a repository root differs, both walks can reach one settings file.
         $text += ', so what governed this scan may not govern these files where the file system holds them.'
     }
     return ($text + ' Scan the final path. See docs/repository-scanning.md.')
