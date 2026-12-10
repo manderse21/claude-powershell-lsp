@@ -905,6 +905,15 @@ Describe 'The doctor stops a probe driver it gave up on, with what it started (d
         [string]$script:R3bStopOfExited.Detail | Should -BeExactly '' -Because 'a process that had already exited was not a failed stop, on either host'
     }
 
+    It 'REL3-B: on Windows the doctor''s process listing is bounded -- Get-CimInstance gets an operation timeout, and a listing that times out reads as no listing (a unit of a function new in this leg; Get-CimInstance mocked; the leg''s review, Y1)' -Skip:(-not $script:OnWindows) {
+        # The leg's review, round 8, Y1: the listing before the stop took about 5 s on the leg's host and had no bound, so a
+        # wedged WMI service would have held the doctor before anything was stopped.
+        Mock Get-CimInstance -ParameterFilter { $ClassName -eq 'Win32_Process' } { throw 'simulated by the REL3-B test: the WMI operation timed out' }
+        $r = Get-DoctorProcessKeys
+        ($null -eq $r) | Should -BeTrue -Because 'a listing that fails or times out is no listing'
+        Should -Invoke Get-CimInstance -Times 1 -Exactly -ParameterFilter { $ClassName -eq 'Win32_Process' -and $OperationTimeoutSec -ge 1 -and $OperationTimeoutSec -le 30 }
+    }
+
     It 'REL3-B: on Windows PowerShell 5.1 a process of the listed tree that taskkill left running -- a child, its root stopped -- is named (a unit of a function new in this leg; taskkill.exe mocked to stop only the root)' -Skip:($PSVersionTable.PSEdition -ne 'Desktop') {
         # The leg's review, round 2, S1: deciding by the root alone hid a child the stop left running -- measured at 6f67762
         # with this mock: Detail '' with the child alive (evidence/review/red-head2-B-powershell.txt). The mock stops only the

@@ -1754,9 +1754,10 @@ function Get-DoctorProcessKeys {
     # Every running process on Windows as Win32_Process records it, keyed '<pid>|<creation time ticks>' so a pid
     # reused by another process never matches; ParentProcessId alongside. A process with no creation time reads
     # as created at DateTime.MinValue (a cast of $null to [datetime] throws). $null when the processes cannot be
-    # listed. Never throws.
+    # listed -- also when WMI does not answer within 10 s: one listing takes seconds on a busy host, and a wedged
+    # WMI service must not hold the doctor's stop (the leg's review, Y1). Never throws.
     try {
-        return @(Get-CimInstance -ClassName Win32_Process -ErrorAction Stop | ForEach-Object {
+        return @(Get-CimInstance -ClassName Win32_Process -OperationTimeoutSec 10 -ErrorAction Stop | ForEach-Object {
                 $created = [datetime]::MinValue
                 if ($null -ne $_.CreationDate) { $created = [datetime]$_.CreationDate }
                 [pscustomobject]@{ Key = ([string][int]$_.ProcessId + '|' + [string]$created.Ticks)
@@ -1815,9 +1816,11 @@ function Stop-DoctorProcessTree {
     # THE STOP (the charter's item B; the leg's review, U2 and W2): on .NET Framework the fallback
     # tests/ScanHarness.Common.ps1's Stop-SvProcessTree carries, `taskkill /T /F` (the error preference
     # relaxed: 5.1 turns a native command's stderr into a terminating error under Stop); where the runtime has
-    # the tree kill, that, as at the base -- an exception from it is reported, not retried with taskkill as
+    # the tree kill, that, the base's call -- an exception from it is reported, not retried with taskkill as
     # Stop-SvProcessTree would; then, on every path, a plain Kill() of the process if it still runs. A process
-    # that has already exited is left alone.
+    # that has already exited is left alone. On Windows the stop runs after the tree is listed (below), so it
+    # comes a few seconds later than the base's on a busy host, never more than the listing's 10 s bound (the
+    # leg's review, Y1).
     # THE JUDGMENT is by what still runs -- not by the stop's exit status, nor by a process that ends by itself
     # while the tree goes (the leg's review, R1, S1, T2, U1). On Windows the tree is listed first
     # (Win32_Process: every process the root started, transitively, keyed by pid and creation time, a "child"
