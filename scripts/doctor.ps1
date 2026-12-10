@@ -154,7 +154,7 @@ function Test-DoctorPwsh {
     }
     if ($Version -lt $floor) {
         return (New-DoctorResult -Status fail -Component $component `
-                -Detail ('found pwsh ' + $Version.ToString() + ', below the supported PowerShell 7 floor of 7.4.6 that README states: the pinned PSScriptAnalyzer 1.25.0 refuses to load below it, so its installer fails in every session (README: Platform support).') `
+                -Detail ('found pwsh ' + $Version.ToString() + ', below the supported PowerShell 7 floor of 7.4.6 that README states: the pinned PSScriptAnalyzer 1.25.0 refuses to load below it, so its installer, run under that pwsh, fails in every session (README: Platform support).') `
                 -Remediation 'Update PowerShell 7 to 7.4.6 or later: "winget upgrade Microsoft.PowerShell" or https://aka.ms/powershell (README: Prerequisites).')
     }
     return (New-DoctorResult -Status pass -Component $component `
@@ -1798,10 +1798,12 @@ function Stop-DoctorProcessTree {
     # Windows PowerShell 5.1 (.NET Framework) the call throws a MethodException, and the doctor's old
     # `try { $p.Kill($true) } catch { }` swallowed it and stopped nothing, so a probe driver past the
     # doctor's wait outlived it with everything it had started.
-    # THE STOP is the fallback tests/ScanHarness.Common.ps1's Stop-SvProcessTree carries (the charter's item B;
-    # the leg's review, U2): the runtime's tree kill where it exists, else `taskkill /T /F` on Windows (the
-    # error preference relaxed: 5.1 turns a native command's stderr into a terminating error under Stop), and
-    # a plain Kill() of the process last. A process that has already exited is left alone.
+    # THE STOP (the charter's item B; the leg's review, U2 and W2): on .NET Framework the fallback
+    # tests/ScanHarness.Common.ps1's Stop-SvProcessTree carries, `taskkill /T /F` (the error preference
+    # relaxed: 5.1 turns a native command's stderr into a terminating error under Stop); where the runtime has
+    # the tree kill, that, as at the base -- an exception from it is reported, not retried with taskkill as
+    # Stop-SvProcessTree would; then, on every path, a plain Kill() of the process if it still runs. A process
+    # that has already exited is left alone.
     # THE JUDGMENT is by what still runs -- not by the stop's exit status, nor by a process that ends by itself
     # while the tree goes (the leg's review, R1, S1, T2, U1). On Windows the tree is listed first
     # (Win32_Process: every process the root started, transitively, keyed by pid and creation time, a "child"
@@ -1810,6 +1812,8 @@ function Stop-DoctorProcessTree {
     # reported as not confirmed, with what an earlier listing still showed.
     # Where the tree cannot be listed, or off Windows, an exception from the tree kill is a failure (the only
     # sign it left something running), and taskkill is judged by whether the root still runs 2 s after it.
+    # NOT JUDGED (the leg's review, W3, recorded): a process the tree starts after the listing. Both tree stops
+    # enumerate at stop time, so it is stopped with the tree, but if its stop fails it is not named.
     # Returns @{ Stopped; Failed; Detail }: Stopped when the process has exited within 5 s; Failed when a
     # process of the tree is known to have outlived the stop, or the tree kill failed where nothing could be
     # listed; Detail '' when the whole tree stopped, else what failed or could not be confirmed, which the
@@ -1948,9 +1952,11 @@ function Get-DoctorNativeServeObservation {
         $null = $p.StandardOutput.ReadToEndAsync()
         $null = $p.StandardError.ReadToEndAsync()
         if (-not $p.WaitForExit($InitTimeoutMs + 30000)) {
-            # The driver and everything it started, on either host; a stop that fails is reported, not
-            # swallowed (dispatch 000326, item B), and one that could not be confirmed is called that, not
-            # failed (the leg's review, U4).
+            # The driver and everything it started, on either host; a stop that fails is reported in the
+            # probe's error, not swallowed (dispatch 000326, item B), and one that could not be confirmed is
+            # called that, not failed (the leg's review, U4). That error is the one returned only when the driver
+            # left no result file; a driver that wrote its result and then hung is read from that file, as at
+            # the base (the leg's review, W4, recorded).
             $stop = Stop-DoctorProcessTree -Process $p
             $err = 'the probe subprocess timed out'
             if (-not [string]::IsNullOrWhiteSpace([string]$stop.Detail)) {

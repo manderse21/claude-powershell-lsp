@@ -924,6 +924,8 @@ Describe 'An aliased scan root in either direction: the walk from the path as gi
         [string]$table['policy-scan-root-aliased'].Stage | Should -BeExactly 'certification'
         [string]$table['policy-scan-root-aliased'].Meaning | Should -Match 'disagree in either direction'
         @($table.Keys | Where-Object { ([string]$_) -match 'alias' }) | Should -Be @('policy-scan-root-aliased')
+        # No code at all is added (the leg's review, round 6, W6): the table holds 27 codes, as at the base (4ab8250).
+        @($table.Keys).Count | Should -Be 27 -Because 'ruling REL3-R4 adds no reason code'
     }
 
     Context 'through the real daemon on this host' {

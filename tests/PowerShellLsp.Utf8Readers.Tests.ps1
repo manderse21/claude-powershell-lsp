@@ -173,5 +173,15 @@ Describe 'Plugin-written UTF-8 logs read as UTF-8 on both hosts (dispatch 000326
         $line = '{"ruleId":' + (ConvertTo-ReJsonString $script:ReRuleId) + ',"cleared":1,"stillPresent":0,"pluginVersion":"1.35.0"}'
         $lp = Write-ReUtf8File -Name 'bom-lifecycle.jsonl' -Lines @($line) -Bom
         (Test-ReSame ([string]@((Read-LifecycleLog -LogPaths @($lp)).ByRule.Keys)[0]) $script:ReRuleId) | Should -BeTrue
+        # The other two readers too (the leg's review, round 6, W6): every one of the six reads the BOM file as written.
+        $annLine = '{"hash":"rel3e0002","ruleId":"PSAvoidUsingCmdletAliases","verdict":"false-positive","rationale":' +
+            (ConvertTo-ReJsonString $script:ReRationale) + ',"ts":"2026-12-10T00:00:00.0000000Z"}'
+        $ann = Write-ReUtf8File -Name 'bom-annotations.jsonl' -Lines @($annLine) -Bom
+        $map = Read-DogfoodAnnotations -AnnotationsPath $ann
+        $map.ContainsKey('rel3e0002') | Should -BeTrue
+        (Test-ReSame ([string]$map['rel3e0002'].rationale) $script:ReRationale) | Should -BeTrue
+        $blank = Write-ReUtf8File -Name 'bom-blank.jsonl' -Lines @(([string][char]0x3000) + ([string][char]0x3000)) -Bom
+        (& $script:ReModule { param($p) Test-DogfoodLogNonEmpty -LogPath $p } $blank) | Should -BeFalse -Because 'its only line is white space'
+        (& $script:ReModule { param($p) Test-DogfoodLogNonEmpty -LogPath $p } $log) | Should -BeTrue -Because 'the capture line is text'
     }
 }
