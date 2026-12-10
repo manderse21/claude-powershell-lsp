@@ -1792,40 +1792,86 @@ function Get-DoctorProcessTreeKeys {
     return $keys.ToArray()
 }
 
+function Test-DoctorProcessKeyLive {
+    # $true when the process a Get-DoctorProcessKeys key names -- that pid, created at that time -- still runs;
+    # $false when it does not; $null when that cannot be read. Never throws.
+    param([string] $Key)
+    $parts = $Key -split '\|'
+    $rows = @()
+    try { $rows = @(Get-CimInstance -ClassName Win32_Process -Filter ('ProcessId = ' + [int]$parts[0]) -ErrorAction Stop) } catch { return $null }
+    foreach ($r in $rows) {
+        $created = [datetime]::MinValue
+        if ($null -ne $r.CreationDate) { $created = [datetime]$r.CreationDate }
+        if ([string]$created.Ticks -eq $parts[1]) { return $true }
+    }
+    return $false
+}
+
 function Stop-DoctorProcessTree {
-    # Stop a process the doctor started AND its descendants, on either host (dispatch 000326, item B; A2's
-    # census, FU2 review R6). Process.Kill($true) -- the tree kill -- exists only on .NET Core 3.0+; under
+    # Stop a process the doctor started AND every process it started, on either host (dispatch 000326, item B;
+    # A2's census, FU2 review R6). Process.Kill($true) -- the tree kill -- exists only on .NET Core 3.0+; under
     # Windows PowerShell 5.1 (.NET Framework) the call throws a MethodException, and the doctor's old
     # `try { $p.Kill($true) } catch { }` swallowed it and stopped nothing, so a probe driver past the
-    # doctor's wait outlived it with everything it had started. So: the tree kill where it exists, else
-    # `taskkill /T /F` on Windows (the error preference relaxed, because 5.1 turns a native command's
-    # stderr into a terminating error under Stop), and a plain Kill() last -- the fallback
-    # tests/ScanHarness.Common.ps1's Stop-SvProcessTree carries. Returns @{ Stopped; Detail }: Stopped
-    # when the process has exited within 5 s; Detail is '' when the whole tree stopped, else what failed,
-    # so the caller reports it instead of swallowing it. Never throws.
-    # DECIDED BY WHAT STILL RUNS (the leg's review, R1 and S1). Where the tree kill exists, any exception it
-    # throws is a failure -- it returns quietly for a process that has already exited, and throws when it
-    # could not stop every process in the tree, even after the root is gone. Under .NET Framework, a process
-    # that has already exited is left alone (taskkill would only say "not found"); otherwise the tree is
-    # listed first (Win32_Process), and taskkill's run is a failure when any process of that tree -- the
-    # root or one it started -- still runs 2 s after it, whatever taskkill's exit status (non-zero for a
-    # member that had already gone, too), each survivor named.
+    # doctor's wait outlived it with everything it had started. Returns @{ Stopped; Detail }: Stopped when
+    # the process has exited within 5 s; Detail is '' when the whole tree stopped, else what failed, so the
+    # caller reports it instead of swallowing it. Never throws. A process that has already exited is left
+    # alone, with nothing to report.
+    # ON WINDOWS, ON BOTH HOSTS (the leg's review, R1, S1, T1 to T3): the tree is listed (Win32_Process:
+    # every process the root started, transitively, each keyed by pid and creation time, a "child" older than
+    # its parent left out as a reused pid's) and exactly those processes are stopped -- the root first, so it
+    # starts nothing more -- each confirmed by pid AND creation time just before. taskkill /T is not used
+    # then: it may match children by parent pid alone, and a pid the root reused would take another
+    # program's orphans with it. Then the stop is judged by what of the listed tree still runs 2 s later,
+    # each survivor named; a tree that cannot be listed again is reported as not confirmed.
+    # ELSEWHERE, OR WHEN THE TREE CANNOT BE LISTED: the tree kill where it exists (any exception it throws
+    # is a failure; it is quiet for a process that has already exited), else `taskkill /T /F` on Windows --
+    # the fallback tests/ScanHarness.Common.ps1's Stop-SvProcessTree carries, with the error preference
+    # relaxed (5.1 turns a native command's stderr into a terminating error under Stop) -- judged by
+    # whether the root still runs 2 s after it. A plain Kill() of the root last, on every path.
     param([Parameter(Mandatory = $true)][System.Diagnostics.Process] $Process)
     $problems = New-Object System.Collections.Generic.List[string]
-    $hasTreeKill = $null -ne [System.Diagnostics.Process].GetMethod('Kill', [type[]]@([bool]))
-    if ($hasTreeKill) {
-        try { $Process.Kill($true) } catch {
-            $e = $_.Exception
-            if ($e -is [System.Management.Automation.MethodInvocationException] -and $null -ne $e.InnerException) { $e = $e.InnerException }
-            $problems.Add('Kill($true): ' + [string]$e.Message)
-        }
-    } elseif (Test-OnWindows) {
-        $gone = $false
-        try { $gone = $Process.HasExited } catch { $gone = $false }
-        if (-not $gone) {
-            $before = @()
+    $gone = $false
+    try { $gone = $Process.HasExited } catch { $gone = $false }
+    if (-not $gone) {
+        $keys = @()
+        if (Test-OnWindows) {
             $all = Get-DoctorProcessKeys
-            if ($null -ne $all) { $before = @(Get-DoctorProcessTreeKeys -All $all -RootId $Process.Id) }
+            if ($null -ne $all) { $keys = @(Get-DoctorProcessTreeKeys -All $all -RootId $Process.Id) }
+        }
+        if ($keys.Count -gt 0) {
+            foreach ($k in $keys) {
+                if ((Test-DoctorProcessKeyLive -Key $k) -ne $true) { continue }   # gone, or unreadable: judged below
+                $kid = [int](($k -split '\|')[0])
+                try { Stop-Process -Id $kid -Force -ErrorAction Stop } catch {
+                    $problems.Add('stopping pid ' + [string]$kid + ' failed: ' + [string]$_.Exception.Message)
+                }
+            }
+            $survivors = $null
+            $sw = [System.Diagnostics.Stopwatch]::StartNew()
+            while ($true) {
+                $now = Get-DoctorProcessKeys
+                if ($null -eq $now) { break }
+                $liveKeys = @($now | ForEach-Object { $_.Key })
+                $survivors = @($keys | Where-Object { $liveKeys -contains $_ })
+                if ($survivors.Count -eq 0 -or $sw.ElapsedMilliseconds -ge 2000) { break }
+                Start-Sleep -Milliseconds 200
+            }
+            if ($null -eq $survivors) {
+                $problems.Add('the process tree of pid ' + [string]$Process.Id + ' could not be listed again to confirm it stopped')
+            } else {
+                foreach ($s in $survivors) {
+                    $sid = ($s -split '\|')[0]
+                    if ($sid -eq [string]$Process.Id) { $problems.Add('pid ' + $sid + ' was still running after it was stopped') }
+                    else { $problems.Add('pid ' + $sid + ', in the tree of pid ' + [string]$Process.Id + ', was still running after it was stopped') }
+                }
+            }
+        } elseif ($null -ne [System.Diagnostics.Process].GetMethod('Kill', [type[]]@([bool]))) {
+            try { $Process.Kill($true) } catch {
+                $e = $_.Exception
+                if ($e -is [System.Management.Automation.MethodInvocationException] -and $null -ne $e.InnerException) { $e = $e.InnerException }
+                $problems.Add('Kill($true): ' + [string]$e.Message)
+            }
+        } elseif (Test-OnWindows) {
             $tkOut = @(); $tkExit = $null; $tkError = ''
             $prevEap = $ErrorActionPreference
             $ErrorActionPreference = 'Continue'
@@ -1835,32 +1881,12 @@ function Stop-DoctorProcessTree {
             } catch {
                 $tkError = [string]$_.Exception.Message
             } finally { $ErrorActionPreference = $prevEap }
-            $survivors = @()
-            if ($before.Count -gt 0) {
-                $sw = [System.Diagnostics.Stopwatch]::StartNew()
-                while ($true) {
-                    $now = Get-DoctorProcessKeys
-                    if ($null -eq $now) { $survivors = @(); break }
-                    $live = @($now | ForEach-Object { $_.Key })
-                    $survivors = @($before | Where-Object { $live -contains $_ })
-                    if ($survivors.Count -eq 0 -or $sw.ElapsedMilliseconds -ge 2000) { break }
-                    Start-Sleep -Milliseconds 200
-                }
-            } else {
-                # The tree could not be listed: the root alone decides.
-                $rootGone = $false
-                try { $rootGone = $Process.WaitForExit(2000) } catch { $rootGone = $false }
-                if (-not $rootGone) { $survivors = @([string]$Process.Id + '|?') }
-            }
-            if ($tkError -ne '' -or $survivors.Count -gt 0) {
-                $tkText = $(if ($tkError -ne '') { 'taskkill /T /F: ' + $tkError } else {
-                        'taskkill /T /F exited ' + [string]$tkExit + ': ' + ((@($tkOut) | ForEach-Object { [string]$_ }) -join ' ').Trim() })
-                $problems.Add($tkText)
-                foreach ($s in $survivors) {
-                    $sid = ($s -split '\|')[0]
-                    if ($sid -eq [string]$Process.Id) { $problems.Add('pid ' + $sid + ' was still running after it') }
-                    else { $problems.Add('pid ' + $sid + ', in the tree of pid ' + [string]$Process.Id + ', was still running after it') }
-                }
+            $rootGone = $false
+            try { $rootGone = $Process.WaitForExit(2000) } catch { $rootGone = $false }
+            if ($tkError -ne '') { $problems.Add('taskkill /T /F: ' + $tkError) }
+            if (-not $rootGone) {
+                if ($tkError -eq '') { $problems.Add('taskkill /T /F exited ' + [string]$tkExit + ': ' + ((@($tkOut) | ForEach-Object { [string]$_ }) -join ' ').Trim()) }
+                $problems.Add('pid ' + [string]$Process.Id + ' was still running after it')
             }
         }
     }

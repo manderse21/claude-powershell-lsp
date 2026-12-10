@@ -877,7 +877,9 @@ Describe 'An aliased scan root in either direction: the walk from the path as gi
         # the other did not; here both reach the same one, so the ending is "may not govern".
         $a = Get-ScanRootAlias -Root $script:RgBothLink
         $a.Aliased | Should -BeTrue -Because ('final ' + $a.Final)
-        [string]$a.Found | Should -BeExactly ('the repository root ' + [System.IO.Path]::GetFullPath($script:RgBothOther))
+        # Found comes from the walk from the FINAL path, so it is read off $a.Final (the leg's review, round 3, T6): a TEMP
+        # reached through a link, or spelled otherwise than on disk, would differ from the lexical path.
+        [string]$a.Found | Should -BeExactly ('the repository root ' + (Split-Path -Parent ([string]$a.Final)))
         [bool]$a.FoundSettings | Should -BeFalse
         [string]$a.GivenOnly | Should -BeExactly ('the repository root ' + [System.IO.Path]::GetFullPath($script:RgBothOuter))
         $w = Get-ScanRootAliasWarning -Alias $a

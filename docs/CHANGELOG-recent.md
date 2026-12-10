@@ -68,9 +68,11 @@ initialize result"), its detail naming what came. A result whose capabilities ob
 driver no longer throws reading it (it recorded the exception as its error and skipped its graceful teardown).
 **Process stops.** `Get-DoctorNativeServeObservation` stopped a probe driver past its wait with `Process.Kill($true)`,
 which does not exist on .NET Framework: under Windows PowerShell 5.1 the call threw, was swallowed, and the driver and
-what it had started kept running. `Stop-DoctorProcessTree` now stops the tree on either host -- `Kill($true)`, else
-`taskkill /T /F`, else `Kill()` -- and a stop that fails, judged by what of the tree still runs afterwards, is named in
-check 7's detail with each process it left running, instead of swallowed. Of the
+what it had started kept running. `Stop-DoctorProcessTree` now stops the tree on either host: on Windows it lists the
+tree (Win32_Process, each process keyed by pid and creation time) and stops exactly those processes, then names in
+check 7's detail each one still running 2 s later -- or says the tree could not be listed again to confirm it; where
+the tree cannot be listed, or off Windows, the runtime's `Kill($true)`, else `taskkill /T /F`, judged by the error it
+reports and whether the driver still runs; `Kill()` last. A failed stop is no longer swallowed. Of the
 `Kill($true)` calls under `scripts/`, that was the one a .NET Framework host reaches without a fallback (the census is
 in the dispatch record). **The SessionStart reap** (`Invoke-Reap`) held its whole loop in one try, so the first session
 record whose pid or psesPid could not be read as a process id ended it, and every record after it -- other sessions'
