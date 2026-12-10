@@ -545,7 +545,8 @@ function Get-ScanRootAliasWarning {
     if (-not [string]::IsNullOrEmpty($found)) {
         $text += ', so the settings that govern the repository did not govern this scan.'
     } else {
-        $text += ', so what governed this scan does not govern these files where the file system holds them.'
+        # Hedged (the leg's review, R3): when only a repository root differs, both walks can reach one settings file.
+        $text += ', so what governed this scan may not govern these files where the file system holds them.'
     }
     return ($text + ' Scan the final path. See docs/repository-scanning.md.')
 }

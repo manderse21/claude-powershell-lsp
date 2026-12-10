@@ -31,7 +31,7 @@ child host, so:
   `$null` for exactly this reason; mirror that when a function may return zero items.
 - **BOM-tolerant stdin.** Hook stdin may arrive with or without a BOM; the framing code
   tolerates both. Do not assume a clean UTF-8 stream.
-- **`Process.Kill($true)` does not exist on .NET Framework** (dispatch 000326, REL3-B): under 5.1 the call throws a MethodException, and a bare `catch` around it stops nothing. Stop a tree with `Kill($true)`, else `taskkill /T /F`, else `Kill()` (`Stop-DoctorProcessTree`, `Stop-ScanProcessTree`), and report a stop that fails; dispatch 000326's record holds the census of every `Kill($true)` under `scripts/`.
+- **`Process.Kill($true)` does not exist on .NET Framework** (dispatch 000326, REL3-B): under 5.1 the call throws a MethodException, and a bare `catch` around it stops nothing. Stop a tree with `Kill($true)`, else `taskkill /T /F`, else `Kill()` (`Stop-DoctorProcessTree`, `Stop-ScanProcessTree`), and report a stop that fails -- judged by whether the process still runs, not by taskkill's exit status, which is non-zero for a process already gone; dispatch 000326's record holds the census of every `Kill($true)` under `scripts/`.
 - **`Get-Content` without `-Encoding` reads a BOM-less file in the ANSI code page on 5.1** (dispatch 000326, REL3-E): read every file the plugin writes as UTF-8 with `-Encoding UTF8` (`[System.IO.File]::ReadAllText(path)` is UTF-8 on both hosts already); dispatch 000326's record holds the census of every read under `scripts/`.
 
 ## Never write to stdout on the daemon/LSP path

@@ -232,8 +232,9 @@ to the repository root, or, where no repository root lies at or above the scan r
 re-surfaced from every analyzed file, whatever its name holds
 ([configuration](configuration.md#prohibitedsuppressions----forbidding-a-suppression-enforced-two-ways-dispatch-000294)); and
 -- since dispatch 000325 -- that the scan root is not one whose final path leads the settings walk to a repository root or
-a settings file the path as given does not, and that the settings file PSES was handed is the file the daemon resolved,
-whatever its path holds ([below](#a-scan-root-reached-through-a-link-and-a-settings-path-read-as-a-wildcard-owner-rulings-rel2-r4-and-rel2-r5)). What
+a settings file the path as given does not (and -- since dispatch 000326 -- nor one whose path as given leads it to a
+repository root or a settings file its final path does not), and that the settings file PSES was handed is the file the
+daemon resolved, whatever its path holds ([below](#a-scan-root-reached-through-a-link-and-a-settings-path-read-as-a-wildcard-owner-rulings-rel2-r4-and-rel2-r5)). What
 the merged settings do for a required rule is this: it is named in `IncludeRules` when the merged file has one -- by the name
 PSScriptAnalyzer matches, the bare `Measure-Name` for a custom rule written `Module\Measure-Name` in
 `RequiredRules` (dispatch 000307, review finding B1b-OOB2-R02); it is taken out of a repository's
@@ -385,14 +386,14 @@ naming why. When both walks find the same -- a plain root, a link inside the rep
 mapped or substituted onto the repository root -- nothing changes. **The reverse is refused too** (owner ruling
 REL3-R4, dispatch 000326): when the walk from the path as given finds a repository root or a settings file that the walk
 from the final path does not -- a link inside a repository, from below a directory's settings file to a directory that
-settings file does not govern, or a link inside a repository to a directory outside any repository -- the scan was
-governed by what does not govern the files where the file system holds them, and before this a managed scan certified
+settings file does not govern, or a link inside a repository to a directory outside any repository -- what governed the
+scan may not govern the files where the file system holds them: before this, a managed scan of either link certified
 with that settings file's rules (measured on both hosts by dispatch 000325's independent review, finding R1). Every scan
 now says so on stderr, naming what the walk from the path as given finds (`..., and the settings walk from the scan root
-as given finds ..., which the walk from its final path does not, so what governed this scan does not govern these files
+as given finds ..., which the walk from its final path does not, so what governed this scan may not govern these files
 where the file system holds them.`), a managed scan is NOT CERTIFIED with the same reason code,
-`policy-scan-root-aliased`, and an unmanaged scan proceeds as before. When the walks disagree both ways, the warning
-names both. Scan the final path. On
+`policy-scan-root-aliased`, and an unmanaged scan proceeds as before -- also when only a repository root differs and both
+walks reach the same settings file. When the walks disagree both ways, the warning names both. Scan the final path. On
 Windows the final path is read with `GetFinalPathNameByHandleW`, compiled once per scan (the first call took 0.4 to 0.8 s
 under either PowerShell in five fresh processes each on the measuring laptop, longer under load, and later calls a few
 milliseconds); on Linux and macOS each symbolic link on the way is followed, so macOS's `/var`, a link to `/private/var`,

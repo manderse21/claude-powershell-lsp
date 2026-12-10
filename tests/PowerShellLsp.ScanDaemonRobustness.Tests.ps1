@@ -822,6 +822,12 @@ Describe 'An aliased scan root in either direction: the walk from the path as gi
         $script:RgAgreeRepo = Join-Path $t 'agree/repo'
         $script:RgAgreeLink = Join-Path $script:RgAgreeRepo 'inner'
         New-RgLink -Link $script:RgAgreeLink -Target (Join-Path $script:RgAgreeRepo 'src')
+        # only a repository root differs (the leg's review, R3): rootonly/repo/lnk leads to rootonly/outside/dir, outside any
+        # repository, which holds its own settings file -- both walks reach that one file, only the walk as given finds a root.
+        $t2 = New-RbTree @{ 'rootonly/repo/.git/' = ''; 'rootonly/outside/dir/PSScriptAnalyzerSettings.psd1' = '@{ }'; 'rootonly/outside/dir/a.ps1' = 'gci' }
+        $script:RgRootOnlyRepo = Join-Path $t2 'rootonly/repo'
+        $script:RgRootOnlyLink = Join-Path $script:RgRootOnlyRepo 'lnk'
+        New-RgLink -Link $script:RgRootOnlyLink -Target (Join-Path $t2 'rootonly/outside/dir')
     }
     AfterAll {
         foreach ($j in @($script:RgJunctions)) { try { if ($script:RbOnWindows) { [System.IO.Directory]::Delete($j) } else { Remove-Item -LiteralPath $j -Force } } catch { } }
@@ -848,6 +854,17 @@ Describe 'An aliased scan root in either direction: the walk from the path as gi
         [string]$a.GivenOnly | Should -Match '^the settings file '
     }
 
+    It 'REL3-G: a link from inside a repository to a folder outside any that holds its own settings file -- only the repository root differs: aliased, naming the root alone, and the warning hedges' {
+        # Both walks reach the one settings file (through the link, and where it lies), so GivenOnly names only the root and
+        # Found is empty; the warning's consequence is "may not govern" (the leg's review, R3).
+        $a = Get-ScanRootAlias -Root $script:RgRootOnlyLink
+        $a.Aliased | Should -BeTrue -Because ('final ' + $a.Final)
+        [string]$a.Found | Should -BeExactly ''
+        [string]$a.GivenOnly | Should -BeExactly ('the repository root ' + [System.IO.Path]::GetFullPath($script:RgRootOnlyRepo))
+        (Get-ScanRootAliasWarning -Alias $a) | Should -Match ([regex]::Escape(', and the settings walk from the scan root as given finds the repository root ' +
+                [System.IO.Path]::GetFullPath($script:RgRootOnlyRepo) + ', which the walk from its final path does not, so what governed this scan may not govern these files where the file system holds them.'))
+    }
+
     It 'REL3-G control: the final paths themselves, and a link inside a repository onto its own src (both walks agree), are not aliased' {
         (Get-ScanRootAlias -Root (Join-Path $script:RgInRepo 'b')).Aliased | Should -BeFalse
         (Get-ScanRootAlias -Root $script:RgOutPlain).Aliased | Should -BeFalse
@@ -861,7 +878,7 @@ Describe 'An aliased scan root in either direction: the walk from the path as gi
                 Found = ''; GivenOnly = 'the settings file X:\repo\a\PSScriptAnalyzerSettings.psd1'; Detail = '' })
         $reverse | Should -BeExactly ('lsp-scan: warning: the scan root X:\repo\a\lnk is reached through a junction, a symbolic link or a substituted or mapped drive;' +
             ' its final path is X:\repo\b, and the settings walk from the scan root as given finds the settings file X:\repo\a\PSScriptAnalyzerSettings.psd1,' +
-            ' which the walk from its final path does not, so what governed this scan does not govern these files where the file system holds them.' +
+            ' which the walk from its final path does not, so what governed this scan may not govern these files where the file system holds them.' +
             ' Scan the final path. See docs/repository-scanning.md.')
         $both = Get-ScanRootAliasWarning -Alias ([pscustomobject]@{ Aliased = $true; Unreadable = $false; Given = 'X:\repo\a\lnk'; Final = 'X:\repo\b'
                 Found = 'the settings file X:\repo\PSScriptAnalyzerSettings.psd1'; GivenOnly = 'the settings file X:\repo\a\PSScriptAnalyzerSettings.psd1'; Detail = '' })

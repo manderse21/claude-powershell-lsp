@@ -1761,18 +1761,33 @@ function Stop-DoctorProcessTree {
     # tests/ScanHarness.Common.ps1's Stop-SvProcessTree carries. Returns @{ Stopped; Detail }: Stopped
     # when the process has exited within 5 s; Detail is '' when the tree stop worked, else what failed,
     # so the caller reports it instead of swallowing it. Never throws.
+    # DECIDED BY OUTCOME, NOT BY TASKKILL'S EXIT STATUS (the leg's review, R1): a process that has already
+    # exited is stopped, with nothing to report -- as Kill($true) returns quietly for one on .NET Core,
+    # while taskkill finds no such process and exits non-zero; and a non-zero taskkill is a failure only
+    # when the process is still running after it (taskkill exits non-zero when a member of the tree had
+    # already gone, too).
     param([Parameter(Mandatory = $true)][System.Diagnostics.Process] $Process)
     $problems = New-Object System.Collections.Generic.List[string]
     $treeStopped = $false
     $treeProblem = ''
     try { $Process.Kill($true); $treeStopped = $true } catch { $treeProblem = 'Kill($true): ' + [string]$_.Exception.Message }
+    if (-not $treeStopped) {
+        $gone = $false
+        try { $gone = $Process.HasExited } catch { $gone = $false }
+        if ($gone) { $treeStopped = $true }   # nothing to stop, and a dead root's tree cannot be walked
+    }
     if (-not $treeStopped -and (Test-OnWindows)) {
         $prevEap = $ErrorActionPreference
         $ErrorActionPreference = 'Continue'
         try {
             $tkOut = @(& taskkill.exe /PID $Process.Id /T /F 2>&1)
-            if ($LASTEXITCODE -eq 0) { $treeStopped = $true } else {
-                $problems.Add('taskkill /T /F exited ' + [string]$LASTEXITCODE + ': ' + ((@($tkOut) | ForEach-Object { [string]$_ }) -join ' ').Trim())
+            $tkExit = $LASTEXITCODE
+            if ($tkExit -eq 0) { $treeStopped = $true } else {
+                $after = $false
+                try { $after = $Process.WaitForExit(2000) } catch { $after = $false }
+                if ($after) { $treeStopped = $true } else {
+                    $problems.Add('taskkill /T /F exited ' + [string]$tkExit + ': ' + ((@($tkOut) | ForEach-Object { [string]$_ }) -join ' ').Trim())
+                }
             }
         } catch {
             $problems.Add('taskkill /T /F: ' + [string]$_.Exception.Message)

@@ -3333,16 +3333,22 @@ Describe 'Preflight doctor -- per-check status decisions (dispatch 000036)' {
                 $r.Remediation | Should -Match 'winget upgrade Microsoft\.PowerShell'
             }
         }
-        It 'REL3-F control: the floor changes no other row -- absent, older than 7 and undeterminable read as before' {
-            # Passes at the base and at the head: the rows the floor does not touch keep their status and words.
+        It 'REL3-F control: the floor changes no other row -- absent, older than 7 and undeterminable keep their status and detail' {
+            # Passes at the base and at the head: the rows the floor does not touch keep their status and detail. (The
+            # undeterminable row's fix now names the floor: the next test.)
             $absent = Test-DoctorPwsh -Found $false -Version $null
             $absent.Status | Should -BeExactly 'fail'
             $absent.Detail | Should -BeExactly 'pwsh was not found on PATH; the plugin hooks launch under pwsh and cannot start without it.'
             $old = Test-DoctorPwsh -Found $true -Version ([version]'6.2.4')
             $old.Status | Should -BeExactly 'fail'
             $old.Detail | Should -BeExactly 'found pwsh 6.2.4 but PowerShell 7+ is required for the hooks (Windows PowerShell 5.1 alone cannot launch them).'
-            (Test-DoctorPwsh -Found $true -Version $null).Status | Should -BeExactly 'unknown'
-            @('pass', 'fail', 'unknown') | Should -Contain ([string](Test-DoctorPwsh -Found $true -Version ([version]'7.4.5')).Status) -Because 'no new status word'
+            $unknown = Test-DoctorPwsh -Found $true -Version $null
+            $unknown.Status | Should -BeExactly 'unknown'
+            $unknown.Detail | Should -BeExactly 'pwsh is on PATH but its version could not be determined.'
+        }
+        It 'REL3-F: the undeterminable row''s fix names the 7.4.6 floor (it said "PowerShell 7 or newer")' {
+            (Test-DoctorPwsh -Found $true -Version $null).Remediation |
+                Should -BeExactly 'Confirm with "pwsh -v" that it reports PowerShell 7.4.6 or newer.'
         }
         It 'FAIL when pwsh is absent (the hooks cannot launch)' {
             $r = Test-DoctorPwsh -Found $false -Version $null

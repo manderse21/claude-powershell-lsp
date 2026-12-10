@@ -48,18 +48,19 @@ A pin bump that changes observable diagnostics behavior ships as a MINOR; a pure
 security/patch re-pin with no behavior change ships as a PATCH.
 
 ## [Unreleased]
-PATCH: **The doctor holds PowerShell 7 to the 7.4.6 floor and reads an answer to initialize without an initialize
+MINOR: **The doctor holds PowerShell 7 to the 7.4.6 floor and reads an answer to initialize without an initialize
 result as UNKNOWN; it stops a probe driver it gave up on under Windows PowerShell 5.1 too; the SessionStart reap
 survives a session record it cannot read; SessionEnd keeps the record of a daemon it could not stop; the plugin reads
 its own UTF-8 logs as UTF-8 on Windows PowerShell 5.1; a managed scan refuses a scan root whose two settings walks
-disagree in either direction** (dispatch 000326, leg REL3; owner rulings REL3-R1 to REL3-R4). Classified PATCH by the
-Versioning rules above: each change corrects a behaviour to what the documentation or an owner ruling already states,
-and no knob, status token, CLI flag, doctor check number, exit code or reason code is added. **Doctor check 1**
-(`Test-DoctorPwsh`) passed any PowerShell 7, while README states 7.4.6 or later: the pinned PSScriptAnalyzer 1.25.0
-refuses to load below it, so its installer fails in every session there. A PowerShell 7 below 7.4.6 now reads FAIL --
-the check's existing failing status -- naming the floor, with `winget upgrade Microsoft.PowerShell` as its fix
-(REL3-R2); 7.4.6 and later pass as before, and a pwsh below 7, a missing pwsh and an undeterminable version read as
-before. **Check 7** (`-ProbeNativeServe`): `scripts/probe-native-serve.ps1` counted any id-1 response that was not an
+disagree in either direction** (dispatch 000326, leg REL3; owner rulings REL3-R1 to REL3-R4). Classified MINOR, as
+every earlier entry that added a managed-scan refusal: a managed scan that certified now exits `4`, and the doctor now
+fails a host it passed; no knob, status token, CLI flag, doctor check number, exit code or reason code is added.
+**Doctor check 1** (`Test-DoctorPwsh`) passed any PowerShell 7, while README states 7.4.6 or later: the pinned
+PSScriptAnalyzer 1.25.0 refuses to load below it, so its installer fails in every session there. A PowerShell 7 below
+7.4.6 now reads FAIL -- the check's existing failing status -- naming the floor, with `winget upgrade
+Microsoft.PowerShell` as its fix (REL3-R2); 7.4.6 and later pass as before, and a pwsh below 7, a missing pwsh and an
+undeterminable version keep their status and detail (the last one's fix now names 7.4.6). **Check 7**
+(`-ProbeNativeServe`): `scripts/probe-native-serve.ps1` counted any id-1 response that was not an
 error as a received initialize, so one with neither a result nor an error, a null result, or a result without
 capabilities read PASS "still GATED" (dispatch 000317's review, R2). A response is now received only when its result is
 an object carrying a capabilities object; any other answer takes check 7's existing UNKNOWN row ("did not return an
