@@ -1806,7 +1806,8 @@ function Stop-DoctorProcessTree {
     # while the tree goes (the leg's review, R1, S1, T2, U1). On Windows the tree is listed first
     # (Win32_Process: every process the root started, transitively, keyed by pid and creation time, a "child"
     # older than its parent left out as a reused pid's); every process of it still running 2 s after the stop
-    # is named, after the stop's own error; a tree that cannot be listed again is reported as not confirmed.
+    # is named, after the stop's own error; when a later listing fails before that is known, the stop is
+    # reported as not confirmed, with what an earlier listing still showed.
     # Where the tree cannot be listed, or off Windows, an exception from the tree kill is a failure (the only
     # sign it left something running), and taskkill is judged by whether the root still runs 2 s after it.
     # Returns @{ Stopped; Failed; Detail }: Stopped when the process has exited within 5 s; Failed when a
@@ -1845,17 +1846,29 @@ function Stop-DoctorProcessTree {
         }
         if ($before.Count -gt 0) {
             $survivors = $null
+            $listFailed = $false
+            $seenMs = 0
             $sw = [System.Diagnostics.Stopwatch]::StartNew()
             while ($true) {
                 $now = Get-DoctorProcessKeys
-                if ($null -eq $now) { break }
+                if ($null -eq $now) { $listFailed = $true; break }
                 $live = @($now | ForEach-Object { $_.Key })
                 $survivors = @($before | Where-Object { $live -contains $_ })
+                $seenMs = [int]$sw.ElapsedMilliseconds
                 if ($survivors.Count -eq 0 -or $sw.ElapsedMilliseconds -ge 2000) { break }
                 Start-Sleep -Milliseconds 200
             }
-            if ($null -eq $survivors) {
+            if ($listFailed) {
+                # A listing failed before the outcome was known: not confirmed either way (the leg's review, T2
+                # and V1) -- what an earlier listing still showed is named, as seen then, not as a failure.
                 if ($stopError -ne '') { $unconfirmed.Add($stopError) }
+                if ($null -ne $survivors) {
+                    foreach ($s in $survivors) {
+                        $sid = ($s -split '\|')[0]
+                        if ($sid -eq [string]$Process.Id) { $unconfirmed.Add('pid ' + $sid + ' was still running ' + [string]$seenMs + ' ms after it') }
+                        else { $unconfirmed.Add('pid ' + $sid + ', in the tree of pid ' + [string]$Process.Id + ', was still running ' + [string]$seenMs + ' ms after it') }
+                    }
+                }
                 $unconfirmed.Add('the process tree of pid ' + [string]$Process.Id + ' could not be listed again to confirm it stopped')
             } elseif ($survivors.Count -gt 0) {
                 if ($stopError -ne '') { $failures.Add($stopError) }
