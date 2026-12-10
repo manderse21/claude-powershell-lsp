@@ -55,10 +55,10 @@ what it had started kept running. `Stop-DoctorProcessTree` now stops the tree on
 test harness's `Stop-SvProcessTree` carries -- `Kill($true)` where the runtime has it, else `taskkill /T /F`, then
 `Kill()` -- and judges the stop by what still runs: on Windows it lists the tree first (Win32_Process, each process
 keyed by pid and creation time, within 30 s) and names in check 7's detail each process of it still running 2 s after
-the stop, with the stop's own error, or says the stop was not confirmed when the tree could not be listed again -- or
-at all, keeping a `taskkill` error, since only the root could then be judged; elsewhere an exception from
-`Kill($true)` is named. Where the tree could be listed, a failed stop is no longer swallowed, and a `taskkill` error
-for a process that ended by itself is not one. Of the
+the stop, with the stop's own error, or says the stop was not confirmed when the tree could not be listed again; when
+it could not be listed at all, only the root is judged, and the stop of the rest of the tree reads as not confirmed,
+with any `taskkill` error kept; elsewhere an exception from `Kill($true)` is named. A failed stop is no longer
+swallowed, and a `taskkill` error for a process of a listed tree that ended by itself is not one. Of the
 `Kill($true)` calls under `scripts/`, that was the one a .NET Framework host reaches without a fallback (the census is
 in the dispatch record). **The SessionStart reap** (`Invoke-Reap`) held its whole loop in one try, so the first session
 record whose pid or psesPid could not be read as a process id ended it, and every record after it -- other sessions'

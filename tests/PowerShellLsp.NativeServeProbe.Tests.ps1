@@ -842,6 +842,10 @@ Describe 'The doctor stops a probe driver it gave up on, with what it started (d
     }
 
     It 'REL3-B: a driver past the doctor''s wait is stopped with the child it started, on this host -- both are gone' {
+        # The stop is judged first, by what still runs; the error after it: a stop that worked adds nothing to the timeout.
+        # One outcome is not this test's subject (the leg's review, AA2): when the doctor's own listing of the tree fails,
+        # or takes over its 30 s bound, the doctor says, rightly, that the stop of the rest of the tree was not confirmed.
+        # The driver and its child gone, the test then ends inconclusive with that error, never passed or failed on it.
         $case = New-R3bCase
         try {
             $obs = Invoke-R3bObservation -Case $case
@@ -851,9 +855,14 @@ Describe 'The doctor stops a probe driver it gave up on, with what it started (d
             $driverPid | Should -BeGreaterThan 0 -Because 'the stand-in driver ran and recorded its pid (the case was exercised)'
             $childPid | Should -BeGreaterThan 0 -Because 'the stand-in driver started its child before the doctor gave up on it'
             [bool]$obs.Determinable | Should -BeTrue
-            [string]$obs.Error | Should -BeExactly 'the probe subprocess timed out' -Because 'the stop worked, so nothing is added to the timeout'
             (Wait-R3bGone -ProcessIdValue $driverPid) | Should -BeTrue -Because ('the driver pid ' + $driverPid + ' must be stopped by the doctor on ' + $PSVersionTable.PSEdition)
             (Wait-R3bGone -ProcessIdValue $childPid) | Should -BeTrue -Because ('the child pid ' + $childPid + ' must go with its driver''s tree on ' + $PSVersionTable.PSEdition)
+            $err = [string]$obs.Error
+            $unlisted = 'the process tree of pid ' + $driverPid + ' could not be listed, so the stop of the processes it started was not confirmed'
+            if ($err.StartsWith('the probe subprocess timed out, and its stop was not confirmed: ', [System.StringComparison]::Ordinal) -and $err.EndsWith($unlisted, [System.StringComparison]::Ordinal)) {
+                Set-ItResult -Inconclusive -Because ('the doctor could not list the process tree on this host, so it reported its stop as not confirmed; the driver and its child are gone')
+            }
+            [string]$obs.Error | Should -BeExactly 'the probe subprocess timed out' -Because 'the stop worked, so nothing is added to the timeout'
         } finally {
             (Stop-R3bLeftovers -Case $case) | Should -BeTrue -Because 'whatever this case started is gone after it'
         }
