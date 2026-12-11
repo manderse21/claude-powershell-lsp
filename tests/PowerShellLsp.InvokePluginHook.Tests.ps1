@@ -43,8 +43,10 @@
 # one-definition arm would fail LOUDLY (it would count two), not pass silently.
 #
 # The behavioural tests shell out (the helper exists to start child processes). Windows
-# PowerShell 5.1 has no Process.Kill(bool), so the helper's kill is a caught no-op there; the
-# at-the-cap child is therefore written to exit ON ITS OWN a few seconds later on every host.
+# PowerShell 5.1 has no Process.Kill(bool), so until dispatch 000327 the helper's kill was a
+# caught no-op there; the at-the-cap child of the exit-code case is therefore written to exit ON
+# ITS OWN a few seconds later on every host, and cannot outlive the test even with that defect put
+# back. The case after it holds the stop itself to account: a child that never exits must be gone.
 #
 # ASCII-only (Windows PowerShell 5.1 reads a UTF-8-without-BOM file through Windows-1252).
 
@@ -325,14 +327,35 @@ Describe 'Invoke-PluginHook -- the exit-code contract every caller now shares (d
     }
 
     It 'a child still running at the cap reads $null -- never an earlier call''s code' {
-        # The child exits ON ITS OWN a few seconds after the cap, so it cannot outlive the test on
-        # a host where the helper's kill is a no-op (Windows PowerShell 5.1: no Process.Kill(bool)).
+        # The child exits ON ITS OWN a few seconds after the cap, so it cannot outlive the test even on
+        # a host where the helper's kill is a no-op (Windows PowerShell 5.1 before dispatch 000327).
         $child = New-IHChild -Name 'sleeper.ps1' -Lines @('Start-Sleep -Seconds 6', 'exit 3')
         $script:LastHookExit = 0   # as if an earlier call had succeeded
         $out = Invoke-PluginHook -ScriptPath $child -StdinJson '{}' -ExtraArgs @() -CapMs 1500 -DataRoot $TestDrive
         $out | Should -BeExactly ''
         ($null -eq $script:LastHookExit) | Should -BeTrue -Because 'a killed child has no exit code, and an earlier call''s 0 must not survive'
         $script:PslsHookOutcome.Reason | Should -Be 'killed-at-cap'
+    }
+
+    It 'a child that never exits is stopped at the cap on every host -- it does not outlive the case (dispatch 000327)' {
+        # Windows PowerShell 5.1 has no Process.Kill(bool): the bare Kill($true) this helper stopped its child with was a
+        # caught no-op there, and a child that never exits ran on after the case (RED there at the base). This child
+        # never exits, and records its pid first, written whole; the cap leaves a cold start time to get that far.
+        $pidFile = Join-Path $TestDrive 'never-exits.pid'
+        $child = New-IHChild -Name 'never-exits.ps1' -Lines @(
+            ('[System.IO.File]::WriteAllText(''' + $pidFile + '.part'', [string]$PID)'),
+            ('Move-Item -LiteralPath ''' + $pidFile + '.part'' -Destination ''' + $pidFile + ''' -Force'),
+            '$ev = New-Object System.Threading.ManualResetEventSlim($false)',
+            '[void]$ev.Wait()')
+        $out = Invoke-PluginHook -ScriptPath $child -StdinJson '{}' -ExtraArgs @() -CapMs 5000 -DataRoot $TestDrive
+        $out | Should -BeExactly ''
+        $script:PslsHookOutcome.Reason | Should -Be 'killed-at-cap'
+        Test-Path -LiteralPath $pidFile | Should -BeTrue -Because 'the child must have started and recorded its pid, or this case judges nothing'
+        $childPid = [int]([System.IO.File]::ReadAllText($pidFile).Trim())
+        $childPid | Should -BeGreaterThan 0
+        $alive = Get-Process -Id $childPid -ErrorAction SilentlyContinue
+        if ($null -ne $alive) { try { $alive.Kill() } catch { } }   # leave nothing behind, then fail
+        $alive | Should -BeNullOrEmpty -Because ('the child the helper killed at its cap (pid ' + $childPid + ') must not outlive the case')
     }
 
     It 'ExtraArgs and ExtraEnv reach the child -- the parameters the warm-start copy could not pass' {
