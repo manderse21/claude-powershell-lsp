@@ -812,6 +812,33 @@ function New-PluginHookOutcome {
     return $o
 }
 
+# --- Stop-PslsChildTree: a spawner's stop of a child it gave up on, on either host (dispatch 000327) ---
+# Four of the suite's spawners -- the four that dispatch's charter names: Invoke-PluginHook below, Invoke-HiHook
+# (PowerShellLsp.HookInstrumentation.Tests.ps1), and Invoke-CaptureU and Invoke-CaptureC
+# (PowerShellLsp.Integration.Tests.ps1) -- stopped a child they gave up on at their cap with
+# `try { $p.Kill($true) } catch { }`; docs/DEV_NOTES.md names the others that still do. Process.Kill(bool), the tree kill, exists only on
+# .NET Core 3.0 and later: on Windows PowerShell 5.1 the call throws a MethodException, the catch swallowed it,
+# and the child ran on. Each run of the HookInstrumentation file left three never-exits.ps1 children behind on
+# 5.1 that way (dispatch 000321), holding the run's output pipes open. This is the fallback
+# tests/ScanHarness.Common.ps1's Stop-SvProcessTree carries -- Kill($true) where the runtime has it, else
+# taskkill /T /F on Windows, then a single-process Kill() -- and then it waits for the child to exit, so the
+# spawner can tell whether a child it started survived. Returns $true once the child has exited.
+# Requires Test-OnWindows (scripts/lib/lsp-common.ps1), which every caller already has.
+function Stop-PslsChildTree {
+    param([Parameter(Mandatory = $true)][System.Diagnostics.Process]$Process, [int]$WaitMs = 15000)
+    $treeKilled = $false
+    try { $Process.Kill($true); $treeKilled = $true } catch { }
+    if (-not $treeKilled -and (Test-OnWindows)) {
+        # A native command's stderr becomes an error record that a Stop preference turns into a throw on
+        # Windows PowerShell 5.1; the stop must not depend on the caller's preference.
+        $prev = $ErrorActionPreference
+        $ErrorActionPreference = 'Continue'
+        try { & taskkill.exe /PID $Process.Id /T /F *> $null } catch { } finally { $ErrorActionPreference = $prev }
+    }
+    try { if (-not $Process.HasExited) { $Process.Kill() } } catch { }
+    try { return [bool]$Process.WaitForExit($WaitMs) } catch { return $false }
+}
+
 # --- Invoke-PluginHook, the ONE definition (000289 added it; 000292 collapsed onto it) ---
 # WHY THERE IS ONLY ONE. This helper used to be defined TEN more times inside
 # PowerShellLsp.Integration.Tests.ps1, once per Describe's BeforeAll. MEASURED by the parser at
@@ -862,8 +889,13 @@ function Invoke-PluginHook {
     # empty return can be told apart from a cap overrun. Return values are unchanged.
     $swHook = [System.Diagnostics.Stopwatch]::StartNew()
     if (-not $p.WaitForExit($CapMs)) {
-        try { $p.Kill($true) } catch { }
-        $script:PslsHookOutcome = New-PluginHookOutcome -Reason 'killed-at-cap' -CapMs $CapMs -ElapsedMs ([int]$swHook.ElapsedMilliseconds) -ScriptPath $ScriptPath -DataRoot $DataRoot
+        # The child's tree, stopped on either host -- and no child this helper started may outlive the case
+        # (dispatch 000327): on Windows PowerShell 5.1 the bare Kill($true) this replaced stopped nothing. The elapsed
+        # time is read first: it is the wait's, and the stop (taskkill on 5.1) can take a second or more.
+        $elapsedAtCap = [int]$swHook.ElapsedMilliseconds
+        $gone = Stop-PslsChildTree -Process $p
+        $script:PslsHookOutcome = New-PluginHookOutcome -Reason 'killed-at-cap' -CapMs $CapMs -ElapsedMs $elapsedAtCap -ScriptPath $ScriptPath -DataRoot $DataRoot
+        if (-not $gone) { throw ('Invoke-PluginHook: the child it killed at its ' + $CapMs + ' ms cap (pid ' + $p.Id + ') still runs after its tree was stopped: ' + $ScriptPath) }
         return ''
     }
     $script:LastHookExit = $p.ExitCode   # only a child that exited on its own has a code; a kill leaves $null

@@ -61,6 +61,13 @@ BeforeAll {
     # deterministically rather than probabilistically. Without it a short cap also has to cover a cold
     # pwsh start, which takes as long as the host's load makes it. The tail itself is the same either
     # way. $hangMs only bounds a child that hangs, and reaching it throws.
+    #
+    # EVERY CHILD IT STARTS IS RECORDED (dispatch 000327) in $script:HiStarted, and the Describe that calls it asserts
+    # after each case that none of them survives (its AfterEach). The killed-at-cap path stops the child's tree with
+    # Stop-PslsChildTree (tests/Integration.Common.ps1): the bare `try { $p.Kill($true) } catch { }` it replaced
+    # stopped nothing on Windows PowerShell 5.1, which has no Process.Kill(bool), so each run of this file left the
+    # three never-exits.ps1 children of its killed-at-cap cases running there.
+    $script:HiStarted = New-Object System.Collections.ArrayList
     function Invoke-HiHook {
         param([string]$ScriptPath, [int]$CapMs, [switch]$AfterExit)
         $psi = New-Object System.Diagnostics.ProcessStartInfo
@@ -68,6 +75,7 @@ BeforeAll {
         $psi.RedirectStandardInput = $true; $psi.RedirectStandardOutput = $true; $psi.RedirectStandardError = $true
         Add-ProcessArguments $psi @('-NoLogo', '-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', $ScriptPath)
         $p = [System.Diagnostics.Process]::Start($psi)
+        [void]$script:HiStarted.Add($p)
         $stdoutTask = $p.StandardOutput.ReadToEndAsync()
         $p.StandardInput.Close()
         $hangMs = 60000
@@ -78,8 +86,12 @@ BeforeAll {
         }
         $swHook = [System.Diagnostics.Stopwatch]::StartNew()
         if (-not $p.WaitForExit($CapMs)) {
-            try { $p.Kill($true) } catch { }
-            $script:PslsHookOutcome = New-PluginHookOutcome -Reason 'killed-at-cap' -CapMs $CapMs -ElapsedMs ([int]$swHook.ElapsedMilliseconds) -ScriptPath $ScriptPath
+            # The elapsed time is the wait's, read before the stop: on 5.1 the stop runs taskkill, which can take a
+            # second or more, and the band below judges the wait (dispatch 000327).
+            $elapsedAtCap = [int]$swHook.ElapsedMilliseconds
+            $gone = Stop-PslsChildTree -Process $p
+            $script:PslsHookOutcome = New-PluginHookOutcome -Reason 'killed-at-cap' -CapMs $CapMs -ElapsedMs $elapsedAtCap -ScriptPath $ScriptPath
+            if (-not $gone) { throw ('Invoke-HiHook: the child it killed at its ' + $CapMs + ' ms cap (pid ' + $p.Id + ') still runs after its tree was stopped: ' + $ScriptPath) }
             return ''
         }
         # THE CHILD HAS ALREADY EXITED -- this is a DRAIN of bytes already in the pipe, not a
@@ -178,6 +190,16 @@ AfterAll {
 
 Describe 'Flake instrumentation: killed-at-cap and exited-empty-stdout are DISTINCT (000159 leg 1a step 2)' {
 
+    AfterEach {
+        # No child Invoke-HiHook started in the case may outlive it (dispatch 000327). One that still runs is named,
+        # then stopped and waited for, so a failing run leaves nothing behind either. RED on Windows PowerShell 5.1
+        # with the bare Kill($true) put back: the never-exits.ps1 child of each killed-at-cap case is named here.
+        $alive = @($script:HiStarted | Where-Object { -not $_.HasExited })
+        foreach ($c in $alive) { [void](Stop-PslsChildTree -Process $c) }
+        $script:HiStarted.Clear()
+        (@($alive | ForEach-Object { 'pid ' + $_.Id }) -join ', ') | Should -BeExactly '' -Because 'no child the spawner started may outlive its case'
+    }
+
     It 'RED-PROOF: both paths still return the SAME empty string -- the ambiguity being fixed is real' {
         # This is the defect, reproduced rather than asserted about. Before this dispatch the
         # empty string was the ONLY signal either path produced, so an assertion tripping on
@@ -222,6 +244,9 @@ Describe 'Flake instrumentation: killed-at-cap and exited-empty-stdout are DISTI
         (Get-HiKilledAtCapViolations -Outcome $o -ExpectedCapMs $script:HiKilledCapMs `
                 -FloorMs $script:HiWaitFloorMs -CeilingMs $script:HiWaitCeilingMs) -join '; ' |
             Should -BeExactly ''
+        # The AfterEach's floor (dispatch 000327): the spawner recorded the one child it started, so the check that none
+        # survives the case judges that child, not an empty list.
+        @($script:HiStarted).Count | Should -Be 1 -Because 'Invoke-HiHook must record the child it started, or the AfterEach judges nothing'
     }
 
     # --- the three injections that prove the repaired check still guards (000173 leg 4) --------
@@ -685,5 +710,119 @@ Describe 'The harness stdout drain is bounded by the CALLER''S cap, not a consta
         $total | Should -BeGreaterOrEqual 3 -Because 'a floor, so this cannot pass by finding nothing'
         $bounded | Should -BeGreaterOrEqual 3 -Because 'the same floor on the other side of the comparison'
         $bounded | Should -Be $total -Because 'a drain that is not cap-bounded is the defect this guards'
+    }
+}
+
+Describe 'Flake instrumentation: four of the suite''s spawners stop a child they gave up on, its own child included, on every host (dispatch 000327)' {
+    # Item D of dispatch 000327, for the four spawners its charter names -- docs/DEV_NOTES.md names the others that still
+    # give up with the bare tree kill. Invoke-HiHook (this file), Invoke-PluginHook (Integration.Common.ps1), Invoke-CaptureU
+    # and Invoke-CaptureC (PowerShellLsp.Integration.Tests.ps1) stopped a child they gave up on at their cap with
+    # `try { $p.Kill($true) } catch { }`, which stops nothing on Windows PowerShell 5.1: .NET Framework has no
+    # Process.Kill(bool), and the catch hid the MethodException. Each now stops it with Stop-PslsChildTree
+    # (Integration.Common.ps1) -- the fallback of ScanHarness.Common.ps1's Stop-SvProcessTree, then a wait -- and refuses
+    # to go on with the child still running. Here: the helper stops a child AND that child's own child on this host, and
+    # the four call it and keep no bare tree kill. Where they run, the cases themselves are held to account: the
+    # AfterEach above (Invoke-HiHook) and PowerShellLsp.InvokePluginHook.Tests.ps1 (Invoke-PluginHook). Invoke-CaptureU
+    # and Invoke-CaptureC give up only after 60 s, which no case pays for; the census holds them to the same call.
+    BeforeAll {
+        # A child that starts its own child and never exits; the grandchild records its pid, written whole, and never
+        # exits either.
+        $script:HtLeaf = Join-Path $script:HiRoot 'tree-leaf.ps1'
+        Set-Content -LiteralPath $script:HtLeaf -Encoding ascii -Value @(
+            'param([string]$PidFile)'
+            '[System.IO.File]::WriteAllText($PidFile + ''.part'', [string]$PID)'
+            'Move-Item -LiteralPath ($PidFile + ''.part'') -Destination $PidFile -Force'
+            '$ev = New-Object System.Threading.ManualResetEventSlim($false)'
+            '[void]$ev.Wait()'
+        )
+        $script:HtParent = Join-Path $script:HiRoot 'tree-parent.ps1'
+        Set-Content -LiteralPath $script:HtParent -Encoding ascii -Value @(
+            'param([string]$Leaf, [string]$PidFile)'
+            '$psi = New-Object System.Diagnostics.ProcessStartInfo'
+            '$psi.FileName = (Get-Process -Id $PID).Path'
+            '$psi.UseShellExecute = $false'
+            '$psi.CreateNoWindow = $true'
+            '$psi.Arguments = ''-NoLogo -NoProfile -ExecutionPolicy Bypass -File "'' + $Leaf + ''" -PidFile "'' + $PidFile + ''"'''
+            '[void][System.Diagnostics.Process]::Start($psi)'
+            '$ev = New-Object System.Threading.ManualResetEventSlim($false)'
+            '[void]$ev.Wait()'
+        )
+
+        # The four spawners, each parsed from the file that defines it.
+        $script:HtSpawnerFiles = [ordered]@{
+            'Invoke-HiHook'     = (Join-Path $PSScriptRoot 'PowerShellLsp.HookInstrumentation.Tests.ps1')
+            'Invoke-PluginHook' = (Join-Path $PSScriptRoot 'Integration.Common.ps1')
+            'Invoke-CaptureU'   = (Join-Path $PSScriptRoot 'PowerShellLsp.Integration.Tests.ps1')
+            'Invoke-CaptureC'   = (Join-Path $PSScriptRoot 'PowerShellLsp.Integration.Tests.ps1')
+        }
+        function script:Get-HtFunctionAst {
+            # Every definition of $Name in $Path (or in -Text), by the parser.
+            param([string]$Name, [string]$Path, [string]$Text)
+            $tokens = $null; $errors = $null
+            if ($Text) { $ast = [System.Management.Automation.Language.Parser]::ParseInput($Text, [ref]$tokens, [ref]$errors) }
+            else { $ast = [System.Management.Automation.Language.Parser]::ParseFile($Path, [ref]$tokens, [ref]$errors) }
+            return @($ast.FindAll({ param($n) $n -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $n.Name -eq $Name }, $true))
+        }
+        function script:Get-HtStopViolations {
+            # ONE definition of the rule, so the census and its injection cannot drift apart. EMPTY means the spawner stops
+            # a child it gives up on with Stop-PslsChildTree and keeps no bare Kill($true). Read from the AST, so a
+            # comment that names the old call is not counted.
+            param([string]$Name, $FunctionAst)
+            $v = @()
+            $bare = @($FunctionAst.FindAll({
+                        param($n)
+                        $n -is [System.Management.Automation.Language.InvokeMemberExpressionAst] -and [string]$n.Member -eq 'Kill' -and
+                        $null -ne $n.Arguments -and $n.Arguments.Count -eq 1 -and $n.Arguments[0].Extent.Text -eq '$true'
+                    }, $true))
+            if ($bare.Count -gt 0) { $v += ($Name + ' still stops a child with a bare Kill($true) (' + $bare.Count + ' call(s))') }
+            $calls = @($FunctionAst.FindAll({
+                        param($n)
+                        $n -is [System.Management.Automation.Language.CommandAst] -and $n.GetCommandName() -eq 'Stop-PslsChildTree'
+                    }, $true))
+            if ($calls.Count -eq 0) { $v += ($Name + ' never calls Stop-PslsChildTree') }
+            return $v
+        }
+    }
+
+    It 'Stop-PslsChildTree stops a child that never exits AND the child''s own child, and says the child is gone' {
+        $pidFile = Join-Path $script:HiRoot ('tree-' + [guid]::NewGuid().ToString('N').Substring(0, 8) + '.pid')
+        $psi = New-Object System.Diagnostics.ProcessStartInfo
+        $psi.FileName = 'pwsh'; $psi.UseShellExecute = $false; $psi.CreateNoWindow = $true
+        Add-ProcessArguments $psi @('-NoLogo', '-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', $script:HtParent, '-Leaf', $script:HtLeaf, '-PidFile', $pidFile)
+        $p = [System.Diagnostics.Process]::Start($psi)
+        $leaf = $null
+        try {
+            # Held on the fact, not on time: the grandchild runs and has recorded its pid.
+            $sw = [System.Diagnostics.Stopwatch]::StartNew()
+            while (-not (Test-Path -LiteralPath $pidFile) -and -not $p.HasExited -and $sw.ElapsedMilliseconds -lt 60000) { [void]$p.WaitForExit(20) }
+            Test-Path -LiteralPath $pidFile | Should -BeTrue -Because 'the grandchild must run before the stop, or the stop shows nothing'
+            $leaf = Get-Process -Id ([int]([System.IO.File]::ReadAllText($pidFile).Trim()))
+            $null = $leaf.Handle   # held from here on, so a reused pid cannot stand in for it
+            $p.HasExited | Should -BeFalse -Because 'the child must still run when it is stopped'
+            (Stop-PslsChildTree -Process $p) | Should -BeTrue -Because 'the helper must report the child gone'
+            $p.HasExited | Should -BeTrue
+            $leaf.WaitForExit(15000) | Should -BeTrue -Because ('the child''s own child (pid ' + $leaf.Id + ') must be stopped with it')
+        } finally {
+            foreach ($x in @($leaf, $p)) { if ($null -ne $x) { try { if (-not $x.HasExited) { $x.Kill() } } catch { } } }
+        }
+    }
+
+    It 'Invoke-HiHook, Invoke-PluginHook, Invoke-CaptureU and Invoke-CaptureC each stop a child they give up on with Stop-PslsChildTree, and none keeps the bare Kill($true)' {
+        $v = @()
+        foreach ($name in @($script:HtSpawnerFiles.Keys)) {
+            $defs = @(Get-HtFunctionAst -Name $name -Path $script:HtSpawnerFiles[$name])
+            $defs.Count | Should -Be 1 -Because ($name + ' must be found exactly once where it lives, or this census judges nothing')
+            $v += @(Get-HtStopViolations -Name $name -FunctionAst $defs[0])
+        }
+        ($v -join '; ') | Should -BeExactly ''
+    }
+
+    It 'INJECTION: a spawner that stops its child with the bare Kill($true) is reported, and one that calls the helper is not' {
+        $bare = 'function Forged-Bare { $p = $null; if (-not $p.WaitForExit(1)) { try { $p.Kill($true) } catch { }; return '''' } }'
+        $good = 'function Forged-Good { $p = $null; if (-not $p.WaitForExit(1)) { $gone = Stop-PslsChildTree -Process $p; return '''' } }'
+        $vb = @(Get-HtStopViolations -Name 'Forged-Bare' -FunctionAst @(Get-HtFunctionAst -Name 'Forged-Bare' -Text $bare)[0])
+        ($vb -join '; ') | Should -Match 'bare Kill\(\$true\)'
+        ($vb -join '; ') | Should -Match 'never calls Stop-PslsChildTree'
+        @(Get-HtStopViolations -Name 'Forged-Good' -FunctionAst @(Get-HtFunctionAst -Name 'Forged-Good' -Text $good)[0]).Count | Should -Be 0
     }
 }
