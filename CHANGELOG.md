@@ -41,7 +41,9 @@ three of them failed. The broken-pipe guard's stub writes its pid file whole, to
 and the test holds until that file holds a non-zero pid: a read between the file's creation and its content got 0 in 2
 of 16 ubuntu-pwsh jobs. The three cold installers run under the orchestrated pair's driver, so the one that takes the
 install lock is held until the other two have found it held, and the test asserts that overlap; one that started only
-after another had finished used to fail it. FU7's race control guarded option W only by chance; a second control now
+after another had finished used to fail it. The driver counts as a wait only a second question from `Enter-InstallLock`
+itself: on Linux and macOS the installer that creates the lock file asks about it once more before its `chmod`, and
+counted, that holder of the lock failed the test on every non-Windows host (amendment REL4-RC1). FU7's race control guarded option W only by chance; a second control now
 holds the acquisition deadline's stop until the gallery fallback's wrapper starts its pipeline, so with W's handover
 removed every run loses the stop and with W none does. Four of the suite's spawners -- `Invoke-HiHook`,
 `Invoke-PluginHook`, `Invoke-CaptureU` and `Invoke-CaptureC`, the four the leg's charter names -- stopped a child they
