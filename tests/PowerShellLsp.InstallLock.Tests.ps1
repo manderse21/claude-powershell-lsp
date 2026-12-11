@@ -18,7 +18,9 @@
 # that stands in for a command or two the installer calls, so that "the second waited for the
 # first" is arranged and not won by whichever process happens to be faster (dispatch 000321).
 # The three cold installers (lock-concurrency) run under the same driver: the one that takes the
-# lock is held until the other two have found it held (dispatch 000327).
+# lock is held until the other two have found it held (dispatch 000327). The driver counts a wait
+# only where Enter-InstallLock asked about the lock file again (lock-driver; dispatch 000327,
+# amendment REL4-RC1).
 #
 # RED CONTROL. This file, copied into the base tree (654f824) and run there, fails the cases
 # that depend on the lock: three cold installers (an installer fails, or the install does not
@@ -134,9 +136,13 @@ BeforeAll {
         #     PSES's two mostly fail earlier, over the download and the extraction directory, whose names were fixed
         #     then. Today's stage under names of their own, so a broken lock can leave the outcome clean; the checks
         #     that the second one waited fail all the same.
-        #   Test-Path, for the second: the real one, which writes 'second-waiting' the SECOND time the installer asks
-        #     about its lock file. Enter-InstallLock asks before each attempt to open it, so a second question means
-        #     the first attempt found the lock held: the installer is waiting for it.
+        #   Test-Path, for the second: the real one, which writes 'second-waiting' the SECOND time Enter-InstallLock
+        #     asks about the installer's lock file. Enter-InstallLock asks before each attempt to open it, so its second
+        #     question means its first attempt found the lock held: the installer is waiting for it. Only its questions
+        #     count (dispatch 000327, amendment REL4-RC1): on Linux and macOS the installer that creates the lock file
+        #     asks about it once more, from Set-OwnerOnlyMode before its chmod, and that is the lock's holder, not a
+        #     waiter -- counted, it failed the three cold installers on every non-Windows host. Every question about the
+        #     lock file is logged, one line naming the function that asked, to '<role>-asked'.
         # THE THREE COLD INSTALLERS (dispatch 000327) run under the same driver as 'c1', 'c2' and 'c3', started
         # together. Each is held where the first one of the pair is -- the one that takes the lock extracts, writes
         # '<role>-extracted' and stays there until the test writes 'go' -- and each writes '<role>-waiting' where the
@@ -170,8 +176,13 @@ if ($PairRole -ne 'first') {
     function Test-Path {
         # No param block: $args carries every argument on exactly as the installer gave it, named ones included.
         if (@($args | Where-Object { ([string]$_).EndsWith($PairLockName, [System.StringComparison]::Ordinal) }).Count -gt 0) {
-            $global:PairLockAsked++
-            if ($global:PairLockAsked -eq 2) { [System.IO.File]::WriteAllText((Join-Path $PairDir ($PairRole + '-waiting')), $PairRole) }
+            # Frame 0 is this stand-in; frame 1 is the function that asked.
+            $pairAsker = [string]@(Get-PSCallStack)[1].FunctionName
+            [System.IO.File]::AppendAllText((Join-Path $PairDir ($PairRole + '-asked')), ($pairAsker + "`n"))
+            if ($pairAsker -eq 'Enter-InstallLock') {
+                $global:PairLockAsked++
+                if ($global:PairLockAsked -eq 2) { [System.IO.File]::WriteAllText((Join-Path $PairDir ($PairRole + '-waiting')), $PairRole) }
+            }
         }
         Microsoft.PowerShell.Management\Test-Path @args
     }
@@ -530,6 +541,68 @@ Describe 'ER4 lock-concurrency: three cold installers on one empty data root (di
         Get-Er4Count -Text $log -Pattern 'marker found under the install lock' | Should -Be 2 -Because 'and found the marker'
         @(Get-Er4InstallProblem -Component $Component -DataRoot $root) | Should -BeNullOrEmpty
         @(Get-Er4StagingItem -Component $Component -DataRoot $root) | Should -BeNullOrEmpty -Because 'no staging survives a clean install'
+    }
+}
+
+Describe 'ER4 lock-driver: the driver records a wait only where Enter-InstallLock asked again (dispatch 000327)' {
+    # WHY (dispatch 000327, amendment REL4-RC1). The three cold installers above failed on every Linux, macOS and
+    # container host -- 'Expected 2 ... but got 3' at their count of waiters -- because the driver's Test-Path stand-in
+    # counted every question about the lock file, and there the installer that creates the lock file asks about it once
+    # more: Enter-InstallLock contains the new file (Set-ContainedFileMode), and Set-OwnerOnlyMode tests the path before
+    # its chmod. The lock's holder was recorded as a waiter. The stand-in now counts Enter-InstallLock's own questions
+    # only, and logs who asked each one. These two cases pin that on every host: a stand-in installer runs the
+    # library's own Enter-InstallLock under the driver, with Test-OnWindows answering $false, so that Windows takes the
+    # Linux and macOS path as well (there it changes nothing).
+    BeforeAll {
+        function script:New-Er4DriverInstaller {
+            # A stand-in for ensure-pses.ps1, run by the driver: it takes and lets go of its data root's pses lock the way
+            # the installer does, through the library's Enter-InstallLock. Exit 3 when it could not take the lock.
+            param([string]$DataRoot)
+            $dir = Join-Path $DataRoot 'standin'
+            New-Item -ItemType Directory -Force -Path $dir | Out-Null
+            $lib = (Join-Path $script:ScriptsDir 'lib/lsp-common.ps1').Replace("'", "''")
+            Set-Content -LiteralPath (Join-Path $dir 'ensure-pses.ps1') -Encoding ascii -Value @(
+                '$ErrorActionPreference = ''Stop''',
+                (". '" + $lib + "'"),
+                '# From here on the library takes its Linux and macOS path, on every host.',
+                'function Test-OnWindows { return $false }',
+                '$l = Enter-InstallLock -Path (Get-InstallLockPath -DataRoot $env:CLAUDE_PLUGIN_DATA -Component ''pses'') -TimeoutMs 60000 -PollMs 50',
+                'if (-not $l.Acquired) { [Console]::Error.WriteLine($l.Error); exit 3 }',
+                'Exit-InstallLock -Lock $l',
+                'exit 0')
+            return $dir
+        }
+    }
+
+    It 'the installer that creates the lock file asks about it again, and the driver records no wait for it' {
+        $root = New-Er4Root -Tag 'drvh'
+        $pairDir = Get-Er4PairDir -DataRoot $root
+        $r = Wait-Er4Installer -Run (Start-Er4Installer -Component 'pses' -DataRoot $root -ScriptsDir (New-Er4DriverInstaller -DataRoot $root) -Pair 'c1') -TimeoutMs 120000
+        $r.TimedOut | Should -BeFalse
+        $r.ExitCode | Should -Be 0 -Because ('the stand-in installer takes the lock and lets it go; stderr: ' + $r.Err)
+        Test-Path -LiteralPath (Join-Path $pairDir 'c1-waiting') | Should -BeFalse -Because 'the installer that took the lock at once never waited for it'
+        # The question the driver must not count was asked: without it this case would pass having shown nothing.
+        (@([System.IO.File]::ReadAllLines((Join-Path $pairDir 'c1-asked'))) -join ',') |
+            Should -BeExactly 'Enter-InstallLock,Set-OwnerOnlyMode' -Because 'the holder asks before it opens the lock file, and again in Set-OwnerOnlyMode once it has created it'
+    }
+
+    It 'an installer that finds the lock held is recorded as waiting, and takes the lock once it is let go' {
+        $root = New-Er4Root -Tag 'drvw'
+        $pairDir = Get-Er4PairDir -DataRoot $root
+        $held = Lock-Er4File -Path (Get-Er4LockPath -Component 'pses' -DataRoot $root)
+        try {
+            $run = Start-Er4Installer -Component 'pses' -DataRoot $root -ScriptsDir (New-Er4DriverInstaller -DataRoot $root) -Pair 'c1'
+            $sw = [System.Diagnostics.Stopwatch]::StartNew()
+            while (-not (Test-Path -LiteralPath (Join-Path $pairDir 'c1-waiting')) -and -not $run.Process.HasExited -and
+                $sw.ElapsedMilliseconds -lt 60000) { Start-Sleep -Milliseconds 10 }
+        } finally { $held.Dispose() }
+        $r = Wait-Er4Installer -Run $run -TimeoutMs 120000
+        $r.TimedOut | Should -BeFalse
+        $r.ExitCode | Should -Be 0 -Because ('the stand-in installer takes the lock once this test lets it go; stderr: ' + $r.Err)
+        Test-Path -LiteralPath (Join-Path $pairDir 'c1-waiting') | Should -BeTrue -Because 'its first attempt found the lock held'
+        $asked = @([System.IO.File]::ReadAllLines((Join-Path $pairDir 'c1-asked')))
+        $asked.Count | Should -BeGreaterOrEqual 2
+        @($asked | Where-Object { $_ -cne 'Enter-InstallLock' }) | Should -BeNullOrEmpty -Because 'an installer that found the lock file there never contains it'
     }
 }
 
