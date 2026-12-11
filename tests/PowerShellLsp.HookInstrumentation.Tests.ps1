@@ -86,8 +86,11 @@ BeforeAll {
         }
         $swHook = [System.Diagnostics.Stopwatch]::StartNew()
         if (-not $p.WaitForExit($CapMs)) {
+            # The elapsed time is the wait's, read before the stop: on 5.1 the stop runs taskkill, which can take a
+            # second or more, and the band below judges the wait (dispatch 000327).
+            $elapsedAtCap = [int]$swHook.ElapsedMilliseconds
             $gone = Stop-PslsChildTree -Process $p
-            $script:PslsHookOutcome = New-PluginHookOutcome -Reason 'killed-at-cap' -CapMs $CapMs -ElapsedMs ([int]$swHook.ElapsedMilliseconds) -ScriptPath $ScriptPath
+            $script:PslsHookOutcome = New-PluginHookOutcome -Reason 'killed-at-cap' -CapMs $CapMs -ElapsedMs $elapsedAtCap -ScriptPath $ScriptPath
             if (-not $gone) { throw ('Invoke-HiHook: the child it killed at its ' + $CapMs + ' ms cap (pid ' + $p.Id + ') still runs after its tree was stopped: ' + $ScriptPath) }
             return ''
         }
@@ -241,6 +244,9 @@ Describe 'Flake instrumentation: killed-at-cap and exited-empty-stdout are DISTI
         (Get-HiKilledAtCapViolations -Outcome $o -ExpectedCapMs $script:HiKilledCapMs `
                 -FloorMs $script:HiWaitFloorMs -CeilingMs $script:HiWaitCeilingMs) -join '; ' |
             Should -BeExactly ''
+        # The AfterEach's floor (dispatch 000327): the spawner recorded the one child it started, so the check that none
+        # survives the case judges that child, not an empty list.
+        @($script:HiStarted).Count | Should -Be 1 -Because 'Invoke-HiHook must record the child it started, or the AfterEach judges nothing'
     }
 
     # --- the three injections that prove the repaired check still guards (000173 leg 4) --------
@@ -707,9 +713,10 @@ Describe 'The harness stdout drain is bounded by the CALLER''S cap, not a consta
     }
 }
 
-Describe 'Flake instrumentation: the suite''s spawners stop a child they gave up on, its own child included, on every host (dispatch 000327)' {
-    # Item D of dispatch 000327. Invoke-HiHook (this file), Invoke-PluginHook (Integration.Common.ps1), Invoke-CaptureU and
-    # Invoke-CaptureC (PowerShellLsp.Integration.Tests.ps1) stopped a child they gave up on at their cap with
+Describe 'Flake instrumentation: four of the suite''s spawners stop a child they gave up on, its own child included, on every host (dispatch 000327)' {
+    # Item D of dispatch 000327, for the four spawners its charter names -- docs/DEV_NOTES.md names the others that still
+    # give up with the bare tree kill. Invoke-HiHook (this file), Invoke-PluginHook (Integration.Common.ps1), Invoke-CaptureU
+    # and Invoke-CaptureC (PowerShellLsp.Integration.Tests.ps1) stopped a child they gave up on at their cap with
     # `try { $p.Kill($true) } catch { }`, which stops nothing on Windows PowerShell 5.1: .NET Framework has no
     # Process.Kill(bool), and the catch hid the MethodException. Each now stops it with Stop-PslsChildTree
     # (Integration.Common.ps1) -- the fallback of ScanHarness.Common.ps1's Stop-SvProcessTree, then a wait -- and refuses
@@ -787,7 +794,7 @@ Describe 'Flake instrumentation: the suite''s spawners stop a child they gave up
         try {
             # Held on the fact, not on time: the grandchild runs and has recorded its pid.
             $sw = [System.Diagnostics.Stopwatch]::StartNew()
-            while (-not (Test-Path -LiteralPath $pidFile) -and -not $p.HasExited -and $sw.ElapsedMilliseconds -lt 60000) { Start-Sleep -Milliseconds 20 }
+            while (-not (Test-Path -LiteralPath $pidFile) -and -not $p.HasExited -and $sw.ElapsedMilliseconds -lt 60000) { [void]$p.WaitForExit(20) }
             Test-Path -LiteralPath $pidFile | Should -BeTrue -Because 'the grandchild must run before the stop, or the stop shows nothing'
             $leaf = Get-Process -Id ([int]([System.IO.File]::ReadAllText($pidFile).Trim()))
             $null = $leaf.Handle   # held from here on, so a reused pid cannot stand in for it

@@ -813,9 +813,10 @@ function New-PluginHookOutcome {
 }
 
 # --- Stop-PslsChildTree: a spawner's stop of a child it gave up on, on either host (dispatch 000327) ---
-# The suite's spawners -- Invoke-PluginHook below, Invoke-HiHook (PowerShellLsp.HookInstrumentation.Tests.ps1),
-# and Invoke-CaptureU and Invoke-CaptureC (PowerShellLsp.Integration.Tests.ps1) -- stopped a child they gave up
-# on at their cap with `try { $p.Kill($true) } catch { }`. Process.Kill(bool), the tree kill, exists only on
+# Four of the suite's spawners -- the four that dispatch's charter names: Invoke-PluginHook below, Invoke-HiHook
+# (PowerShellLsp.HookInstrumentation.Tests.ps1), and Invoke-CaptureU and Invoke-CaptureC
+# (PowerShellLsp.Integration.Tests.ps1) -- stopped a child they gave up on at their cap with
+# `try { $p.Kill($true) } catch { }`; docs/DEV_NOTES.md names the others that still do. Process.Kill(bool), the tree kill, exists only on
 # .NET Core 3.0 and later: on Windows PowerShell 5.1 the call throws a MethodException, the catch swallowed it,
 # and the child ran on. Each run of the HookInstrumentation file left three never-exits.ps1 children behind on
 # 5.1 that way (dispatch 000321), holding the run's output pipes open. This is the fallback
@@ -889,9 +890,11 @@ function Invoke-PluginHook {
     $swHook = [System.Diagnostics.Stopwatch]::StartNew()
     if (-not $p.WaitForExit($CapMs)) {
         # The child's tree, stopped on either host -- and no child this helper started may outlive the case
-        # (dispatch 000327): on Windows PowerShell 5.1 the bare Kill($true) this replaced stopped nothing.
+        # (dispatch 000327): on Windows PowerShell 5.1 the bare Kill($true) this replaced stopped nothing. The elapsed
+        # time is read first: it is the wait's, and the stop (taskkill on 5.1) can take a second or more.
+        $elapsedAtCap = [int]$swHook.ElapsedMilliseconds
         $gone = Stop-PslsChildTree -Process $p
-        $script:PslsHookOutcome = New-PluginHookOutcome -Reason 'killed-at-cap' -CapMs $CapMs -ElapsedMs ([int]$swHook.ElapsedMilliseconds) -ScriptPath $ScriptPath -DataRoot $DataRoot
+        $script:PslsHookOutcome = New-PluginHookOutcome -Reason 'killed-at-cap' -CapMs $CapMs -ElapsedMs $elapsedAtCap -ScriptPath $ScriptPath -DataRoot $DataRoot
         if (-not $gone) { throw ('Invoke-PluginHook: the child it killed at its ' + $CapMs + ' ms cap (pid ' + $p.Id + ') still runs after its tree was stopped: ' + $ScriptPath) }
         return ''
     }

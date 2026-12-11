@@ -66,8 +66,9 @@ Describe 'Performance benchmark (dispatch 000040)' -Skip:$script:SkipBench {
         # The LAST iteration keeps its daemon (dispatch 000327, owner ruling FU6-R2, option (b)): the warm path below
         # runs on the daemon that iteration has just timed to 'ready', and keeps no wait of its own. It used to start a
         # daemon of its own and ask 80 times, 100 ms apart, whether it was ready, so a daemon that took more than 8 s --
-        # still well inside the cold start's 20 s bound -- left nothing to measure and three tests failed (dispatch
-        # 000321: with PSES's start delayed 9 s, on both hosts). Now the only wait for a daemon is the cold start's.
+        # while the 20 s bound on the cold-start median still held -- left nothing to measure and three tests failed
+        # (dispatch 000321: with PSES's start delayed 9 s, on both hosts). Now the only wait for a daemon is the cold
+        # start's own (Measure-BenchColdStartMs, up to 60 s an iteration), and that 20 s bound is unchanged.
         $coldSamples = @()
         $warmSid = $null
         $script:WarmDaemon = $null

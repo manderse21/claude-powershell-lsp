@@ -150,6 +150,32 @@ BeforeAll {
         return $p
     }
 
+    function Get-IHProcessNaming {
+        # Every running process whose command line holds $Text (dispatch 000327), on any host: Win32_Process on Windows,
+        # /proc on Linux, the native ps elsewhere. A child is told by the unique path of its script, so no pid file has to
+        # be written before a cap falls, and a reused pid cannot stand in for it.
+        param([Parameter(Mandatory = $true)][string] $Text)
+        $found = @()
+        if (Test-OnWindows) {
+            foreach ($c in @(Get-CimInstance Win32_Process)) {
+                if (([string]$c.CommandLine).IndexOf($Text, [System.StringComparison]::OrdinalIgnoreCase) -ge 0) { $found += [int]$c.ProcessId }
+            }
+        } elseif (Test-Path -LiteralPath '/proc/self/cmdline') {
+            foreach ($d in @(Get-ChildItem -LiteralPath '/proc' -Directory -ErrorAction SilentlyContinue | Where-Object { $_.Name -match '^\d+$' })) {
+                $cmd = ''
+                try { $cmd = [System.IO.File]::ReadAllText((Join-Path $d.FullName 'cmdline')).Replace([string][char]0, ' ') } catch { $cmd = '' }
+                if ($cmd.IndexOf($Text, [System.StringComparison]::Ordinal) -ge 0) { $found += [int]$d.Name }
+            }
+        } else {
+            $psBin = Get-Command 'ps' -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1
+            foreach ($line in @(& $psBin.Source -A -o 'pid=,command=' 2>$null)) {
+                $m = [regex]::Match([string]$line, '^\s*(\d+)\s+(.*)$')
+                if ($m.Success -and $m.Groups[2].Value.IndexOf($Text, [System.StringComparison]::Ordinal) -ge 0) { $found += [int]$m.Groups[1].Value }
+            }
+        }
+        return @($found | Where-Object { $_ -ne $PID })
+    }
+
     function Get-IHUndottedDescribe {
         # Every TOP-LEVEL Describe in $Path that calls Invoke-PluginHook but would not have it
         # defined when the call runs. Returns @{ Checked; Offenders }. Two shapes fail:
@@ -339,23 +365,30 @@ Describe 'Invoke-PluginHook -- the exit-code contract every caller now shares (d
 
     It 'a child that never exits is stopped at the cap on every host -- it does not outlive the case (dispatch 000327)' {
         # Windows PowerShell 5.1 has no Process.Kill(bool): the bare Kill($true) this helper stopped its child with was a
-        # caught no-op there, and a child that never exits ran on after the case (RED there at the base). This child
-        # never exits, and records its pid first, written whole; the cap leaves a cold start time to get that far.
-        $pidFile = Join-Path $TestDrive 'never-exits.pid'
-        $child = New-IHChild -Name 'never-exits.ps1' -Lines @(
-            ('[System.IO.File]::WriteAllText(''' + $pidFile + '.part'', [string]$PID)'),
-            ('Move-Item -LiteralPath ''' + $pidFile + '.part'' -Destination ''' + $pidFile + ''' -Force'),
-            '$ev = New-Object System.Threading.ManualResetEventSlim($false)',
-            '[void]$ev.Wait()')
-        $out = Invoke-PluginHook -ScriptPath $child -StdinJson '{}' -ExtraArgs @() -CapMs 5000 -DataRoot $TestDrive
+        # caught no-op there, and a child that never exits ran on after the case (RED there at the base). The child is told
+        # by its script's unique path in its command line, whether or not it reached its first line before the cap.
+        $never = @('$ev = New-Object System.Threading.ManualResetEventSlim($false)', '[void]$ev.Wait()')
+        # CONTROL: the lookup sees a process that runs -- one this case starts and stops itself, by its own handle -- or it
+        # would find nothing below on a host where it cannot read command lines.
+        $witness = New-IHChild -Name ('witness-' + [guid]::NewGuid().ToString('N').Substring(0, 8) + '.ps1') -Lines $never
+        $psi = New-Object System.Diagnostics.ProcessStartInfo
+        $psi.FileName = 'pwsh'; $psi.UseShellExecute = $false; $psi.CreateNoWindow = $true
+        Add-ProcessArguments $psi @('-NoLogo', '-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', $witness)
+        $w = [System.Diagnostics.Process]::Start($psi)
+        try {
+            (@(Get-IHProcessNaming -Text $witness) -join ',') | Should -BeExactly ([string]$w.Id) -Because 'the lookup must find a process that runs, by its command line'
+        } finally {
+            try { $w.Kill() } catch { }
+            [void]$w.WaitForExit(15000)
+        }
+        $child = New-IHChild -Name ('never-exits-' + [guid]::NewGuid().ToString('N').Substring(0, 8) + '.ps1') -Lines $never
+        $out = Invoke-PluginHook -ScriptPath $child -StdinJson '{}' -ExtraArgs @() -CapMs 1500 -DataRoot $TestDrive
         $out | Should -BeExactly ''
         $script:PslsHookOutcome.Reason | Should -Be 'killed-at-cap'
-        Test-Path -LiteralPath $pidFile | Should -BeTrue -Because 'the child must have started and recorded its pid, or this case judges nothing'
-        $childPid = [int]([System.IO.File]::ReadAllText($pidFile).Trim())
-        $childPid | Should -BeGreaterThan 0
-        $alive = Get-Process -Id $childPid -ErrorAction SilentlyContinue
-        if ($null -ne $alive) { try { $alive.Kill() } catch { } }   # leave nothing behind, then fail
-        $alive | Should -BeNullOrEmpty -Because ('the child the helper killed at its cap (pid ' + $childPid + ') must not outlive the case')
+        $alive = @(Get-IHProcessNaming -Text $child)
+        # Leave nothing behind, then fail: only processes whose command line names this case's own script are stopped.
+        foreach ($x in $alive) { try { Stop-Process -Id $x -Force -ErrorAction Stop } catch { } }
+        ($alive -join ', ') | Should -BeExactly '' -Because 'no process the helper started at its cap may outlive the case'
     }
 
     It 'ExtraArgs and ExtraEnv reach the child -- the parameters the warm-start copy could not pass' {

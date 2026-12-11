@@ -1747,7 +1747,13 @@ Describe 'FU7 deadline: the whole acquisition ends 140 s after its first request
 #      sets what the handler waits on (LocalPipeline.StopHelper, PipelineStopper.Stop, PipelineProcessor.Stop).
 #   4. Invoke() goes on and the wrapper's pipeline runs: only option W's handover lets the deadline's watcher stop it.
 #      Without W it runs on to its own 10 s bound.
-# Without W it fails on every run; with W it passes on every run (both hosts, dispatch 000327). Every hold is on a fact.
+# Without W it fails on every run; with W it passes on every run (both hosts, dispatch 000327). "Without W" is dispatch
+# 000322's red-noW: the handover ($stallOuter.Inner = $stallNested) removed and W's read -- the Get-Variable call the
+# stand-in rides on -- kept. With the read gone too, or rewritten as anything but a Get-Variable call, the stand-in never
+# puts its handler on and the case fails on its own record of the arrangement (the counts below), not on a lost stop.
+# Every hold is on a fact. The one assumption: the block takes the lock within the deadline, which is 2 s here so that a
+# slow start of the block is not a race; the case checks on every run that the arrangement was made, so a slower host
+# fails it loudly, never vacuously.
 # ------------------------------------------------------------------------------------------------------
 
 Describe 'FU7 deadline, option W held: a stop held until the gallery fallback''s wrapper starts its pipeline still stops what that wrapper runs, on every run (dispatch 000327)' {
@@ -1836,7 +1842,7 @@ for ($i = 0; $i -lt $Runs; $i++) {
     $armed.On = $true
     $one = [System.Diagnostics.Stopwatch]::StartNew()
     try {
-        $null = Invoke-WithinAcquisitionDeadline -DeadlineMs 400 -Action {
+        $null = Invoke-WithinAcquisitionDeadline -DeadlineMs 2000 -Action {
             [PowerShellLspTests.HeldStop.Hold]::Take($deadlineState)
             try {
                 Invoke-HeldStopBlock -Action { Invoke-WithinAcquisitionStallBound -StallMs 10000 -Action { Start-Sleep -Seconds 60 } }
@@ -1864,7 +1870,7 @@ exit 0
         [void]$script:Er4Children.Add($p)
         $out = $p.StandardOutput.ReadToEndAsync()
         $err = $p.StandardError.ReadToEndAsync()
-        # A guard on a child that hangs, never the measure: six runs end in about 10 s with W, in about 70 s without it.
+        # A guard on a child that hangs, never the measure: six runs end in about 20 s with W, in about 80 s without it.
         $script:HeldDone = $p.WaitForExit(300000)
         if (-not $script:HeldDone) { try { $p.Kill() } catch { }; [void]$p.WaitForExit(15000) }
         [void]$out.Wait(5000); [void]$err.Wait(5000)

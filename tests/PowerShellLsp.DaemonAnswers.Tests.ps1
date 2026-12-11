@@ -32,8 +32,8 @@
 # RED cases fail against the daemon at that dispatch's base (19d4320) and pass at its head; -FullNameFilter
 # '*000319,*' selects the two. ER3's Describes are unchanged, and the filter '*000315,*' above now selects them only.
 # Dispatch 000327 adds session C to that CONTROL (review F10 of 000319): with no settings file nothing is counted. It
-# passes at both commits -- the daemon was right there -- and fails on the review's mutant G, a guard that counts the
-# push whenever one is due; '*000327*' selects it.
+# passes over the daemon of 000327's base (d63d7b9) and head -- the daemon was right there -- and fails on the review's
+# mutant G, a guard that counts the push whenever one is due; '*000327*' selects it.
 #
 # ASCII-only (Windows PowerShell 5.1 reads a UTF-8-without-BOM file through Windows-1252).
 
@@ -702,10 +702,10 @@ Describe 'FU1 cache -- CONTROL: with PSES''s own timing a settings push leaves c
     # its pass reads the document's count and sends its change. Counted by the push and answered by that empty list,
     # the event is gone by then, so the pass is stored exactly as before: these cases pass at base and at head.
     # They pin the order the change relies on -- the count is read after the debounce, which takes the empty list in --
-    # and that the push counts only documents open when it is sent. Two sessions, each with a repository settings file,
-    # so its first diagnostics request sends the push: in A a semantic query opened that request's document first, and
-    # the stand-in sends the empty list at once; in B the document was not open at the push, so nothing is sent. The
-    # stand-in answers each open 50 ms after it and each change 300 ms after it.
+    # and that the push counts only documents open when it is sent. Two sessions, A and B, each with a repository
+    # settings file (session C, below, has none), so its first diagnostics request sends the push: in A a semantic query
+    # opened that request's document first, and the stand-in sends the empty list at once; in B the document was not
+    # open at the push, so nothing is sent. The stand-in answers each open 50 ms after it and each change 300 ms after it.
     # Session C (dispatch 000327; review F10 of dispatch 000319) is the guard's other arm: NO settings file, so the first
     # diagnostics request sends no push, and nothing may be counted for a document a query opened before it. A guard
     # that counted the push whenever one was due, sent or not, would leave that document uncached until a respawn, and
