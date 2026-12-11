@@ -31,6 +31,9 @@
 # event for every open document, and a CONTROL that with PSES's own timing the push leaves caching as it was. The
 # RED cases fail against the daemon at that dispatch's base (19d4320) and pass at its head; -FullNameFilter
 # '*000319,*' selects the two. ER3's Describes are unchanged, and the filter '*000315,*' above now selects them only.
+# Dispatch 000327 adds session C to that CONTROL (review F10 of 000319): with no settings file nothing is counted. It
+# passes at both commits -- the daemon was right there -- and fails on the review's mutant G, a guard that counts the
+# push whenever one is due; '*000327*' selects it.
 #
 # ASCII-only (Windows PowerShell 5.1 reads a UTF-8-without-BOM file through Windows-1252).
 
@@ -703,6 +706,10 @@ Describe 'FU1 cache -- CONTROL: with PSES''s own timing a settings push leaves c
     # so its first diagnostics request sends the push: in A a semantic query opened that request's document first, and
     # the stand-in sends the empty list at once; in B the document was not open at the push, so nothing is sent. The
     # stand-in answers each open 50 ms after it and each change 300 ms after it.
+    # Session C (dispatch 000327; review F10 of dispatch 000319) is the guard's other arm: NO settings file, so the first
+    # diagnostics request sends no push, and nothing may be counted for a document a query opened before it. A guard
+    # that counted the push whenever one was due, sent or not, would leave that document uncached until a respawn, and
+    # until C no test failed on it (the review's mutant G).
     BeforeAll {
         $timing = @{
             publish             = @(
@@ -735,10 +742,27 @@ Describe 'FU1 cache -- CONTROL: with PSES''s own timing a settings push leaves c
         $script:TbEvents = @(Read-LspDoubleEvents -Ctx $script:TbCtx)
         $script:TbStop = Stop-LspDoubleDaemon -Ctx $script:TbCtx
         $script:TbLog = Read-LspDoubleDaemonLog -Ctx $script:TbCtx
+        # Session C: no settings file. A query opens q.ps1, and its open is answered, before the session's first
+        # diagnostics request, which is for another document; then q.ps1 is analyzed and asked for again, unchanged.
+        $script:TcCtx = New-LspDoubleRoot -Scenario $timing
+        $script:TcCtx = Start-LspDoubleDaemon -Ctx $script:TcCtx -PluginRoot $script:PluginRoot
+        $script:TcState = Wait-LspDoubleSessionState -Ctx $script:TcCtx -States @('ready', 'unavailable')
+        $script:TcDoc = New-LspDoubleDocument -Ctx $script:TcCtx -Name 'q.ps1' -Text ("Write-Output 1 # DOUBLE-DIAG:omega`n")
+        $script:TcFirst = New-LspDoubleDocument -Ctx $script:TcCtx -Name 'first.ps1' -Text ("Write-Output 2 # DOUBLE-DIAG:sigma`n")
+        $script:TcUri = ConvertTo-FileUri $script:TcDoc
+        $script:TcQ = Invoke-DaemonRequest -PipeName $script:TcCtx.Pipe -Request @{ action = 'query'; op = 'documentSymbol'; file = $script:TcDoc }
+        $script:TcOpenAnswer = Wait-LspDoubleDaemonLog -Ctx $script:TcCtx -Pattern ([regex]::Escape('publishDiagnostics ' + $script:TcUri + ' count=1'))
+        $script:Tc1 = Invoke-LspDoubleDiagnostics -Ctx $script:TcCtx -File $script:TcFirst
+        $script:Tc2 = Invoke-LspDoubleDiagnostics -Ctx $script:TcCtx -File $script:TcDoc
+        $script:Tc3 = Invoke-LspDoubleDiagnostics -Ctx $script:TcCtx -File $script:TcDoc
+        $script:TcEvents = @(Read-LspDoubleEvents -Ctx $script:TcCtx)
+        $script:TcStop = Stop-LspDoubleDaemon -Ctx $script:TcCtx
+        $script:TcLog = Read-LspDoubleDaemonLog -Ctx $script:TcCtx
     }
     AfterAll {
         Remove-LspDoubleRoot -Ctx $script:TaCtx
         Remove-LspDoubleRoot -Ctx $script:TbCtx
+        Remove-LspDoubleRoot -Ctx $script:TcCtx
     }
 
     It 'A, the scenario landed: the push carried the settings file and found the queried document open, and the stand-in sent its empty list before it received that document''s change' {
@@ -786,6 +810,32 @@ Describe 'FU1 cache -- CONTROL: with PSES''s own timing a settings push leaves c
             $s.DoublePid | Should -BeGreaterThan 0 -Because 'a stand-in pid of 0 would read gone (review N2)'
             $s.DoubleGone | Should -BeTrue
         }
+    }
+
+    It 'C, no settings file: the first diagnostics request sends no push and counts nothing -- a document a query opened before it is stored, and its identical request is a hit (dispatch 000327; review F10 of dispatch 000319)' {
+        # The scenario landed: the query opened q.ps1 and its open was answered; the stand-in saw only the handshake's
+        # configuration change, which found nothing open and carried no settings file, and sent no empty list.
+        $script:TcState | Should -BeExactly 'ready'
+        [bool](Get-Prop $script:TcQ 'ok') | Should -BeTrue
+        $script:TcOpenAnswer | Should -BeGreaterOrEqual 1
+        $cfg = @($script:TcEvents | Where-Object { [string](Get-Prop $_ 'dir') -eq 'configuration' })
+        $cfg.Count | Should -Be 1 -Because 'with no settings file there is no settings push, only the handshake''s'
+        [int](Get-Prop $cfg[0] 'open') | Should -Be 0
+        [string](Get-Prop $cfg[0] 'settingsPath') | Should -BeExactly ''
+        @($script:TcEvents | Where-Object { [string](Get-Prop $_ 'dir') -eq 'send' -and [string](Get-Prop $_ 'cause') -eq 'configuration' }).Count | Should -Be 0
+        [bool](Get-Prop $script:Tc1 'ok') | Should -BeTrue
+        (Get-LspDoubleMessages $script:Tc1) | Should -BeExactly 'sigma'
+        # q.ps1's pass is stored: nothing was counted for it, so nothing it was owed was unanswered when the pass began.
+        [bool](Get-Prop $script:Tc2 'cached') | Should -BeFalse
+        (Get-LspDoubleMessages $script:Tc2) | Should -BeExactly 'omega'
+        [bool](Get-Prop $script:Tc3 'cached') | Should -BeTrue -Because 'the pass before it began with nothing unanswered, so it was stored'
+        @($script:Tc3.PSObject.Properties.Name) | Should -Not -Contain 'status'
+        (Get-LspDoubleMessages $script:Tc3) | Should -BeExactly 'omega'
+        $script:TcLog | Should -Not -Match ([regex]::Escape('were unanswered when the pass began: ' + $script:TcUri))
+        # Stopped exactly the two processes this session started, and both are gone.
+        $script:TcStop.DaemonGone | Should -BeTrue
+        $script:TcStop.DoublePid | Should -BeGreaterThan 0 -Because 'a stand-in pid of 0 would read gone (review N2)'
+        $script:TcStop.DoubleGone | Should -BeTrue
     }
 }
 
