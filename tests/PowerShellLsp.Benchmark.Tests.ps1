@@ -63,28 +63,29 @@ Describe 'Performance benchmark (dispatch 000040)' -Skip:$script:SkipBench {
         & pwsh -NoLogo -NoProfile -ExecutionPolicy Bypass -File (Join-Path $script:ScriptsDir 'ensure-pssa.ps1') 2>&1 | Out-Null
 
         # --- cold-start: a fresh per-session daemon each iteration ---
+        # The LAST iteration keeps its daemon (dispatch 000327, owner ruling FU6-R2, option (b)): the warm path below
+        # runs on the daemon that iteration has just timed to 'ready', and keeps no wait of its own. It used to start a
+        # daemon of its own and ask 80 times, 100 ms apart, whether it was ready, so a daemon that took more than 8 s --
+        # still well inside the cold start's 20 s bound -- left nothing to measure and three tests failed (dispatch
+        # 000321: with PSES's start delayed 9 s, on both hosts). Now the only wait for a daemon is the cold start's.
         $coldSamples = @()
+        $warmSid = $null
+        $script:WarmDaemon = $null
         for ($i = 0; $i -lt $script:ColdIterations; $i++) {
             $sid = 'bench-cold-' + ([guid]::NewGuid().ToString('N').Substring(0, 8))
-            $coldSamples += (Measure-BenchColdStartMs -ScriptsDir $script:ScriptsDir -DataRoot $script:DataDir -SessionId $sid)
-            Start-Sleep -Milliseconds 500
+            if ($i -lt ($script:ColdIterations - 1)) {
+                $coldSamples += (Measure-BenchColdStartMs -ScriptsDir $script:ScriptsDir -DataRoot $script:DataDir -SessionId $sid)
+                Start-Sleep -Milliseconds 500
+            } else {
+                $kept = Measure-BenchColdStartMs -ScriptsDir $script:ScriptsDir -DataRoot $script:DataDir -SessionId $sid -KeepDaemon
+                $coldSamples += $kept.ElapsedMs
+                $warmSid = $sid
+                $script:WarmDaemon = $kept.Info
+            }
         }
         $script:ColdStats = Get-BenchStats -Values $coldSamples
 
-        # --- warm-path: one warm daemon, prime once, then time real content edits ---
-        $warmSid = 'bench-warm-' + ([guid]::NewGuid().ToString('N').Substring(0, 8))
-        $sf = Join-Path $script:DataDir ('session/' + $warmSid + '.json')
-        Invoke-BenchHook -ScriptPath (Join-Path $script:ScriptsDir 'session-start.ps1') `
-            -StdinJson (@{ session_id = $warmSid } | ConvertTo-Json -Compress) `
-            -ExtraArgs @('-PreferredHost', 'pwsh') -CapMs 60000 -DataRoot $script:DataDir | Out-Null
-        $script:WarmDaemon = $null
-        for ($i = 0; $i -lt 80; $i++) {
-            if (Test-Path -LiteralPath $sf) {
-                $o = Get-Content -LiteralPath $sf -Raw | ConvertFrom-Json
-                if ($o.state -eq 'ready') { $script:WarmDaemon = $o; break }
-            }
-            Start-Sleep -Milliseconds 100
-        }
+        # --- warm-path: the daemon the last cold start timed to ready; prime once, then time real content edits ---
         $script:WarmSid = $warmSid
 
         $warmSamples = @()
@@ -109,7 +110,8 @@ Describe 'Performance benchmark (dispatch 000040)' -Skip:$script:SkipBench {
     }
 
     AfterAll {
-        # Tear the warm daemon down + clean scratch (cold daemons self-teardown per iteration).
+        # Tear the warm daemon down -- the last cold-start iteration's, which that iteration kept -- and clean
+        # scratch (the earlier cold daemons tear themselves down per iteration).
         try {
             Invoke-BenchHook -ScriptPath (Join-Path $script:ScriptsDir 'session-end.ps1') `
                 -StdinJson (@{ session_id = $script:WarmSid } | ConvertTo-Json -Compress) `
