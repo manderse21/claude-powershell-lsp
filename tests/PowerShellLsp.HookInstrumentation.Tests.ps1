@@ -52,9 +52,12 @@ BeforeAll {
     $script:HiWithStdout = Join-Path $script:HiRoot 'with-stdout.ps1'
     Set-Content -LiteralPath $script:HiWithStdout -Encoding ascii -Value @("Write-Output 'HELLO-FROM-CHILD'")
 
-    # EXACT copy of the instrumented tail the suite's own hook functions now carry. The
-    # behavioural proof runs against this; the structural proof below then establishes that
-    # every shipped copy carries the same three recorder calls, so the behaviour generalises.
+    # A copy of the instrumented tail the suite's own hook functions carry. The behavioural proof
+    # runs against this; the structural proof below then establishes that every shipped copy
+    # carries the same three recorder calls, so the recorders' behaviour generalises. Its
+    # killed-at-cap path -- the elapsed time read before the stop, then Stop-PslsChildTree and a
+    # throw if the child survives (dispatch 000327) -- matches only Invoke-PluginHook's; the other
+    # hook functions still give up as docs/DEV_NOTES.md lists.
     #
     # -AfterExit (dispatch 000321) is the mirror of the child that never exits: the child has ALREADY
     # exited, and its stdout has ended, when the tail starts, so WaitForExit($CapMs) returns true

@@ -523,6 +523,16 @@ Describe 'ER4 lock-concurrency: three cold installers on one empty data root (di
             @($runs | Where-Object { -not $_.Process.HasExited }).Count -gt 0 -and $sw.ElapsedMilliseconds -lt 120000) { Start-Sleep -Milliseconds 10 }
         Set-Content -LiteralPath (Join-Path $pairDir 'go') -Value 'go' -Encoding ascii
         $results = @($runs | ForEach-Object { Wait-Er4Installer -Run $_ })
+        # A FAILED INSTALLER LEAVES ITS RECORD (dispatch 000327, review S1 of the successor run). On a loaded Windows
+        # PowerShell 5.1 host one PSES installer once exited 1 here with a sharing violation inside its own install steps
+        # (scripts/ensure-pses.ps1, the catch of its install try), and the AfterAll then removed the log that said how far
+        # it had got. So before any assertion: the component's log and the files the driver wrote, to the output. This
+        # prints only; it asserts and retries nothing.
+        if (@($results | Where-Object { $_.TimedOut -or $_.ExitCode -ne 0 }).Count -gt 0) {
+            Write-Host ('[three cold installers] ' + $Component + ': an installer failed; the driver wrote: ' +
+                ((@(Get-ChildItem -LiteralPath $pairDir -File -ErrorAction SilentlyContinue | ForEach-Object { $_.Name }) | Sort-Object) -join ', '))
+            Write-Host ('[three cold installers] ' + $Component + ': its log:' + [Environment]::NewLine + (Get-Er4Log -Component $Component -DataRoot $root))
+        }
         foreach ($r in $results) {
             $r.TimedOut | Should -BeFalse
             $r.ExitCode | Should -Be 0 -Because ('every installer must succeed; stderr: ' + $r.Err)
