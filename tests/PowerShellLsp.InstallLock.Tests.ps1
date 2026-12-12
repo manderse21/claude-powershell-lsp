@@ -17,12 +17,19 @@
 # The orchestrated pair (lock-pair) runs each of its two installers, unchanged, under a driver
 # that stands in for a command or two the installer calls, so that "the second waited for the
 # first" is arranged and not won by whichever process happens to be faster (dispatch 000321).
+# The three cold installers (lock-concurrency) run under the same driver: the one that takes the
+# lock is held until the other two have found it held (dispatch 000327). The driver counts a wait
+# only where Enter-InstallLock asked about the lock file again (lock-driver; dispatch 000327,
+# amendment REL4-RC1).
 #
 # RED CONTROL. This file, copied into the base tree (654f824) and run there, fails the cases
-# that depend on the lock: three cold installers (an installer fails or the install does not
-# verify), the orchestrated pair, and the held-lock bound (the base installs straight through a
-# lock it does not know about). Measured on both local hosts; recorded in the dispatch 000316
-# record. The staging recognisers below therefore know the base's names as well as the new ones.
+# that depend on the lock: three cold installers (an installer fails, or the install does not
+# verify, or -- since dispatch 000327 holds the one that takes the lock -- all three extract at
+# once: there, on both local hosts, one PSES installer failed and the three PSScriptAnalyzer
+# installers all extracted), the orchestrated pair, and the held-lock bound (the base installs
+# straight through a lock it does not know about). Measured on both local hosts; recorded in the
+# dispatch 000316 and 000327 records. The staging recognisers below therefore know the base's
+# names as well as the new ones.
 #
 # ASCII only (Windows PowerShell 5.1 reads UTF-8 without a BOM as Windows-1252).
 
@@ -129,9 +136,17 @@ BeforeAll {
         #     PSES's two mostly fail earlier, over the download and the extraction directory, whose names were fixed
         #     then. Today's stage under names of their own, so a broken lock can leave the outcome clean; the checks
         #     that the second one waited fail all the same.
-        #   Test-Path, for the second: the real one, which writes 'second-waiting' the SECOND time the installer asks
-        #     about its lock file. Enter-InstallLock asks before each attempt to open it, so a second question means
-        #     the first attempt found the lock held: the installer is waiting for it.
+        #   Test-Path, for the second: the real one, which writes 'second-waiting' the SECOND time Enter-InstallLock
+        #     asks about the installer's lock file. Enter-InstallLock asks before each attempt to open it, so its second
+        #     question means its first attempt found the lock held: the installer is waiting for it. Only its questions
+        #     count (dispatch 000327, amendment REL4-RC1): on Linux and macOS the installer that creates the lock file
+        #     asks about it once more, from Set-OwnerOnlyMode before its chmod, and that is the lock's holder, not a
+        #     waiter -- counted, it failed the three cold installers on every non-Windows host. Every question about the
+        #     lock file is logged, one line naming the function that asked, to '<role>-asked'.
+        # THE THREE COLD INSTALLERS (dispatch 000327) run under the same driver as 'c1', 'c2' and 'c3', started
+        # together. Each is held where the first one of the pair is -- the one that takes the lock extracts, writes
+        # '<role>-extracted' and stays there until the test writes 'go' -- and each writes '<role>-waiting' where the
+        # second one of the pair writes 'second-waiting'.
         # The driver exits as the installer would under -File: its exit code, 1 for an error that ends it, else 0.
         # (For an installer that sets $ErrorActionPreference to Stop, as both do: the 'try' below would also end one
         # that means to go on after an error.)
@@ -151,18 +166,23 @@ function Expand-Archive {
         while (-not [System.IO.File]::Exists($PairFinalFile) -and $pairClock.ElapsedMilliseconds -lt 60000) { [System.Threading.Thread]::Sleep(5) }
         return
     }
-    [System.IO.File]::WriteAllText((Join-Path $PairDir 'first-extracted'), $PairRole)
+    [System.IO.File]::WriteAllText((Join-Path $PairDir ($PairRole + '-extracted')), $PairRole)
     while (-not [System.IO.File]::Exists((Join-Path $PairDir 'go')) -and $pairClock.ElapsedMilliseconds -lt 300000) {
         [System.Threading.Thread]::Sleep(20)
     }
 }
-if ($PairRole -eq 'second') {
+if ($PairRole -ne 'first') {
     $global:PairLockAsked = 0
     function Test-Path {
         # No param block: $args carries every argument on exactly as the installer gave it, named ones included.
         if (@($args | Where-Object { ([string]$_).EndsWith($PairLockName, [System.StringComparison]::Ordinal) }).Count -gt 0) {
-            $global:PairLockAsked++
-            if ($global:PairLockAsked -eq 2) { [System.IO.File]::WriteAllText((Join-Path $PairDir 'second-waiting'), $PairRole) }
+            # Frame 0 is this stand-in; frame 1 is the function that asked.
+            $pairAsker = [string]@(Get-PSCallStack)[1].FunctionName
+            [System.IO.File]::AppendAllText((Join-Path $PairDir ($PairRole + '-asked')), ($pairAsker + "`n"))
+            if ($pairAsker -eq 'Enter-InstallLock') {
+                $global:PairLockAsked++
+                if ($global:PairLockAsked -eq 2) { [System.IO.File]::WriteAllText((Join-Path $PairDir ($PairRole + '-waiting')), $PairRole) }
+            }
         }
         Microsoft.PowerShell.Management\Test-Path @args
     }
@@ -179,8 +199,9 @@ exit $global:LASTEXITCODE
         # Start one shipped installer as a child process against $DataRoot, offline from the
         # bundle. Its temp directory is private (under the root), which is where ensure-pssa
         # staged before this leg -- so the base's staging is observable too. -Pair runs it, unchanged,
-        # under the lock-pair driver (New-Er4PairDriver) as that pair's 'first' or 'second' installer.
-        param([string]$Component, [string]$DataRoot, [string]$ScriptsDir = $script:ScriptsDir, [ValidateSet('', 'first', 'second')][string]$Pair = '')
+        # under the lock-pair driver (New-Er4PairDriver) as that pair's 'first' or 'second' installer, or as
+        # one of the three cold installers ('c1', 'c2', 'c3').
+        param([string]$Component, [string]$DataRoot, [string]$ScriptsDir = $script:ScriptsDir, [ValidateSet('', 'first', 'second', 'c1', 'c2', 'c3')][string]$Pair = '')
         $tmp = Join-Path $DataRoot 'tmp'
         New-Item -ItemType Directory -Force -Path $tmp | Out-Null
         $psi = New-Object System.Diagnostics.ProcessStartInfo
@@ -485,13 +506,44 @@ Describe 'ER4 lock-concurrency: three cold installers on one empty data root (di
         @{ Component = 'pses'; Starts = 'Bootstrapping PSES '; Done = 'PSES bootstrap complete \(source: bundle\)' },
         @{ Component = 'pssa'; Starts = 'vendoring PSScriptAnalyzer '; Done = 'vendored at .*\(source: bundle\)' }
     ) {
+        # THE OVERLAP IS ARRANGED, NOT HOPED FOR (dispatch 000327). The three used to be started together and left to
+        # it, and the test failed whenever one of them started only after another had finished (on a loaded host a
+        # cold start can take longer than a whole install): the late one found the marker, took the lock-free fast
+        # path, and never waited. Now each runs, unchanged, under the lock-pair driver (New-Er4PairDriver): the one
+        # that takes the lock is held in its extraction until the other two have found the lock held -- the facts
+        # the driver records -- and only then does the test let it go on. Every wait is on such a fact (or on every
+        # installer having ended), never on time.
         $root = New-Er4Root -Tag ('c3' + $Component)
-        $runs = @(1..3 | ForEach-Object { Start-Er4Installer -Component $Component -DataRoot $root })
+        $pairDir = Get-Er4PairDir -DataRoot $root
+        $roles = @('c1', 'c2', 'c3')
+        $runs = @($roles | ForEach-Object { Start-Er4Installer -Component $Component -DataRoot $root -Pair $_ })
+        $sw = [System.Diagnostics.Stopwatch]::StartNew()
+        while ((@($roles | Where-Object { Test-Path -LiteralPath (Join-Path $pairDir ($_ + '-extracted')) }).Count -lt 1 -or
+                @($roles | Where-Object { Test-Path -LiteralPath (Join-Path $pairDir ($_ + '-waiting')) }).Count -lt 2) -and
+            @($runs | Where-Object { -not $_.Process.HasExited }).Count -gt 0 -and $sw.ElapsedMilliseconds -lt 120000) { Start-Sleep -Milliseconds 10 }
+        Set-Content -LiteralPath (Join-Path $pairDir 'go') -Value 'go' -Encoding ascii
         $results = @($runs | ForEach-Object { Wait-Er4Installer -Run $_ })
+        # A FAILED INSTALLER LEAVES ITS RECORD (dispatch 000327, review S1 of the successor run). On a loaded Windows
+        # PowerShell 5.1 host one PSES installer once exited 1 here with a sharing violation inside its own install steps
+        # (scripts/ensure-pses.ps1, the catch of its install try), and the AfterAll then removed the log that said how far
+        # it had got. So before any assertion: the component's log and the files the driver wrote, to the output. This
+        # prints only; it asserts and retries nothing.
+        if (@($results | Where-Object { $_.TimedOut -or $_.ExitCode -ne 0 }).Count -gt 0) {
+            Write-Host ('[three cold installers] ' + $Component + ': an installer failed; the driver wrote: ' +
+                ((@(Get-ChildItem -LiteralPath $pairDir -File -ErrorAction SilentlyContinue | ForEach-Object { $_.Name }) | Sort-Object) -join ', '))
+            Write-Host ('[three cold installers] ' + $Component + ': its log:' + [Environment]::NewLine + (Get-Er4Log -Component $Component -DataRoot $root))
+        }
         foreach ($r in $results) {
             $r.TimedOut | Should -BeFalse
             $r.ExitCode | Should -Be 0 -Because ('every installer must succeed; stderr: ' + $r.Err)
         }
+        # The overlap the test exists for, as the driver recorded it: one installer extracted, holding the lock, while
+        # each of the other two found the lock held.
+        $extracted = @($roles | Where-Object { Test-Path -LiteralPath (Join-Path $pairDir ($_ + '-extracted')) })
+        $waiting = @($roles | Where-Object { Test-Path -LiteralPath (Join-Path $pairDir ($_ + '-waiting')) })
+        $extracted.Count | Should -Be 1 -Because 'exactly one installer extracts, under the driver, which holds it there'
+        $waiting.Count | Should -Be 2 -Because 'the driver must have seen each of the other two find the lock held'
+        $waiting | Should -Not -Contain $extracted[0] -Because 'the one that extracted held the lock; it never waited for it'
         $log = Get-Er4Log -Component $Component -DataRoot $root
         Get-Er4Count -Text $log -Pattern ([regex]::Escape($Starts)) | Should -Be 1 -Because 'exactly one installer installs'
         Get-Er4Count -Text $log -Pattern $Done | Should -Be 1
@@ -499,6 +551,68 @@ Describe 'ER4 lock-concurrency: three cold installers on one empty data root (di
         Get-Er4Count -Text $log -Pattern 'marker found under the install lock' | Should -Be 2 -Because 'and found the marker'
         @(Get-Er4InstallProblem -Component $Component -DataRoot $root) | Should -BeNullOrEmpty
         @(Get-Er4StagingItem -Component $Component -DataRoot $root) | Should -BeNullOrEmpty -Because 'no staging survives a clean install'
+    }
+}
+
+Describe 'ER4 lock-driver: the driver records a wait only where Enter-InstallLock asked again (dispatch 000327)' {
+    # WHY (dispatch 000327, amendment REL4-RC1). The three cold installers above failed on every Linux, macOS and
+    # container host -- 'Expected 2 ... but got 3' at their count of waiters -- because the driver's Test-Path stand-in
+    # counted every question about the lock file, and there the installer that creates the lock file asks about it once
+    # more: Enter-InstallLock contains the new file (Set-ContainedFileMode), and Set-OwnerOnlyMode tests the path before
+    # its chmod. The lock's holder was recorded as a waiter. The stand-in now counts Enter-InstallLock's own questions
+    # only, and logs who asked each one. These two cases pin that on every host: a stand-in installer runs the
+    # library's own Enter-InstallLock under the driver, with Test-OnWindows answering $false, so that Windows takes the
+    # Linux and macOS path as well (there it changes nothing).
+    BeforeAll {
+        function script:New-Er4DriverInstaller {
+            # A stand-in for ensure-pses.ps1, run by the driver: it takes and lets go of its data root's pses lock the way
+            # the installer does, through the library's Enter-InstallLock. Exit 3 when it could not take the lock.
+            param([string]$DataRoot)
+            $dir = Join-Path $DataRoot 'standin'
+            New-Item -ItemType Directory -Force -Path $dir | Out-Null
+            $lib = (Join-Path $script:ScriptsDir 'lib/lsp-common.ps1').Replace("'", "''")
+            Set-Content -LiteralPath (Join-Path $dir 'ensure-pses.ps1') -Encoding ascii -Value @(
+                '$ErrorActionPreference = ''Stop''',
+                (". '" + $lib + "'"),
+                '# From here on the library takes its Linux and macOS path, on every host.',
+                'function Test-OnWindows { return $false }',
+                '$l = Enter-InstallLock -Path (Get-InstallLockPath -DataRoot $env:CLAUDE_PLUGIN_DATA -Component ''pses'') -TimeoutMs 60000 -PollMs 50',
+                'if (-not $l.Acquired) { [Console]::Error.WriteLine($l.Error); exit 3 }',
+                'Exit-InstallLock -Lock $l',
+                'exit 0')
+            return $dir
+        }
+    }
+
+    It 'the installer that creates the lock file asks about it again, and the driver records no wait for it' {
+        $root = New-Er4Root -Tag 'drvh'
+        $pairDir = Get-Er4PairDir -DataRoot $root
+        $r = Wait-Er4Installer -Run (Start-Er4Installer -Component 'pses' -DataRoot $root -ScriptsDir (New-Er4DriverInstaller -DataRoot $root) -Pair 'c1') -TimeoutMs 120000
+        $r.TimedOut | Should -BeFalse
+        $r.ExitCode | Should -Be 0 -Because ('the stand-in installer takes the lock and lets it go; stderr: ' + $r.Err)
+        Test-Path -LiteralPath (Join-Path $pairDir 'c1-waiting') | Should -BeFalse -Because 'the installer that took the lock at once never waited for it'
+        # The question the driver must not count was asked: without it this case would pass having shown nothing.
+        (@([System.IO.File]::ReadAllLines((Join-Path $pairDir 'c1-asked'))) -join ',') |
+            Should -BeExactly 'Enter-InstallLock,Set-OwnerOnlyMode' -Because 'the holder asks before it opens the lock file, and again in Set-OwnerOnlyMode once it has created it'
+    }
+
+    It 'an installer that finds the lock held is recorded as waiting, and takes the lock once it is let go' {
+        $root = New-Er4Root -Tag 'drvw'
+        $pairDir = Get-Er4PairDir -DataRoot $root
+        $held = Lock-Er4File -Path (Get-Er4LockPath -Component 'pses' -DataRoot $root)
+        try {
+            $run = Start-Er4Installer -Component 'pses' -DataRoot $root -ScriptsDir (New-Er4DriverInstaller -DataRoot $root) -Pair 'c1'
+            $sw = [System.Diagnostics.Stopwatch]::StartNew()
+            while (-not (Test-Path -LiteralPath (Join-Path $pairDir 'c1-waiting')) -and -not $run.Process.HasExited -and
+                $sw.ElapsedMilliseconds -lt 60000) { Start-Sleep -Milliseconds 10 }
+        } finally { $held.Dispose() }
+        $r = Wait-Er4Installer -Run $run -TimeoutMs 120000
+        $r.TimedOut | Should -BeFalse
+        $r.ExitCode | Should -Be 0 -Because ('the stand-in installer takes the lock once this test lets it go; stderr: ' + $r.Err)
+        Test-Path -LiteralPath (Join-Path $pairDir 'c1-waiting') | Should -BeTrue -Because 'its first attempt found the lock held'
+        $asked = @([System.IO.File]::ReadAllLines((Join-Path $pairDir 'c1-asked')))
+        $asked.Count | Should -BeGreaterOrEqual 2
+        @($asked | Where-Object { $_ -cne 'Enter-InstallLock' }) | Should -BeNullOrEmpty -Because 'an installer that found the lock file there never contains it'
     }
 }
 
@@ -1693,5 +1807,176 @@ Describe 'FU7 deadline: the whole acquisition ends 140 s after its first request
         $k.B.Killed | Should -BeFalse
         $k.B.ExitCode | Should -Be 0 -Because ('the waiter installs once the lock is released; stderr: ' + $k.B.StdErr)
         @(Get-Er4InstallProblem -Component 'pssa' -DataRoot $k.Root) | Should -BeNullOrEmpty
+    }
+}
+
+# ------------------------------------------------------------------------------------------------------
+# FU7's race control, made deterministic (dispatch 000327, item E). The 'race' control above guards option W
+# by chance: its 24 deadlines fall 2 to 70 ms after the gallery fallback's wrapper (Invoke-WithinAcquisitionStallBound)
+# is called, and without W it fails only when one of them happens to fall where a stop is lost -- after the wrapper's
+# last PowerShell command and before PowerShell registers the wrapper's pipeline with the runspace. Its RED control,
+# W taken out, went red in 2 of 5 runs (dispatch 000322).
+#
+# HERE THE STOP IS HELD UNTIL THE WRAPPER IS THERE, on every run, through the test's own stand-ins (in a child of this
+# host, against the shipped library, unchanged):
+#   1. The block takes the deadline state's lock. The deadline's watcher sets Fired before it stops anything, and a
+#      synchronized hashtable takes that lock to set a value: the stop cannot start.
+#   2. A stand-in for the wrapper's one Get-Variable call -- the line that reads $deadlineState for option W -- makes the
+#      real call, then puts a handler on the wrapper's pipeline. PowerShell raises its 'Running' state on this thread
+#      inside Invoke(), before it registers the pipeline (PowerShell.Prepare, then PipelineBase.CoreInvoke).
+#   3. The handler lets the lock go and waits until the stop has been carried out: the stop thread stops the pipelines
+#      nested in the deadline's (none is registered yet), marks the deadline's pipeline stopping, and then calls
+#      StopProcessing on each command running in it -- the test's own cmdlet among them (Invoke-HeldStopBlock), which
+#      sets what the handler waits on (LocalPipeline.StopHelper, PipelineStopper.Stop, PipelineProcessor.Stop).
+#   4. Invoke() goes on and the wrapper's pipeline runs: only option W's handover lets the deadline's watcher stop it.
+#      Without W it runs on to its own 10 s bound.
+# Without W it fails on every run; with W it passes on every run (both hosts, dispatch 000327). "Without W" is dispatch
+# 000322's red-noW: the handover ($stallOuter.Inner = $stallNested) removed and W's read -- the Get-Variable call the
+# stand-in rides on -- kept. With the read gone too, or rewritten as anything but a Get-Variable call, the stand-in never
+# puts its handler on and the case fails on its own record of the arrangement (the counts below), not on a lost stop.
+# Every hold is on a fact. The one assumption: the block takes the lock within the deadline, which is 2 s here so that a
+# slow start of the block is not a race; the case checks on every run that the arrangement was made, so a slower host
+# fails it loudly, never vacuously.
+# ------------------------------------------------------------------------------------------------------
+
+Describe 'FU7 deadline, option W held: a stop held until the gallery fallback''s wrapper starts its pipeline still stops what that wrapper runs, on every run (dispatch 000327)' {
+    BeforeAll {
+        $script:HeldRuns = 6
+        $root = New-Er4Root -Tag 'f7hd'
+        $script:HeldTypes = Join-Path $root 'held-types.cs'
+        Set-Content -LiteralPath $script:HeldTypes -Encoding ascii -Value @'
+using System;
+using System.Collections;
+using System.Management.Automation;
+using System.Threading;
+namespace PowerShellLspTests.HeldStop {
+    public static class Hold {
+        private static object root;
+        public static readonly ManualResetEventSlim StopSeen = new ManualResetEventSlim(false);
+        public static int Attached;
+        public static int Reached;
+        public static int Released;
+        public static int Held;
+        // The block, on the thread that runs it: take the deadline state's lock, so its watcher cannot set Fired.
+        public static void Take(Hashtable deadlineState) {
+            StopSeen.Reset();
+            object r = deadlineState.SyncRoot;
+            Monitor.Enter(r);
+            root = r;
+        }
+        // The block's finally: let the lock go if the handler has not.
+        public static void Drop() {
+            object r = root;
+            if (r != null && Monitor.IsEntered(r)) { Monitor.Exit(r); }
+            root = null;
+        }
+        public static void Attach(PowerShell pipeline) {
+            pipeline.InvocationStateChanged += OnState;
+            Interlocked.Increment(ref Attached);
+        }
+        // On this thread, inside Invoke(), before the pipeline is registered: let the stop go, and wait until it has
+        // been carried out (the cmdlet below is told to stop only after that).
+        private static void OnState(object sender, PSInvocationStateChangedEventArgs e) {
+            if (e.InvocationStateInfo.State != PSInvocationState.Running) { return; }
+            Interlocked.Increment(ref Reached);
+            object r = root;
+            if (r != null && Monitor.IsEntered(r)) { Monitor.Exit(r); Interlocked.Increment(ref Released); }
+            if (StopSeen.Wait(30000)) { Interlocked.Increment(ref Held); }
+        }
+    }
+    [Cmdlet(VerbsLifecycle.Invoke, "HeldStopBlock")]
+    public class InvokeHeldStopBlockCommand : PSCmdlet {
+        [Parameter(Mandatory = true)]
+        public ScriptBlock Action { get; set; }
+        protected override void ProcessRecord() {
+            foreach (PSObject o in Action.Invoke()) { WriteObject(o); }
+        }
+        protected override void StopProcessing() { Hold.StopSeen.Set(); }
+    }
+}
+'@
+        $script:HeldScript = Join-Path $root 'held-control.ps1'
+        Set-Content -LiteralPath $script:HeldScript -Encoding ascii -Value @'
+param([string]$Lib, [string]$TypesFile, [int]$Runs)
+Set-StrictMode -Version Latest
+$ErrorActionPreference = 'Stop'
+$ProgressPreference = 'SilentlyContinue'
+. $Lib
+if ($null -eq (Get-Command Invoke-WithinAcquisitionDeadline -ErrorAction SilentlyContinue)) { 'RESULT|no deadline in this tree'; exit 0 }
+$why = Initialize-AcquisitionNetTypes
+Add-Type -TypeDefinition ([System.IO.File]::ReadAllText($TypesFile))
+Import-Module -Assembly ([PowerShellLspTests.HeldStop.Hold].Assembly)
+$armed = @{ On = $false }
+function Get-Variable {
+    # The stand-in for the one Get-Variable call in Invoke-WithinAcquisitionStallBound: the real call, then, once a run,
+    # the handler on the wrapper's pipeline ($stallNested, read through the scopes as the wrapper reads $deadlineState).
+    $value = Microsoft.PowerShell.Utility\Get-Variable @args
+    if ($armed.On -and (@($args) -contains 'deadlineState')) {
+        $armed.On = $false
+        [PowerShellLspTests.HeldStop.Hold]::Attach($stallNested)
+    }
+    $value
+}
+$lost = @()
+$longest = 0L
+$leaked = 0
+for ($i = 0; $i -lt $Runs; $i++) {
+    $open = @(Get-Runspace | Where-Object { $_.RunspaceStateInfo.State -eq 'Opened' }).Count
+    $armed.On = $true
+    $one = [System.Diagnostics.Stopwatch]::StartNew()
+    try {
+        $null = Invoke-WithinAcquisitionDeadline -DeadlineMs 2000 -Action {
+            [PowerShellLspTests.HeldStop.Hold]::Take($deadlineState)
+            try {
+                Invoke-HeldStopBlock -Action { Invoke-WithinAcquisitionStallBound -StallMs 10000 -Action { Start-Sleep -Seconds 60 } }
+            } finally { [PowerShellLspTests.HeldStop.Hold]::Drop() }
+        }
+    } catch { $armed.On = $false }
+    if ($one.ElapsedMilliseconds -ge 6000) { $lost += $one.ElapsedMilliseconds }
+    if ($one.ElapsedMilliseconds -gt $longest) { $longest = $one.ElapsedMilliseconds }
+    if (@(Get-Runspace | Where-Object { $_.RunspaceStateInfo.State -eq 'Opened' }).Count -gt $open) { $leaked++ }
+}
+'RESULT|held|' + $lost.Count + '|' + $longest + '|' + ($lost -join ' ') + '|' + $leaked + '|' + $why + '|' +
+    [PowerShellLspTests.HeldStop.Hold]::Attached + '|' + [PowerShellLspTests.HeldStop.Hold]::Reached + '|' +
+    [PowerShellLspTests.HeldStop.Hold]::Released + '|' + [PowerShellLspTests.HeldStop.Hold]::Held
+exit 0
+'@
+        $psi = New-Object System.Diagnostics.ProcessStartInfo
+        $psi.FileName = $script:HostExe
+        $psi.UseShellExecute = $false
+        $psi.RedirectStandardOutput = $true
+        $psi.RedirectStandardError = $true
+        $psi.CreateNoWindow = $true
+        Add-ProcessArguments $psi @('-NoLogo', '-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', $script:HeldScript,
+            '-Lib', (Join-Path $script:ScriptsDir 'lib/lsp-common.ps1'), '-TypesFile', $script:HeldTypes, '-Runs', [string]$script:HeldRuns)
+        $p = [System.Diagnostics.Process]::Start($psi)
+        [void]$script:Er4Children.Add($p)
+        $out = $p.StandardOutput.ReadToEndAsync()
+        $err = $p.StandardError.ReadToEndAsync()
+        # A guard on a child that hangs, never the measure: six runs end in about 20 s with W, in about 80 s without it.
+        $script:HeldDone = $p.WaitForExit(300000)
+        if (-not $script:HeldDone) { try { $p.Kill() } catch { }; [void]$p.WaitForExit(15000) }
+        [void]$out.Wait(5000); [void]$err.Wait(5000)
+        $script:HeldOut = [string]$out.Result
+        $script:HeldErr = [string]$err.Result
+        Write-Host ('FU7 held: ' + $script:HeldOut.Trim())
+    }
+
+    It 'the stop is held until the wrapper starts its pipeline -- after its last command, before the runspace registers it -- and still stops it, on every one of 6 runs: none lost, none leaves a runspace open' {
+        $script:HeldDone | Should -BeTrue -Because ('the control must end by itself; stderr: ' + $script:HeldErr)
+        $line = @($script:HeldOut -split "`r?`n" | Where-Object { $_.StartsWith('RESULT|') })
+        $line.Count | Should -Be 1 -Because ('one result line; stdout: ' + $script:HeldOut + ' stderr: ' + $script:HeldErr)
+        $f = $line[0].Split('|')
+        $f.Count | Should -Be 11 -Because ('the library under test must have the deadline: ' + $line[0])
+        $f[6] | Should -BeNullOrEmpty -Because 'the stall bound''s types must have been built, or the wrapper runs its block inline and this shows nothing'
+        # The arrangement, as the stand-ins recorded it: on every run the handler was put on the wrapper's pipeline, was
+        # reached as that pipeline started, let the held stop go, and saw it carried out before the pipeline ran.
+        [int]$f[7] | Should -Be $script:HeldRuns -Because 'the stand-in must have put the handler on the wrapper''s pipeline on every run'
+        [int]$f[8] | Should -Be $script:HeldRuns -Because 'the handler must have been reached as the pipeline started, on every run'
+        [int]$f[9] | Should -Be $script:HeldRuns -Because 'the stop must have been held until then, on every run'
+        [int]$f[10] | Should -Be $script:HeldRuns -Because 'the stop must have been carried out before the pipeline ran, on every run'
+        $f[2] | Should -Be '0' -Because ('no stop may be lost (the runs that lost it took, in ms: ' + $f[4] + ')')
+        [long]$f[3] | Should -BeLessThan 6000 -Because 'every run, the longest included, ends well before the wrapped call''s own 10 s bound'
+        $f[5] | Should -Be '0' -Because 'no run may leave a runspace of the wrapper open'
     }
 }

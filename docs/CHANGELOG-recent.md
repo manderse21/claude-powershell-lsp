@@ -48,6 +48,35 @@ A pin bump that changes observable diagnostics behavior ships as a MINOR; a pure
 security/patch re-pin with no behavior change ships as a PATCH.
 
 ## [Unreleased]
+PATCH: **The known timing-sensitive tests, all but the honor tests of dispatch 000018 (ruling FU4-RC4), no longer
+depend on how fast the host is, and four of the suite's own spawners no longer leave a child running on Windows
+PowerShell 5.1** (test-only; dispatch 000327, leg REL4; owner
+ruling FU6-R2, option (b); rulings REL4-R1 and REL4-R2). Tests and their fixtures only: nothing under `scripts/`
+changes, no assertion, expected value, timeout or bound is loosened, and nothing is skipped, retried or tagged out of
+a run. The Benchmark's warm-path tests now run on the daemon the last cold-start iteration has just timed to ready and
+keep no wait of their own; they used to start a daemon of their own and ask 80 times, 100 ms apart, whether it was
+ready, so with PSES's start delayed 9 s -- the cold-start median still inside its 20 s bound, which is unchanged --
+three of them failed. The broken-pipe guard's stub writes its pid file whole, to a temporary name and then renamed,
+and the test holds until that file holds a non-zero pid: a read between the file's creation and its content got 0 in 2
+of 16 ubuntu-pwsh jobs. The three cold installers run under the orchestrated pair's driver, so the one that takes the
+install lock is held until the other two have found it held, and the test asserts that overlap; one that started only
+after another had finished used to fail it. The driver counts as a wait only a second question from `Enter-InstallLock`
+itself: on Linux and macOS the installer that creates the lock file asks about it once more before its `chmod`, and
+counted, that holder of the lock failed the test on every non-Windows host (amendment REL4-RC1). FU7's race control
+guarded option W only by chance; a second control now holds the acquisition deadline's stop until the gallery
+fallback's wrapper starts its pipeline, so with W's handover removed every run loses the stop and with W none does.
+Four of the suite's spawners -- `Invoke-HiHook`,
+`Invoke-PluginHook`, `Invoke-CaptureU` and `Invoke-CaptureC`, the four the leg's charter names -- stopped a child they
+gave up on with `Process.Kill($true)`, which Windows PowerShell 5.1 does not have, behind a `catch` that hid the
+failure, so each run of the hook-instrumentation tests left three children running there; they now stop the child's
+tree on either host, fail the case if it survives, and the hook-instrumentation tests check after each case that none
+does. Six more spawners, and one test that starts its child itself, still give up that way; `docs/DEV_NOTES.md`
+names them for a follow-up. Review finding F10
+of dispatch 000319 gets its test: with no settings file, a document a query opened before the first diagnostics
+request is cached as before. Ruling FU4-RC5's question is answered without a change: the FU4 tests' elapsed-time
+helper no longer fails on Linux or macOS. Each new or changed test fails with its trigger or its defect put back and
+passes now; `docs/DEV_NOTES.md` gives one line per item. No knob, status token, CLI flag or exit code is added.
+
 MINOR: **The doctor holds PowerShell 7 to the 7.4.6 floor and reads an answer to initialize without an initialize
 result as UNKNOWN; it stops a probe driver it gave up on under Windows PowerShell 5.1 too; the SessionStart reap
 survives a session record it cannot read; SessionEnd keeps the record of a daemon it could not stop; the plugin reads
