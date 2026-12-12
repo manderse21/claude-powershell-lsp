@@ -27,6 +27,15 @@ SessionEnd    -> scripts/session-end.ps1
                    pipe {shutdown} -> daemon sends LSP shutdown/exit to PSES, exits
 ```
 
+**SessionEnd may be cut short.** Claude Code ends a plugin's SessionEnd hook about two seconds after
+starting it, whatever `timeout` the plugin's manifest declares: measured on Claude Code 2.1.332, 2.1.263
+and 2.1.261 on Windows, the hook was killed 1.9 to 2.4 s after its start with no `timeout` declared and
+with 5 or 10 s, and the shipped `session-end.ps1`, run as the plugin's hook on 2.1.332, was cut in every
+trial -- with a stand-in answering on the pipe it sent the shutdown in 3 of 6, and its fallback never ran
+(dispatch 000318, owner ruling FU5-R2; the measurement is in [DEV_NOTES](DEV_NOTES.md)). A daemon the hook
+did not stop ends itself after `idleTtlMin` minutes with no request (30 by default;
+[configuration](configuration.md#idlettlmin)).
+
 All scripts run `-NoLogo -NoProfile`, write nothing to stdout on the daemon/LSP path, and keep all
 state, logs, and pids under `CLAUDE_PLUGIN_DATA` only. The full flow from edit to banner is in
 [ARCHITECTURE.md](../ARCHITECTURE.md).

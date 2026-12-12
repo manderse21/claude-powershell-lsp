@@ -32,9 +32,12 @@ and `claude-code-compat` is **advisory** and is described under
 
 **The two PowerShell roles are not interchangeable, and the distinction is the whole posture:**
 
-- **Hook interpreter -- `pwsh` (PowerShell 7) is required.** Since 1.1.1 the plugin's hooks run
-  under `pwsh` only. Windows PowerShell 5.1 is **not** supported as the hook interpreter
-  ([README.md](../README.md), "Platform support").
+- **Hook interpreter -- `pwsh` (PowerShell 7.4.6 or later) is required.** Since 1.1.1 the plugin's
+  hooks run under `pwsh` only. Windows PowerShell 5.1 is **not** supported as the hook interpreter
+  ([README.md](../README.md), "Platform support"). 7.4.6 is the floor the pinned PSScriptAnalyzer
+  1.25.0 sets: it refuses to load on PowerShell 7 below 7.4.6, so its installer fails there in every
+  session, and the preflight doctor reads `FAIL` for such a `pwsh`. A PowerShell 7 below 7.4.6 is
+  neither supported nor tested.
 - **PSES child host -- 5.1 is supported here.** Windows PowerShell 5.1 is a supported host for the
   PowerShell Editor Services child process, selected with the `ps_host` knob set to `powershell`.
 - **What the `windows-powershell` CI leg proves.** It exercises the **shared-library surface** under

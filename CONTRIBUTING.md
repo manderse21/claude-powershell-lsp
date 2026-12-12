@@ -16,8 +16,9 @@ narrowly-scoped changes are the easiest to accept.
 
 ## Prerequisites
 
-- **PowerShell 7+ (`pwsh`)** on your PATH (`pwsh -v`). This is the test host on every
-  platform.
+- **PowerShell 7.4.6 or later (`pwsh`)** on your PATH (`pwsh -v`). This is the test host on every
+  platform. The pinned PSScriptAnalyzer 1.25.0 refuses to load on PowerShell 7 below 7.4.6
+  ([README, Platform support](./README.md#platform-support)).
 - **git**, and the GitHub CLI (`gh`) if you want to verify release provenance.
 - Pester 5 is **not** something you install by hand -- the test runner installs it to the
   `CurrentUser` scope automatically if it is missing (never machine-global).
