@@ -143,12 +143,12 @@ yourself:
 ```
 
 The PSScriptAnalyzer acquisition path is **verified `.nupkg` download first**; only if that
-download fails (offline / proxy -- after its retries, or at once when an attempt ran for its whole
-60 s bound) does it fall back to the Gallery over PackageManagement, which retrieves the **same
-pinned `.nupkg`** and passes it through the **same** SHA-256 gate before use. Both run inside the
-140 s that one installer run's whole acquisition has: a download still receiving when that
-deadline falls is stopped there, and the fallback is not tried. A hash **mismatch** never falls
-back -- it fails closed, on the fallback exactly as on the primary.
+download fails (offline / proxy -- after its retries, or at once when a timeout ended an attempt
+that had run for its whole 60 s bound) does it fall back to the Gallery over PackageManagement,
+which retrieves the **same pinned `.nupkg`** and passes it through the **same** SHA-256 gate
+before use. Both run inside the 140 s that one installer run's whole acquisition has: a download
+still receiving when that deadline falls is stopped there, and the fallback is not tried. A hash
+**mismatch** never falls back -- it fails closed, on the fallback exactly as on the primary.
 
 ### Where the bytes may come from (sources are transport, pins are trust)
 

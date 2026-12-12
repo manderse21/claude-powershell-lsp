@@ -66,6 +66,8 @@ section below.
   stalled attempt came first. A nearer mirror is a way out of a slow link, and the offline bundle
   on local storage a way out of both
   ([offline and air-gapped installation](configuration.md#offline-and-air-gapped-installation)).
+  A bundle behind a mirror that keeps sending too slowly is not tried, because the mirror comes
+  first: unset `POWERSHELL_LSP_ARTIFACT_MIRROR_BASE` when you stage the bundle.
   A copy from a bundle or cache directory cannot be stopped: on storage that is slow or hangs, a
   run whose only source is such a copy and that needs longer than 140 s fails where it used to
   install, and holds the install lock until the copy ends (accepted as it is, owner ruling
@@ -107,7 +109,7 @@ section below.
   hook will double up or conflict with them.
 - **`/plugin` Errors tab shows `Executable not found in $PATH`** for the
   `powershell` server: `ps_host` points at an executable that is not on PATH.
-  Install PowerShell 7 (`pwsh`) or set `ps_host` to `powershell`.
+  Install PowerShell 7.4.6 or later (`pwsh`) or set `ps_host` to `powershell`.
 - **Startup reports `Failed to load LSP servers for plugin powershell-lsp: Error:
   Plugin option "profile" isn't set.`** (or the same message naming `ps_host` or
   `nativeServe`): **fixed -- update the plugin.** On Claude Code 2.1.233,

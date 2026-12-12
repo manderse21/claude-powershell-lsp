@@ -4,9 +4,9 @@
 > Section 6 said the PSScriptAnalyzer Gallery fallback is reached when the verified `.nupkg`
 > download "cannot complete (offline or proxied)". Since v1.36.0 (dispatch 000322) one installer
 > run's whole acquisition has a deadline, 140 s from its first request, and a download attempt that
-> ran for its whole 60 s bound is not tried again: the fallback is reached when the download fails
-> within that deadline, and a download still receiving when the deadline falls is stopped there
-> without reaching it **[V]** (`scripts/ensure-pssa.ps1`, "ACQUISITION DEADLINE"). Section 6 is
+> a timeout ended after its whole 60 s bound is not tried again: the fallback is reached when the
+> download fails within that deadline, and a download still receiving when the deadline falls is
+> stopped there without reaching it **[V]** (`scripts/ensure-pssa.ps1`, "ACQUISITION DEADLINE"). Section 6 is
 > corrected here, its superseded sentence recorded beneath it. Like r3, r4 does **not** re-finalize
 > the paper against a newer release; every other claim keeps the evidence state r3 states below.
 >
@@ -322,10 +322,10 @@ acquisition path -- the internal HTTPS mirror, a pre-staged local bundle, the `.
 direct download -- each verified against the same pin by `Test-PinnedFileHash` before use; a mismatch
 on any layer fails closed and never falls through to another **[V]**. **No acquisition route is
 outside that pin.** When the verified PSScriptAnalyzer `.nupkg` download fails (offline or proxied --
-after its retries, or at once when an attempt ran for its whole 60 s bound) within the 140 s that one
-installer run's whole acquisition has, the bootstrap reaches the same artifact over PackageManagement's
-transport with `Save-Package`, stages the `.nupkg` it saves, and hands it to the *same*
-`Test-PinnedFileHash` gate -- which runs on the `.nupkg` regardless of which layer produced it **[V]**
+after its retries, or at once when a timeout ended an attempt that had run for its whole 60 s bound)
+within the 140 s that one installer run's whole acquisition has, the bootstrap reaches the same artifact
+over PackageManagement's transport with `Save-Package`, stages the `.nupkg` it saves, and hands it to the
+*same* `Test-PinnedFileHash` gate -- which runs on the `.nupkg` regardless of which layer produced it **[V]**
 (`scripts/ensure-pssa.ps1`, "GALLERY FALLBACK, now a PINNED LAYER"); a download still receiving when
 that deadline falls is stopped there, and the fallback is not reached **[V]** (`scripts/ensure-pssa.ps1`,
 "ACQUISITION DEADLINE"). `/doctor` still reports the
@@ -345,9 +345,9 @@ pin did not verify **[V]** (`scripts/doctor.ps1`). A hash **mismatch** never tri
 > verified PSScriptAnalyzer `.nupkg` download cannot complete (offline or proxied)". That was accurate
 > when written and was superseded in v1.36.0 by dispatch 000322 (owner rulings FU7-R1 and FU7-RC2): one
 > installer run's whole acquisition now has a deadline, 140 s from its first request, and a download
-> attempt that ran for its whole 60 s bound is not tried again, so a download still receiving when that
-> deadline falls no longer reaches the fallback. The superseded text is recorded here by the same rule
-> as r3's correction.
+> attempt that a timeout ended after its whole 60 s bound is not tried again, so a download still
+> receiving when that deadline falls no longer reaches the fallback. The superseded text is recorded
+> here by the same rule as r3's correction.
 
 For disconnected estates, v1.32.0 ships an offline bundle that satisfies the same pinned,
 hash-verified bootstrap with no network path (section 10) **[V]**. The shipped capability inventory --

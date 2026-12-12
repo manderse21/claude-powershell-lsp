@@ -38,23 +38,27 @@ only with evidence that the declared policy was applied.** Org policy can now re
 one (`RequiredRules`, `ProhibitedSuppressions`); `doctor -Json` reports which policy was active on a device;
 `POWERSHELL_LSP_POLICY_MODE=closed` makes a missing policy file, or one that fails its integrity check, read
 `unavailable` on the edit instead of silently dropping its exclusions; and `docs/fleet-deployment.md` gives a fleet
-deployment recipe. Every way of certifying on the wrong settings that this cycle's reviews and audits found is now
-refused, and the refusal names it: a settings file nested below the scan root, or above it with no repository root; a
-scan root reached through a link, or a settings path PSScriptAnalyzer reads as a wildcard; a settings file
-PSScriptAnalyzer would reject, or one a host reads other than its bytes say; a required rule the merged settings cannot
-run; a directory the scan could not list.
+deployment recipe. A managed scan no longer certifies on the wrong settings by any route this cycle's reviews and audits
+found, but for two limits accepted with disclosure. Where it cannot show that the right settings governed -- a settings
+file nested below the scan root, or above it with no repository root; a scan root reached through a link; a settings
+file PSScriptAnalyzer would reject, or one a host reads other than its bytes say; a required rule the merged settings
+cannot run -- it is refused, and the refusal names why; a settings path PSScriptAnalyzer would read as a wildcard is
+handed to the analyzer as a copy it reads as written, or refused where no copy can be made. The two limits are a custom
+rule source that cannot run (K01b) and a settings file edited during a scan (K08); `docs/repository-scanning.md` gives
+the conditions under which a release gate may rest on a certified scan.
 
 What changes for an existing installation: `POWERSHELL_LSP_CAPTURE_MODE` defaults to `metadata`, and `full` is an
 explicit opt-in; the preflight doctor fails a PowerShell 7 below 7.4.6, the floor the pinned PSScriptAnalyzer 1.25.0
-sets; a scan's children run with the configuration the scan declares, so an ambient rule list, profile, analysis host,
-`formatOnEdit` or `orgPolicy` -- under any spelling either PowerShell reads -- no longer changes what a scan reports or
-rewrites what it scans; `scripts/lsp-scan.ps1` can exit `4` where 1.35.0 read clean, naming each file it could not show
-was analyzed and each directory it could not list; and SessionEnd keeps the session record of a daemon it could not
-stop. Installs and the daemon are sturdier: one installer runs at a time per data root, each download request is
-bounded at 60 s and one installer run's whole acquisition at 140 s, so a stalled download no longer holds the install
-lock or fails the session waiting on it; `ps_host` `powershell` works when PowerShell 7 starts it; a language-server
-error is reported as an error, never as an empty answer; a cache hit returns the analysis it cached with its status;
-and a file whose name holds `[`, `(`, `&` or a like character is analyzed.
+sets; a scan's children run with the configuration the scan declares, so an ambient rule list, profile or analysis host
+no longer changes what a scan reports, no ambient `formatOnEdit` -- under any spelling either PowerShell reads --
+rewrites what it scans, and a declared `-OrgPolicyPath` replaces an ambient `orgPolicy` under every such spelling;
+`scripts/lsp-scan.ps1` can exit `4` where 1.35.0 read clean, naming each file it could not show was analyzed and each
+directory it could not list; and SessionEnd keeps the session record of a daemon it could not stop. Installs and the
+daemon are sturdier: one installer runs at a time per data root, each download request is bounded at 60 s and one
+installer run's whole acquisition at 140 s, so a stalled download no longer holds the install lock or fails the session
+waiting on it; `ps_host` `powershell` works when PowerShell 7 starts it; a language-server error is reported as an
+error, never as an empty answer; a cache hit returns the analysis it cached with its status; and a file whose name holds
+`[`, `(`, `&` or a like character is analyzed.
 
 SLO T3 -- at most one edit per session answered "NOT checked", and only during cold start -- was missed at v1.33.0 and
 missed again when dispatch 000323 re-measured it at `5f16286` on a loaded host on 2026-12-06 (PowerShell 7: 5 of 15
@@ -207,7 +211,8 @@ a cache hit (both hosts) -- the two leftovers dispatch 000304 recorded did not s
 cases (`-FullNameFilter '*000325*'`); the scripted language server learns `initializeByStart`. Docs:
 [repository scanning](docs/repository-scanning.md#a-scan-root-reached-through-a-link-and-a-settings-path-read-as-a-wildcard-owner-rulings-rel2-r4-and-rel2-r5)
 and [configuration](docs/configuration.md#ps_host). Two managed-scan reason codes and two stderr warning lines are added;
-`docs/scan-receipt.schema.json` is unchanged. No knob, status token, CLI flag, exit code or timing constant is added.
+`docs/scan-receipt.schema.json` is unchanged by it. No knob, status token, CLI flag, exit code or timing constant is
+added.
 
 MINOR: **A scan below the repository's settings file is governed by it; with no repository root, a settings file above
 the scan root is named and a managed scan refuses it; and a file whose name holds `[`, `(`, `&` or a like character is
@@ -252,8 +257,8 @@ to `B1i-R3:` and `B1i-URI:` fail at the base -- most of the units because the fu
 the `B1i control:` tests pass at both. Docs:
 [repository scanning](docs/repository-scanning.md#which-settings-file-governs-a-scan-owner-rulings-q07-and-rv-01) and
 [configuration](docs/configuration.md#prohibitedsuppressions----forbidding-a-suppression-enforced-two-ways-dispatch-000294).
-One managed-scan reason code and one stderr warning line are added; `docs/scan-receipt.schema.json` is unchanged. No
-knob, status token, CLI flag or exit code is added.
+One managed-scan reason code and one stderr warning line are added; `docs/scan-receipt.schema.json` is unchanged by it.
+No knob, status token, CLI flag or exit code is added.
 
 PATCH: **An installer waiting for the install lock no longer fails behind another one whose downloads stall: all that
 one installer run downloads now has one deadline, 140 seconds from its first request** (dispatch 000322, leg FU7 --
@@ -646,8 +651,8 @@ hostile environment resolve exactly what they did before. Unchanged: every other
 (`settingsPath`, `editContextLines`, an undeclared `orgPolicy`, and `ruleset`, `moduleAwareness` and
 `referenceSurfacing` set directly -- measured, ruling ER2-R3), a managed scan still refuses an ambient analysis
 option (`config-ambient`, ruling ER2-R4), interactive sessions, the hooks, the daemon and the resolver.
-`scripts/lib/lsp-policy.ps1` and `docs/scan-receipt.schema.json` are unchanged, and no knob, status token, CLI flag
-or exit code is added. Binding the declared configuration into the scan receipt stays with leg A3.
+`scripts/lib/lsp-policy.ps1` and `docs/scan-receipt.schema.json` are unchanged by it, and no knob, status token, CLI
+flag or exit code is added. Binding the declared configuration into the scan receipt stays with leg A3.
 
 PATCH: **No test is excluded from the normal suite: the last temporary RED tag is retired** (test-only; dispatch
 000314, leg ER2 -- owner ruling ER2-R5). The fifteen `ScanRed-A3` tests in
@@ -703,9 +708,9 @@ scan is NOT CERTIFIED with the existing `analysis-incomplete` (and `analysis-emp
 PowerShell file was found). Under Windows PowerShell 5.1 a directory the host cannot address -- a path longer than
 260 characters, or a name ending in a dot or a space -- is one it could not list, and is named the same way (found
 by the leg's independent review, measured). `directory-unreadable` is not a receipt reason:
-`scripts/lib/lsp-policy.ps1` and `docs/scan-receipt.schema.json` are unchanged, and no exit code, status token,
-knob or CLI flag is added. A tree whose directories are all readable scans exactly as before. The scan root itself,
-and a listing failure on something that is not a directory, keep their previous behavior (measured; see
+`scripts/lib/lsp-policy.ps1` and `docs/scan-receipt.schema.json` are unchanged by it, and no exit code, status
+token, knob or CLI flag is added. A tree whose directories are all readable scans exactly as before. The scan root
+itself, and a listing failure on something that is not a directory, keep their previous behavior (measured; see
 `docs/repository-scanning.md`). `tests/PowerShellLsp.ScanUnlisted.Tests.ps1` proves it through
 `scripts/lsp-scan.ps1` with a real denial -- an access rule on Windows, mode 000 elsewhere, skipped with its reason
 when the process is root.
@@ -1309,7 +1314,7 @@ fallback; both the absent-value path and the unrecognized-value path share one s
 `captureMode` field still reports `raw` and `recognized`, so a misconfigured host stays visible
 as misconfigured rather than reading as inactive. THREAT-MODEL.md's T6.1 is amended again --
 narrowed, not withdrawn. No `userConfig` knob or diagnostics status token moved; `CONTRACT.md` is
-untouched.
+untouched by it.
 
 PATCH: **README's first screen now leads with the differentiator, not a feature list.** The top
 fold answers, in order, what an AI-generated PowerShell mistake costs, what this plugin actually
