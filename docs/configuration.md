@@ -210,6 +210,11 @@ publishes a settled, empty result: zero findings that look clean. So the daemon 
 the way PSScriptAnalyzer does, as data (parsed, never run), and when PSScriptAnalyzer would refuse it,
 the session falls back to PSES's default rules and the daemon log says why. The file is checked when a
 PSES session starts; an edit to it during a session is checked at the next session (owner ruling K08).
+Deleting it during a session is not checked either, and can make an edit read clean when it is not: PSES's
+next open or change then clears the diagnostics of every document it has open inside that pass, and the
+daemon stores that pass, so an identical request is served zero findings from its cache (measured by
+dispatch 000319's review, finding F1, on Windows PowerShell 5.1 and PowerShell 7; rechecking the settings
+file within a session is left to leg B2).
 The rules it checks, and what it cannot see, are in
 [repository scanning](repository-scanning.md#settings-files-the-analysis-rests-on-dispatch-000306).
 

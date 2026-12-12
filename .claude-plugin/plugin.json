@@ -19,7 +19,7 @@
     "ps_host": {
       "type": "string",
       "title": "PowerShell host executable",
-      "description": "Executable used to host PowerShell Editor Services. Recommended: 'pwsh' (PowerShell 7+, the default, tested) or 'powershell' (Windows PowerShell 5.1). See docs/configuration.md#ps_host.",
+      "description": "Executable used to host PowerShell Editor Services. Recommended: 'pwsh' (PowerShell 7.4.6 or later, the default, tested) or 'powershell' (Windows PowerShell 5.1). See docs/configuration.md#ps_host.",
       "default": "pwsh"
     },
     "ruleset": {

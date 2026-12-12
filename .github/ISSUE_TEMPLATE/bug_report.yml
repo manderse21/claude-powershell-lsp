@@ -51,7 +51,7 @@ body:
     attributes:
       label: PSES host (ps_host)
       options:
-        - pwsh (PowerShell 7+, default)
+        - pwsh (PowerShell 7.4.6 or later, default)
         - powershell (Windows PowerShell 5.1)
     validations:
       required: true
