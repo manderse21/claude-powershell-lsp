@@ -3,7 +3,7 @@
      Produced by scripts/gen-changelog-recent.ps1 from CHANGELOG.md, which is the release
      artifact and the only file to edit. This companion is a strict PREFIX of that file:
      the header, the versioning policy, [Unreleased], and every entry down to and including
-     the ## [1.33.0] - 2026-08-22 band -- the third-most-recent MINOR line, derived at
+     the ## [1.34.0] - 2026-09-07 band -- the third-most-recent MINOR line, derived at
      generation time rather than pinned. Nothing is rephrased and nothing is dropped from
      the middle; the file stops.
 
@@ -48,6 +48,43 @@ A pin bump that changes observable diagnostics behavior ships as a MINOR; a pure
 security/patch re-pin with no behavior change ships as a PATCH.
 
 ## [Unreleased]
+
+## [1.36.0] - 2026-12-12
+MINOR: **A managed scan now certifies only what it can show: a file counts as analyzed only on a validated completion
+receipt, `-OrgPolicyPath` governs the whole analysis, and the new managed mode, `-PolicyMode closed`, certifies a scan
+only with evidence that the declared policy was applied.** Org policy can now require a rule and prohibit suppressing
+one (`RequiredRules`, `ProhibitedSuppressions`); `doctor -Json` reports which policy was active on a device;
+`POWERSHELL_LSP_POLICY_MODE=closed` makes a missing policy file, or one that fails its integrity check, read
+`unavailable` on the edit instead of silently dropping its exclusions; and `docs/fleet-deployment.md` gives a fleet
+deployment recipe. A managed scan no longer certifies on the wrong settings by any route this cycle's reviews and audits
+found, but for two limits accepted with disclosure. Where it cannot show that the right settings governed -- a settings
+file nested below the scan root, or above it with no repository root; a scan root reached through a link; a settings
+file PSScriptAnalyzer would reject, or one a host reads other than its bytes say; a required rule the merged settings
+cannot run -- it is refused, and the refusal names why; a settings path PSScriptAnalyzer would read as a wildcard is
+handed to the analyzer as a copy it reads as written, or refused where no copy can be made. The two limits are a custom
+rule source that cannot run (K01b) and a settings file edited during a scan (K08); `docs/repository-scanning.md` gives
+the conditions under which a release gate may rest on a certified scan.
+
+What changes for an existing installation: `POWERSHELL_LSP_CAPTURE_MODE` defaults to `metadata`, and `full` is an
+explicit opt-in; the preflight doctor fails a PowerShell 7 below 7.4.6, the floor the pinned PSScriptAnalyzer 1.25.0
+sets; a scan's children run with the configuration the scan declares, so an ambient rule list, profile or analysis host
+no longer changes what a scan reports, no ambient `formatOnEdit` -- under any spelling either PowerShell reads --
+rewrites what it scans, and a declared `-OrgPolicyPath` replaces an ambient `orgPolicy` under every such spelling;
+`scripts/lsp-scan.ps1` can exit `4` where 1.35.0 read clean, naming each file it could not show was analyzed and each
+directory it could not list; and SessionEnd keeps the session record of a daemon it could not stop. Installs and the
+daemon are sturdier: one installer runs at a time per data root, each download request is bounded at 60 s and one
+installer run's whole acquisition at 140 s, so a stalled download no longer holds the install lock or fails the session
+waiting on it; `ps_host` `powershell` works when PowerShell 7 starts it; a language-server error is reported as an
+error, never as an empty answer; a cache hit returns the analysis it cached with its status; and a file whose name holds
+`[`, `(`, `&` or a like character is analyzed.
+
+SLO T3 -- at most one edit per session answered "NOT checked", and only during cold start -- was missed at v1.33.0 and
+missed again when dispatch 000323 re-measured it at `5f16286` on a loaded host on 2026-12-06 (PowerShell 7: 5 of 15
+sessions over the bound; Windows PowerShell 5.1: 15 of 15); its standing at this release is the release freeze's
+measurement, recorded in `docs/roadmap-ii/SLO-BASELINES.md` and `evidence/v1.36.0/`. No `userConfig` knob or
+diagnostics status token is added, removed or renamed, and the CI legs are those of 1.35.0; the notes this release
+adds to `CONTRACT.md` each record a change outside its frozen Tier 1 surface.
+
 PATCH: **The known timing-sensitive tests, all but the honor tests of dispatch 000018 (ruling FU4-RC4), no longer
 depend on how fast the host is, and four of the suite's own spawners no longer leave a child running on Windows
 PowerShell 5.1** (test-only; dispatch 000327, leg REL4; owner
@@ -192,7 +229,8 @@ a cache hit (both hosts) -- the two leftovers dispatch 000304 recorded did not s
 cases (`-FullNameFilter '*000325*'`); the scripted language server learns `initializeByStart`. Docs:
 [repository scanning](docs/repository-scanning.md#a-scan-root-reached-through-a-link-and-a-settings-path-read-as-a-wildcard-owner-rulings-rel2-r4-and-rel2-r5)
 and [configuration](docs/configuration.md#ps_host). Two managed-scan reason codes and two stderr warning lines are added;
-`docs/scan-receipt.schema.json` is unchanged. No knob, status token, CLI flag, exit code or timing constant is added.
+`docs/scan-receipt.schema.json` is unchanged by it. No knob, status token, CLI flag, exit code or timing constant is
+added.
 
 MINOR: **A scan below the repository's settings file is governed by it; with no repository root, a settings file above
 the scan root is named and a managed scan refuses it; and a file whose name holds `[`, `(`, `&` or a like character is
@@ -237,8 +275,8 @@ to `B1i-R3:` and `B1i-URI:` fail at the base -- most of the units because the fu
 the `B1i control:` tests pass at both. Docs:
 [repository scanning](docs/repository-scanning.md#which-settings-file-governs-a-scan-owner-rulings-q07-and-rv-01) and
 [configuration](docs/configuration.md#prohibitedsuppressions----forbidding-a-suppression-enforced-two-ways-dispatch-000294).
-One managed-scan reason code and one stderr warning line are added; `docs/scan-receipt.schema.json` is unchanged. No
-knob, status token, CLI flag or exit code is added.
+One managed-scan reason code and one stderr warning line are added; `docs/scan-receipt.schema.json` is unchanged by it.
+No knob, status token, CLI flag or exit code is added.
 
 PATCH: **An installer waiting for the install lock no longer fails behind another one whose downloads stall: all that
 one installer run downloads now has one deadline, 140 seconds from its first request** (dispatch 000322, leg FU7 --
@@ -350,8 +388,9 @@ needs 7.4.6). Save-Package has no timeout setting and shows no progress (a throt
 its file unchanged for 95 to 121 s), so it runs in a nested pipeline of the installer's own runspace, which a watcher
 stops once the process has received no byte for 60 s -- read from System.Net.Sockets' bytes-received counter on
 PowerShell 7.1 and later and from the kernel's read and other I/O transfer counters on Windows PowerShell 5.1, which
-count the process's file I/O too, appends included, so a file write inside that window would keep the bound from
-firing there (nothing writes today). PowerShell 7.0's .NET has no such counter: there the fallback runs unwatched, as
+count the process's file I/O too, appends included, so a file write inside that window restarts the bound's 60 s,
+and file I/O repeated less than 60 s apart would keep it from firing there (nothing writes today). PowerShell 7.0's
+.NET has no such counter: there the fallback runs unwatched, as
 before, and the installer logs that. Both are compiled with Add-Type; where Add-Type is refused (a policy that allows
 the plugin's scripts but not a compiled assembly, say; unmeasured) the installer logs why and acquires as before. At
 the head, on both hosts, the first installer abandons a silent mirror after the bound and installs from the next
@@ -368,8 +407,8 @@ and later still with a stalled mirror. `tests/PowerShellLsp.InstallLock.Tests.ps
 (`-FullNameFilter '*FU4 stall-bound*'`, 10 cases): the four lock cases above (the fallback case stalls the download's
 first attempt only), a stalled body read and a progressing one under each of the two mechanisms, and the offline
 bundle path; RED at the base on both hosts in the six cases that need the bound, while the controls pass there too;
-like the analyzer, the tests assume Windows PowerShell 5.1 or PowerShell 7.4 and later. No knob, status token, CLI
-flag or exit code is added.
+the tests assume Windows PowerShell 5.1 or PowerShell 7.4 and later (the analyzer itself needs 7.4.6). No knob, status
+token, CLI flag or exit code is added.
 
 PATCH: **A settings push counts as an event for every open document, so the cache no longer keeps the false clean it
 can cause** (dispatch 000319, leg FU1 -- review finding R9 of leg ER3, dispatch 000315; owner ruling FU1-R1, option
@@ -424,11 +463,11 @@ Describe runs the hook against eight records the fallback stops nothing for -- a
 pid no process has, a record that cannot be read, one naming no pid, a dead daemon whose recorded PSES pid no process
 has or is held by a process that is not PSES (PowerShell or not), and a psesPid that cannot be read as one -- and two
 controls in which a verified daemon, or a verified PSES child, is still stopped and its record removed. The SessionEnd
-hook budget was measured, not changed (ruling FU5-R2; `.claude-plugin/plugin.json` is unchanged): on Claude Code
-2.1.332, 2.1.263 and 2.1.261 on Windows, a `timeout` declared on a plugin's SessionEnd hook did not extend that hook's
-budget, and run as the plugin's hook on 2.1.332, `session-end.ps1` was cut before it reached the fallback in every
-trial, so the fallback's rule takes effect where the hook is given longer -- the scan's teardown, for one
-(docs/DEV_NOTES.md).
+hook budget was measured, not changed (ruling FU5-R2; the hooks' declarations in `.claude-plugin/plugin.json` are
+unchanged): on Claude Code 2.1.332, 2.1.263 and 2.1.261 on Windows, a `timeout` declared on a plugin's SessionEnd hook
+did not extend that hook's budget, and run as the plugin's hook on 2.1.332, `session-end.ps1` was cut before it reached
+the fallback in every trial, so the fallback's rule takes effect where the hook is given longer -- the scan's teardown,
+for one (docs/DEV_NOTES.md).
 
 PATCH: **A refused initialize is not a received one: the native-serve probe records the server's error, and the doctor
 reports it UNKNOWN** (dispatch 000317, leg FU2 -- review finding R5 of leg ER3, dispatch 000315; owner ruling FU2-R1;
@@ -442,8 +481,9 @@ against ER3's scripted stand-in staged as the PSES bundle: the driver wrote `Ini
 message as text in `InitErrorCode` and `InitErrorMessage` ('' for a part it did not send), and not as a received
 initialize. When a response carries a result and an error object the error wins, as it does in the daemon's response
 reducer. Only the id-1 response decides: an error with a null id, JSON-RPC's answer to any message the server could
-not read, is not taken as the answer to initialize. The three fields are new in the driver's result file, which only the doctor reads, and the doctor now reads that file as UTF-8 on Windows
-PowerShell 5.1 too, so a message that is not ASCII is named as the server sent it. Check 7 (`Test-DoctorNativeServe`
+not read, is not taken as the answer to initialize. The three fields are new in the driver's result file, which only
+the doctor reads, and the doctor now reads that file as UTF-8 on Windows PowerShell 5.1 too, so a message that is not
+ASCII is named as the server sent it. Check 7 (`Test-DoctorNativeServe`
 in `scripts/doctor.ps1`) maps the error to UNKNOWN, naming it in the wording the daemon uses for a JSON-RPC error
 ("server error <code>: <message>", with "(no code)" or "(no message)" for a part the server did not send), ahead of
 both PASS rows. Check 7 keeps the pass/fail/unknown vocabulary and still never fails, and what it decides for an
@@ -629,8 +669,8 @@ hostile environment resolve exactly what they did before. Unchanged: every other
 (`settingsPath`, `editContextLines`, an undeclared `orgPolicy`, and `ruleset`, `moduleAwareness` and
 `referenceSurfacing` set directly -- measured, ruling ER2-R3), a managed scan still refuses an ambient analysis
 option (`config-ambient`, ruling ER2-R4), interactive sessions, the hooks, the daemon and the resolver.
-`scripts/lib/lsp-policy.ps1` and `docs/scan-receipt.schema.json` are unchanged, and no knob, status token, CLI flag
-or exit code is added. Binding the declared configuration into the scan receipt stays with leg A3.
+`scripts/lib/lsp-policy.ps1` and `docs/scan-receipt.schema.json` are unchanged by it, and no knob, status token, CLI
+flag or exit code is added. Binding the declared configuration into the scan receipt stays with leg A3.
 
 PATCH: **No test is excluded from the normal suite: the last temporary RED tag is retired** (test-only; dispatch
 000314, leg ER2 -- owner ruling ER2-R5). The fifteen `ScanRed-A3` tests in
@@ -686,9 +726,9 @@ scan is NOT CERTIFIED with the existing `analysis-incomplete` (and `analysis-emp
 PowerShell file was found). Under Windows PowerShell 5.1 a directory the host cannot address -- a path longer than
 260 characters, or a name ending in a dot or a space -- is one it could not list, and is named the same way (found
 by the leg's independent review, measured). `directory-unreadable` is not a receipt reason:
-`scripts/lib/lsp-policy.ps1` and `docs/scan-receipt.schema.json` are unchanged, and no exit code, status token,
-knob or CLI flag is added. A tree whose directories are all readable scans exactly as before. The scan root itself,
-and a listing failure on something that is not a directory, keep their previous behavior (measured; see
+`scripts/lib/lsp-policy.ps1` and `docs/scan-receipt.schema.json` are unchanged by it, and no exit code, status
+token, knob or CLI flag is added. A tree whose directories are all readable scans exactly as before. The scan root
+itself, and a listing failure on something that is not a directory, keep their previous behavior (measured; see
 `docs/repository-scanning.md`). `tests/PowerShellLsp.ScanUnlisted.Tests.ps1` proves it through
 `scripts/lsp-scan.ps1` with a real denial -- an access rule on Windows, mode 000 elsewhere, skipped with its reason
 when the process is root.
@@ -729,8 +769,8 @@ create beside its own, and a managed scan CERTIFIED with that directory's rule w
 rule never ran (measured through the real daemon on both hosts, after each of the five marks). When the settings
 file the daemon resolved has a byte order mark (UTF-8, UTF-16 little- or big-endian, UTF-32 little- or
 big-endian) and a strict decode of its bytes after the mark, in the encoding the mark names, fails, the daemon now
-records so in its application evidence under either host (`settings.bomInvalid`, an optional field of the
-still-unreleased receipt schema version 2, present only then), every scan warns on stderr, naming the fix (save
+records so in its application evidence under either host (`settings.bomInvalid`, an optional field of
+receipt schema version 2, present only then), every scan warns on stderr, naming the fix (save
 the file as UTF-8 with a byte order mark), and a managed scan is NOT CERTIFIED with the new reason code
 `policy-settings-bom-invalid`. PSES is handed the file as before, so the edit hook and an unmanaged scan still
 read such a file as before; a file whose bytes after its mark are valid is read and recorded as before (measured:
@@ -755,7 +795,7 @@ letter's place, which a repository can create beside its own, and a managed scan
 rule while the repository's own custom rule never ran (measured through the real daemon, as review d65845eb did).
 When the daemon runs under PowerShell 7 and the settings file it resolved has no byte order mark and a strict UTF-8
 decode of its bytes fails, it now records so in its application evidence (`settings.notUtf8`, an optional field of
-the still-unreleased receipt schema version 2, present only then), every scan warns on stderr, naming the fix (save
+receipt schema version 2, present only then), every scan warns on stderr, naming the fix (save
 the file as UTF-8), and a managed scan is NOT CERTIFIED with the new reason code `policy-settings-not-utf8`. PSES is
 handed the file as before, so under PowerShell 7 the edit hook and an unmanaged scan still read such a file with
 U+FFFD in place of each such sequence; a file without a mark whose bytes are valid UTF-8 is read and recorded as
@@ -779,7 +819,7 @@ US or Western-European system) -- PSScriptAnalyzer and the daemon's check alike 
 that a repository wrote in UTF-8 reached a 5.1 analysis as other characters: a Kelvin-sign `IncludeRules` entry
 selected nothing and a managed scan CERTIFIED without that rule (measured through the real daemon). When the
 daemon runs under 5.1 and the settings file it resolved has no byte order mark and holds a byte above 0x7F, it
-now records so in its application evidence (`settings.ansiDecoded`, an optional field of the still-unreleased
+now records so in its application evidence (`settings.ansiDecoded`, an optional field of
 receipt schema version 2, present only then), every scan warns on stderr, naming the fix (save the file with a
 byte order mark), and a managed scan is NOT CERTIFIED with the new reason code `policy-settings-ansi-decoded`.
 PSES is handed the file as before, so on 5.1 the edit hook and an unmanaged scan still read such a file in the
@@ -887,7 +927,7 @@ settings cannot run is refused:** a code with no rule behind it -- a misspelled 
 no `CustomRulePath` supplies -- matched nothing and never ran (PSScriptAnalyzer says nothing about an
 unknown name). The daemon now checks the merged file it hands PSES and names every required rule it
 cannot run in its log and in its application evidence (`requiredRules.cannotRun`, an optional field of
-the still-unreleased receipt schema version 2), every scan warns on stderr, and a managed scan is NOT
+receipt schema version 2), every scan warns on stderr, and a managed scan is NOT
 CERTIFIED with the new reason code `policy-required-rule-cannot-run` -- also over a repository pattern
 beside a `CustomRulePath` that still excludes a required rule (owner rulings RV-02 and RV-03), and over a
 required configurable rule the merged `Rules` do not switch on, a backstop (owner ruling RR-01). A code
@@ -941,7 +981,7 @@ the session falls back to PSES's default rules and the daemon log says why, an u
 prints a stderr warning naming the problem, and a managed scan is NOT CERTIFIED with the new reason
 code `policy-settings-rejected`. The verdict rides the daemon's application evidence as
 `settings.validation` (`valid`, `none`, `rejected`, `unparsable`, `unresolved`, `pending`) with a
-one-line `validationDetail` -- two required fields of the (still unreleased) receipt schema version 2.
+one-line `validationDetail` -- two required fields of receipt schema version 2.
 **The merge carries exactly what PSScriptAnalyzer accepts:** it used to keep a fixed key list that
 dropped `Rules` and `Severity` -- so whenever `RequiredRules` merged, a configurable rule a repository
 switched on through `Rules` (`PSAvoidLongLines`, say) went silent -- and carried `Severities`,
@@ -1243,7 +1283,7 @@ warning, exactly as before. `closed` converts the two REVIEW-II-DOCKET.md W3-3 c
 missing `orgPolicy` file, or one that fails the dispatch 000259 integrity gate -- into the
 existing `unavailable` diagnostics token for that edit, with new wording naming the cause (no
 session restart needed; the very next edit re-validates automatically). No new diagnostics
-status token and no new `userConfig` knob: `CONTRACT.md` is untouched. An installed host that
+status token and no new `userConfig` knob: `CONTRACT.md` is untouched by it. An installed host that
 sets nothing behaves byte-for-byte as before. Dispatch 000299 (W3-3).
 
 MINOR: **A fleet deployment recipe.** `docs/fleet-deployment.md` answers pinning a version
@@ -1292,7 +1332,7 @@ fallback; both the absent-value path and the unrecognized-value path share one s
 `captureMode` field still reports `raw` and `recognized`, so a misconfigured host stays visible
 as misconfigured rather than reading as inactive. THREAT-MODEL.md's T6.1 is amended again --
 narrowed, not withdrawn. No `userConfig` knob or diagnostics status token moved; `CONTRACT.md` is
-untouched.
+untouched by it.
 
 PATCH: **README's first screen now leads with the differentiator, not a feature list.** The top
 fold answers, in order, what an AI-generated PowerShell mistake costs, what this plugin actually
@@ -2171,244 +2211,3 @@ and never the build that wrote it, so a `gallery-fallback` marker left by an ins
 this gate still describes bytes the pin did not verify, and the check says so.
 
 No `userConfig` key, no diagnostics status token, no line of `CONTRACT.md`.
-
-## [1.33.1] - 2026-09-05
-> Cut on `main` and superseded before tagging -- a skipped, never-published number.
-PATCH: **every filesystem object the plugin creates on Linux and macOS is now created
-owner-only.** The data root, its temp fallback, the daemon's unix-socket endpoint and the
-files the shared JSONL writers create all landed at `755` under the ambient umask -- readable
-by every other local account on the host, and on Linux contained by nothing above them either.
-They are now created at `0700` (directories) and `0600` (files) at creation time, in one shared
-helper. **Windows is byte-identical**: the mode work short-circuits before it starts, the
-creation call is the one that always ran, and the suite asserts the ACL is unchanged. This is a
-default, not a knob -- **no `userConfig` key is added, removed, renamed or re-defaulted, no
-status token changed, and no line of `CONTRACT.md` moved**, which is why this cut is a PATCH.
-
-### Security
-
-**Everything the plugin creates on Linux and macOS was world-readable, and is not any more**
-(threat-model findings **T5.1** and **T6.2**, POSIX arms; dispatch 000277, ruling R4 of
-2026-09-05). Windows is unaffected and unchanged.
-
-**The exposure.** Both rows had carried their POSIX arms as *unmeasured* -- the register said so in
-its own words, refusing to write platform convention into the table as if it had been observed.
-Dispatch 000276 took the measurement on the two POSIX CI legs (run `33949910984`, headSha
-`7fbe9ba`), and both arms came back exposed on both platforms:
-
-| Object | ubuntu-pwsh | macos-pwsh |
-|---|---|---|
-| data-root temp fallback directory | `755` (`/tmp/powershell-lsp-data`) | `755` |
-| daemon pipe unix-socket endpoint | `755` (`/tmp/CoreFxPipe_powershell-lsp-<sid>`) | `755` |
-| containing temp directory | `/tmp` at `1777` -- world-writable, no containment | per-user temp at `700` |
-
-`755` is `exposed-beyond-user`: any other local account could read the capture log, the stats
-log, the daemon logs and the session state, and could reach the socket file. On Linux nothing
-above them contained them either. macOS was contained only by where its per-user temp happens to
-live, not by anything this plugin did.
-
-`CurrentUserOnly` -- the v1.33.0 fix for the Windows arm of T5.1 -- did not cover this. Off-Windows
-.NET enforces it at accept time on the connecting peer's credentials; it does not narrow the socket
-file's mode, which lands at `0777` masked by the ambient umask (`0022` on both runners).
-
-**The fix.** Every filesystem object the plugin creates on a POSIX host is now created owner-only:
-**`0700` for directories**, and **`0600` for the socket endpoint and for the files the shared
-JSONL writers create** (the diagnostic capture log, `stats.jsonl`, the per-rule lifecycle log, and
-dogfood annotations). This is a default, not a knob: **no `userConfig` key, no status token, and no
-line of `CONTRACT.md` changed.** Containment happens at creation, in one shared helper
-(`New-ContainedDirectory` / `Set-OwnerOnlyMode` in `scripts/lib/lsp-common.ps1`), used at all 24
-runtime creation sites.
-
-**Measured after the fix**, on this change's own CI run `33979971327` (head `dee89b5`, all four
-legs green), by the same record-only measurement step that took the before reading:
-
-| Object | ubuntu-pwsh | macos-pwsh |
-|---|---|---|
-| data-root temp fallback directory | `755` -> **`700`** | `755` -> **`700`** |
-| daemon pipe unix-socket endpoint | `755` -> **`600`** | `755` -> **`600`** |
-
-Both arms now read *user-only -- no group or other access*.
-
-**What is deliberately still permissive, and why.** Only segments the plugin itself creates are
-contained. `/tmp` at `1777` on Linux is the platform's, and a data root you point
-`CLAUDE_PLUGIN_DATA` at is yours; re-moding either would be this plugin reaching outside its own
-objects. Text logs written by the per-script `Write-Log` helpers keep the ambient file mode and are
-contained by their `0700` parent directory rather than by their own bits. The socket is contained
-on the statement after the constructor binds it, so a window exists in which it carries the umask
-default; `CurrentUserOnly` covers that window by rejecting a foreign peer's credentials, which is
-why the file mode is defence in depth and not the only thing standing there.
-
-**Windows is byte-identical.** The mode work is short-circuited before it starts on Windows, the
-creation call is the one that always ran, and the suite asserts that a directory created through
-the new helper carries the same ACL as one created the prior way in the same parent.
-
-## [1.33.0] - 2026-08-22
-MINOR: **`doctor` and `status` now answer "which version is actually running?"** -- the report
-reconciles the tree's version against the live daemon's own stamp instead of naming the tree and
-warning you the number may be wrong. Read the **Security** entry first, though: **the daemon's
-diagnostics pipe is now restricted to the invoking user**, closing a local read surface that every
-release up to and including v1.32.0 shipped. Two capture-log defects close alongside it -- the log
-**leaves the read-only plugin tree** for `CLAUDE_PLUGIN_DATA`, where it also stops fragmenting across
-upgrades, and it is **size-bounded** by the sweep that already existed. The **correctness corpus
-publishes as a commons under Apache-2.0**, with a consumer-facing page and reproduction steps, and
-the project's white paper plus the raw v1.32.0 evidence bundle now ship in the tree. **No
-`userConfig` knob is added, removed, renamed or re-defaulted**, and no status token changed.
-
-### Security
-
-**The daemon's diagnostics pipe was readable by every local user, and is not any more**
-(threat-model finding **T5.1**, dispatch 000269). The row had stood as *unknown* since the threat
-model was written -- not because the risk had been judged low, but because nobody had measured it.
-This finding is why this release was cut when it was.
-
-**The exposure.** The daemon created its named pipe with no explicit `PipeSecurity` and no
-`CurrentUserOnly`, so the pipe took the OS default DACL. Measured 2026-08-21 on Windows 11
-10.0.26200 / pwsh 7.6.5 by reading the kernel object's security descriptor off the live pipe handle
-(`GetSecurityInfo`, `SE_KERNEL_OBJECT`), the shipped pipe read:
-
-```
-D:(A;;FA;;;SY)(A;;FA;;;BA)(A;;FA;;;<user SID>)(A;;FR;;;WD)(A;;FR;;;AN)
-```
-
-`WD` is **Everyone** and `AN` is **Anonymous**, each granted `FILE_GENERIC_READ`. What crosses that
-pipe is diagnostics -- **absolute paths and verbatim source lines from the file being edited** --
-so any other principal able to run code on that host could read them. This is **local information
-disclosure**: the daemon makes no network connection and the pipe is not reachable off the machine.
-It is correspondingly low-consequence on a single-user workstation, and real on the hosts this
-project explicitly targets -- **multi-user machines, RDP and terminal servers, and shared CI
-runners**.
-
-**Affected versions: every release up to and including v1.32.0.** All 44 tagged releases from v1.1.0
-create the pipe server with no `PipeSecurity` and no `CurrentUserOnly`. The finding and its remedy
-have been public in [`docs/roadmap-ii/THREAT-MODEL.md`](docs/roadmap-ii/THREAT-MODEL.md) on `main`
-since 2026-08-22 while the released artifact still carried the permissive DACL; this release closes
-that gap.
-
-**The fix.** The server stream now sets `PipeOptions.CurrentUserOnly`, so the pipe is restricted to
-the invoking user: the DACL becomes `D:(A;;0x1f019f;;;<user SID>)`, and no other principal appears
-in it. The option is resolved by **name at runtime**, not written as a compile-time enum literal:
-`CurrentUserOnly` arrived with .NET Core 3.0 and does not exist under Windows PowerShell 5.1, where
-a literal would have thrown at daemon start. On such a host the shipped options are used unchanged,
-**so a daemon running under Windows PowerShell 5.1 does not get the restriction** -- the guard is on
-runtime capability, not on platform name. Client constructions are untouched, and the pipe's
-single-instance property -- which the busy-versus-unreachable discriminator depends on -- is
-unchanged.
-
-**What was measured, and what was not.** The before and after DACLs above were measured on
-**Windows**. The **POSIX arm is unmeasured.** Off-Windows, .NET backs the pipe with a unix domain
-socket file and is documented to narrow that file's permissions to the owner, but this project has
-not measured it, and an expectation that has not been measured is not a result. Treat the exposure on
-Linux and macOS as **unknown**, not as fixed.
-
-### The correctness corpus is a commons: published under Apache-2.0, reproducible from a clean clone
-
-**Documentation and a licensing statement** (dispatch 000251). **PATCH-class by SemVer**: no API,
-knob, or behavior change, and every corpus file is byte-identical -- `git diff` over the audited
-surface reports no change of any kind.
-
-**The corpus publishes under the project license, Apache-2.0** -- one license across the
-repository, no second regime for the fixtures, no per-file headers. This closes the last thing
-holding the Arc B corpus-commons gate: the provenance audit (dispatch 000222) had already
-established that all 137 files in the audited surface are authored in this repository with zero
-external rightsholders, so the relicense (dispatch 000247) was the only remaining input. You can
-now vendor cases into a differently-licensed test suite of your own.
-
-New [`docs/corpus.md`](docs/corpus.md) is the consumer-facing page: what the corpus is, where every
-file came from, the derivation invariant (expected findings are **never** hand-authored or
-model-authored -- they are snapshots of what the real tool emitted), how the false-positive and
-true-positive rates are defined, **the exact steps to reproduce those numbers from a clean clone**,
-a citation form, and what the corpus deliberately does *not* attest. The AI co-authorship of 21 of
-the 137 files is disclosed there rather than left for a consumer to discover.
-
-`README.md` gains the pointer and a link-map row, `TRUST.md` gains an honest-limits entry drawing
-the line between what the corpus attests (diagnostics) and what it does not (security), and
-`ROADMAP.md` plus `docs/roadmap-ii/PROGRAM.md` record the arc as un-gated.
-
-**Nothing was published externally.** No announcement, no submission to any list or benchmark site,
-no new repository -- that is a maintainer action and remains one. Do not infer submission state
-from these pages.
-
-The provenance audit's per-file `GPL-3.0-or-later` License column is **deliberately preserved, not
-rewritten**: it records what an instrument observed on a dated tree, and a dated note now heads the
-document pointing forward to the current license. Historical records stay true.
-
-PATCH: the first hardening slice chartered off `docs/roadmap-ii/THREAT-MODEL.md` -- three findings
-close, two of them by measurement.
-
-### Changed
-
-- **The dogfood capture log moved out of the plugin tree** (threat-model finding **T2.3**). It now
-  lands at `dogfood/diagnostics.jsonl` under **`CLAUDE_PLUGIN_DATA`**, beside the logs, pids and
-  session files, instead of under `CLAUDE_PLUGIN_ROOT`. `ARCHITECTURE.md`, `TRUST.md` and the shared
-  library's own header all describe the plugin tree as read-only; the capture was writing to it on
-  every surfaced diagnostic, so the code moved to match the documented contract rather than the
-  documentation being softened to match the code.
-
-  A second, quieter defect closes with it: the plugin tree is a *versioned* marketplace-cache
-  directory, so every upgrade previously started an empty log and stranded the old one. Capture
-  history for the rule-curation lane fragmented across version roots by construction. The data root
-  carries no version segment, so captures now accrue in one place across upgrades.
-
-  **No log is moved or deleted, and nothing is orphaned.** Pre-relocation logs stay readable:
-  `scripts/review-dogfood.ps1` and `scripts/rule-efficacy-ledger.ps1` gain a `-Source data` rung for
-  the new location, `auto`/`union` lead with it, and the existing `cache` and `checkout` rungs still
-  reach the older locations.
-
-### Added
-
-- **`doctor` and `status` now reconcile the tree's version against the daemon that is actually
-  running** (DX-audit finding **O2**). After an upgrade the old daemon keeps serving until the
-  session ends -- which is the right behaviour -- but the report named only the tree's version, so
-  *"which version is actually running?"*, the first question of any support thread, got a
-  confidently wrong answer. v1.32.0 closed the honesty half of this by adding a caveat ("a live
-  daemon may be older -- see logs/pses-daemon.log"); that stopped the report being wrong but still
-  did not answer the question.
-
-  It is answered now. The daemon stamps a `pluginVersion` field into its own session record at
-  startup, and the report renders one of four lines: the two versions **agree**; they **differ**,
-  naming both and why that is expected after an upgrade; the daemon **predates version stamping**,
-  so its version is unknown; or there is **no live daemon** to reconcile against. An absent version
-  is reported as unknown and never inferred to be a mismatch.
-
-  This is an additive JSON field plus a header line: **no `userConfig` knob and no status token
-  changed**, and the version line remains a header rather than a check row, so the "of N checks"
-  count and the exit code are computed from exactly the same inputs as before.
-
-- **The capture log is now size-bounded** (threat-model finding **T6.4**). It was a single append-only
-  file the `keepLastN` sweep never touched, because that sweep bounds only stamped rolling families;
-  a live log measured 5,279,427 bytes over 10,161 rows with nothing that would ever have stopped it.
-  At session start a log at or past **8 MB** is renamed to `diagnostics-<yyyyMMdd-HHmmss-fff>.jsonl`
-  -- which *is* the stamped-family shape the existing sweep already recognises -- so the bound comes
-  from the sweep's own `keepLastN` and no second retention policy exists. The ceiling is
-  `(keepLastN + 1) x 8 MB`, i.e. **88 MB** at the shipped default.
-
-  Rotation renames rather than truncates, so no byte is lost, and every reader reads the **whole
-  retained family** -- bounding the log does not narrow what a review or the efficacy ledger sees.
-  `POWERSHELL_LSP_CAPTURE_ROTATE_BYTES` overrides the threshold for testing; a non-numeric or
-  non-positive value falls back to the default rather than disabling the bound.
-
-No `userConfig` knob name and no status token changed.
-
-### The white paper and its raw measurement evidence now ship in the tree
-
-**Documentation and published measurement records** (dispatches 000267 and 000268). **PATCH-class by
-SemVer**: no API, knob, or behavior change -- these are files added to the repository. Like the other
-PATCH-class entries here, they ride the MINOR above without raising it.
-
-[`docs/whitepaper.md`](docs/whitepaper.md) is the whole system in one document -- design rationale,
-measured evidence, and stated limits -- finalized against v1.32.0 and carried at revision **r2**, a
-corrective revision that narrows claims rather than restating them: the status-honesty claim drops
-from "a result is never silently wrong" to the analyzed-and-clean property it actually supports,
-`-ExecutionPolicy Bypass` is disclosed, the PSScriptAnalyzer `Save-Module` fallback is stated as
-Gallery-verified rather than covered by the project's SHA-256 pin, and "no leak" is narrowed to what
-the runs support. Every claim carries a label -- verified, measured, inferred, proposed, unverified
--- and an unverified claim never appears as fact. `README.md` gains the link-map row.
-
-The measurements behind it publish at `evidence/v1.32.0/`: the measurement harness, the result JSONs
-every measured figure traces to, the measurement environment down to the host and the timer method,
-and `SHA256SUMS.txt` over the set. A new maintainer-triggered `attest evidence bundle` workflow
-builds that tree into an archive, attests it with SLSA build provenance, and uploads it as a release
-asset -- attesting and uploading the same bytes in one job, because the archive format is not
-byte-stable across runs.
-
-**Nothing was published externally.** No submission and no announcement -- that is a maintainer
-action and remains one.

@@ -299,6 +299,23 @@ It does NOT prove:
   the plugin and its evidence. Run release gates on a protected runner whose policy someone other than
   the change's author controls.
 
+**Gating a release on a certified scan** (owner rulings REV312-02 and REV312-03, dispatch 000312). With what
+the list above leaves out disclosed, a release gate may rest on a certified managed scan only when the release
+policy requires at least one built-in rule and relies on no custom rule, and only for a repository whose settings
+declare no `CustomRulePath`. Under a policy with no built-in `RequiredRules`, a settings file that loads only its own
+custom rules, from a rule source that throws or holds no rule, left the whole analysis empty, and a required custom
+rule absent from, or throwing in, the repository's modules never ran; the scan certified in both cases (measured on
+Windows PowerShell 5.1 and PowerShell 7). With a built-in rule required, the merge switches the built-in rules on
+beside any `CustomRulePath`, and the required rule ran in every such case. And a settings file edited during a scan
+is not checked until the next session ([below](#settings-files-the-analysis-rests-on-dispatch-000306)): with no
+`RequiredRules`, one rewritten during the scan to a file PSScriptAnalyzer rejects left PSES analyzing nothing in
+every file, and the scan certified on the verdict recorded when the session started (with `RequiredRules` merged,
+PSES reads the merged file and the rewrite never reached it). A repository that declares a `CustomRulePath` runs its
+own rule code inside the scan, controlled by the change's author, and that code could make such an edit; it is an
+untrusted input the certification audit did not cover ([threat model](roadmap-ii/THREAT-MODEL.md), T3.2), and
+gating such a repository's release on a certified scan waits on later work: a recheck of the settings file at
+analysis time (leg B2), or a policy option that refuses a repository's `CustomRulePath`.
+
 A managed scan run with ambient plugin options that change analysis set is refused (`config-ambient`) rather
 than certified around them. The declared child configuration (next paragraphs, dispatch 000314) keeps eight of
 those options from reaching the analysis at all, but the refusal is unchanged (owner ruling ER2-R4): whether a
