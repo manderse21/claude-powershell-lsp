@@ -289,10 +289,16 @@ Describe 'ServeShim: the broken-pipe (EPIPE) guard on the write path (dispatch 0
             # its stdin forever, recording the running byte count. Draining matters twice --
             # it keeps the pipe from filling, and the byte count is the positive evidence that
             # the client->PSES write path worked before the injection.
+            # The pid file is written WHOLE (dispatch 000327): to a name of its own, then renamed, so it
+            # never exists without its pid. Set-Content creates a file before it writes to it, and the
+            # wait below used to read the file once, as soon as it existed: in 2 of 16 ubuntu-pwsh jobs
+            # it read nothing, and the stub was never stopped.
             $stub = @'
 param([string]$HostName, [string]$HostProfileId, [string]$HostVersion, [string]$BundledModulesPath,
       [string]$LogPath, [string]$LogLevel, [string]$SessionDetailsPath, [switch]$Stdio)
-Set-Content -LiteralPath $env:PSLS_EPIPE_STUB_PIDFILE -Value $PID -Encoding ascii
+$pidPart = $env:PSLS_EPIPE_STUB_PIDFILE + '.part'
+Set-Content -LiteralPath $pidPart -Value $PID -Encoding ascii
+Move-Item -LiteralPath $pidPart -Destination $env:PSLS_EPIPE_STUB_PIDFILE -Force
 $stopAfter = 0
 if (-not [string]::IsNullOrWhiteSpace($env:PSLS_EPIPE_STUB_STOP_AFTER)) { $stopAfter = [int]$env:PSLS_EPIPE_STUB_STOP_AFTER }
 $in = [Console]::OpenStandardInput()
@@ -359,15 +365,17 @@ Start-Sleep -Seconds 600
             $script:EpipeErrTask = $script:EpipeProc.StandardError.ReadToEndAsync()
             $shimLogPath = Join-Path $dataDir 'logs/pses-serve-shim.log'
 
-            # (1) Wait for the shim's pump to be up and the stub to have registered.
+            # (1) Wait for the shim's pump to be up and the stub to have registered: hold on the
+            #     recorded FACT, a non-zero pid read from the stub's pid file, not on the file's
+            #     existence (dispatch 000327) -- the first It asserts it.
             $deadline = (Get-Date).AddSeconds(90)
             while ((Get-Date) -lt $deadline) {
                 $pumped = (Test-Path -LiteralPath $shimLogPath) -and ((Get-Content -LiteralPath $shimLogPath -Raw) -match 'pump started')
-                if ($pumped -and (Test-Path -LiteralPath $script:EpipeStubPidFile)) { break }
+                if (Test-Path -LiteralPath $script:EpipeStubPidFile) {
+                    try { $script:G.StubPid = [int]((Get-Content -LiteralPath $script:EpipeStubPidFile -Raw).Trim()) } catch { $script:G.StubPid = 0 }
+                }
+                if ($pumped -and $script:G.StubPid -gt 0) { break }
                 Start-Sleep -Milliseconds 100
-            }
-            if (Test-Path -LiteralPath $script:EpipeStubPidFile) {
-                try { $script:G.StubPid = [int]((Get-Content -LiteralPath $script:EpipeStubPidFile -Raw).Trim()) } catch { $script:G.StubPid = 0 }
             }
 
             # (2) Drive client frames through the shim to the stub, and confirm they ARRIVE.

@@ -1475,7 +1475,12 @@ Describe 'Integration: first-start install-incomplete is VISIBLE (dispatch 00002
             $p = [System.Diagnostics.Process]::Start($psi)
             $outT = $p.StandardOutput.ReadToEndAsync()
             $errT = $p.StandardError.ReadToEndAsync()
-            if (-not $p.WaitForExit(60000)) { try { $p.Kill($true) } catch { }; return @{ ExitCode = -999; Out = ''; Err = 'timeout' } }
+            # At the cap the child's tree is stopped on either host, and none may outlive the case (dispatch 000327;
+            # Stop-PslsChildTree, Integration.Common.ps1): Windows PowerShell 5.1 has no Process.Kill(bool).
+            if (-not $p.WaitForExit(60000)) {
+                if (-not (Stop-PslsChildTree -Process $p)) { throw ('Invoke-CaptureU: the child it stopped at its 60 s cap (pid ' + $p.Id + ') still runs: ' + $ScriptPath) }
+                return @{ ExitCode = -999; Out = ''; Err = 'timeout' }
+            }
             [void]$outT.Wait(2000); [void]$errT.Wait(2000)
             return @{ ExitCode = $p.ExitCode; Out = $outT.Result; Err = $errT.Result }
         }
@@ -2519,7 +2524,12 @@ Describe 'Integration: poisoned PSSA .nupkg cache FAILS CLOSED on restore (dispa
             $p = [System.Diagnostics.Process]::Start($psi)
             $outT = $p.StandardOutput.ReadToEndAsync()
             $errT = $p.StandardError.ReadToEndAsync()
-            if (-not $p.WaitForExit(60000)) { try { $p.Kill($true) } catch { }; return @{ ExitCode = -999; Out = ''; Err = 'timeout' } }
+            # At the cap the child's tree is stopped on either host, and none may outlive the case (dispatch 000327;
+            # Stop-PslsChildTree, Integration.Common.ps1): Windows PowerShell 5.1 has no Process.Kill(bool).
+            if (-not $p.WaitForExit(60000)) {
+                if (-not (Stop-PslsChildTree -Process $p)) { throw ('Invoke-CaptureC: the child it stopped at its 60 s cap (pid ' + $p.Id + ') still runs: ' + $ScriptPath) }
+                return @{ ExitCode = -999; Out = ''; Err = 'timeout' }
+            }
             [void]$outT.Wait(2000); [void]$errT.Wait(2000)
             return @{ ExitCode = $p.ExitCode; Out = $outT.Result; Err = $errT.Result }
         }

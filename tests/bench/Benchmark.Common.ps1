@@ -53,7 +53,12 @@ function Measure-BenchColdStartMs {
     # next iteration times a genuinely cold per-session spin-up (PSES is bundled
     # already; this is the per-session daemon start a user pays, NOT a first-install
     # download). Returns the elapsed ms, or -1 if the daemon never became ready.
-    param([string]$ScriptsDir, [string]$DataRoot, [string]$SessionId, [int]$TimeoutMs = 60000)
+    # -KeepDaemon (dispatch 000327, ruling FU6-R2, option (b)): a daemon that reached 'ready' is NOT torn down,
+    # and the call returns an object instead -- ElapsedMs, and Info, the session file that read 'ready' (its pid
+    # and psesPid) -- so the caller's warm path runs on the daemon this call has just timed to ready and keeps no
+    # wait of its own; the caller tears it down. A daemon that never became ready is torn down as before and
+    # comes back with ElapsedMs -1 and Info $null.
+    param([string]$ScriptsDir, [string]$DataRoot, [string]$SessionId, [int]$TimeoutMs = 60000, [switch]$KeepDaemon)
     $sf = Join-Path $DataRoot ('session/' + $SessionId + '.json')
     $sw = [System.Diagnostics.Stopwatch]::StartNew()
     Invoke-BenchHook -ScriptPath (Join-Path $ScriptsDir 'session-start.ps1') `
@@ -73,6 +78,7 @@ function Measure-BenchColdStartMs {
     }
     $sw.Stop()
     $elapsed = if ($ready) { [int]$sw.ElapsedMilliseconds } else { -1 }
+    if ($KeepDaemon -and $ready) { return [pscustomobject]@{ ElapsedMs = $elapsed; Info = $info } }
     # Tear the daemon down so the next cold-start is independent.
     try {
         Invoke-BenchHook -ScriptPath (Join-Path $ScriptsDir 'session-end.ps1') `
@@ -86,6 +92,7 @@ function Measure-BenchColdStartMs {
             if ($pidVal) { Stop-Process -Id $pidVal -Force -ErrorAction SilentlyContinue }
         }
     }
+    if ($KeepDaemon) { return [pscustomobject]@{ ElapsedMs = $elapsed; Info = $null } }
     return $elapsed
 }
 
