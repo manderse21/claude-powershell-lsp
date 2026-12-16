@@ -125,25 +125,29 @@ its wait with `Process.Kill($true)`, which does not exist on .NET Framework: und
 threw, was swallowed, and the driver and what it had started kept running. It now stops the tree on either host --
 `Kill($true)` where the runtime has it, else `taskkill /T /F`, then `Kill()` -- and judges the stop by what still runs:
 on Windows check 7's detail names each process of the tree still running 2 s after the stop, with the stop's own error,
-or says the stop was not confirmed when the tree could not be listed; elsewhere an exception from `Kill($true)` is
-named. A failed stop is no longer swallowed. **The SessionStart reap** held its whole loop in one try, so the first
-session record whose pid or psesPid could not be read as a process id ended it, and every record after it -- other
-sessions' stale daemons included -- went unreaped (dispatch 000318's review, R6). Each record now has its own try: such
-a record is logged (`reap: skipped session record <file>: ...`) and left in place, and the reap goes on. **SessionEnd**
-(REL3-R1): when the verified-pid fallback's kill of a verified daemon fails, the session record is now kept even if the
-recorded PSES child was stopped -- the daemon is still running and the record is what names it, so the reap at a later
-SessionStart retries it -- and `session-end.log` says so ("fallback stopped the recorded PSES child but not the daemon
-(the kill of daemon pid <pid> failed); ..."). What is killed, and when, is unchanged. **UTF-8 logs.** The plugin's
-readers of its own BOM-less UTF-8 logs -- the dogfood log readers, the stats readers of `scripts/export-otel.ps1` and
-`scripts/show-stats.ps1`, and the lifecycle log reader -- used a bare `Get-Content`, which Windows PowerShell 5.1
-decodes with the ANSI code page, so a non-ASCII message, snippet, path or rule name came back garbled there (dispatch
-000304's census). They read UTF-8 on both hosts now. **An aliased scan root, both directions** (REL3-R4): a link whose
-walk from the path as given finds a settings file or a repository root that the walk from its final path does not --
-inside a repository, next to a settings file that does not govern where the link leads, or onto a folder outside any
-repository -- certified with that settings file's rules (dispatch 000325's review, R1; measured on both hosts). A
-managed scan now refuses it with the existing reason code `policy-scan-root-aliased`, every scan warns, naming what each
-walk found, and an unmanaged scan proceeds as before; with only the direction dispatch 000325 refused, the warning's
-words are unchanged. Docs: [repository
+or says the stop was not confirmed when the tree could not be listed again; when it could not be listed at all, only the
+root is judged, and the stop of the rest of the tree reads as not confirmed; elsewhere an exception from `Kill($true)`
+is named. A failed stop is no longer swallowed. Of the `Kill($true)` calls under `scripts/`, that was the one a .NET
+Framework host reaches without a fallback (the census is in the dispatch record). **The SessionStart reap** held its
+whole loop in one try, so the first session record whose pid or psesPid could not be read as a process id ended it, and
+every record after it -- other sessions' stale daemons included -- went unreaped (dispatch 000318's review, R6). Each
+record now has its own try: such a record is logged (`reap: skipped session record <file>: ...`) and left in place, and
+the reap goes on. **SessionEnd** (REL3-R1): when the verified-pid fallback's kill of a verified daemon fails, the
+session record is now kept even if the recorded PSES child was stopped -- the daemon is still running and the record is
+what names it, so the reap at a later SessionStart retries it -- and `session-end.log` says so ("fallback stopped the
+recorded PSES child but not the daemon (the kill of daemon pid <pid> failed); ..."). What is killed, and when, is
+unchanged. **UTF-8 logs.** The plugin's readers of its own BOM-less UTF-8 logs -- the dogfood log readers, the stats
+readers of `scripts/export-otel.ps1` and `scripts/show-stats.ps1`, and the lifecycle log reader -- used a bare
+`Get-Content`, which Windows PowerShell 5.1 decodes with the ANSI code page, so a non-ASCII message, snippet, path or
+rule name came back garbled there (dispatch 000304's census). They read UTF-8 on both hosts now; every other read under
+`scripts/` reads a file written as ASCII, a shipped file, a file the plugin does not write, or reads UTF-8 already (the
+census is in the dispatch record). **An aliased scan root, both directions** (REL3-R4): a link whose walk from the path
+as given finds a settings file or a repository root that the walk from its final path does not -- inside a repository,
+next to a settings file that does not govern where the link leads, or onto a folder outside any repository -- certified
+with that settings file's rules (dispatch 000325's review, R1; measured on both hosts). A managed scan now refuses it
+with the existing reason code `policy-scan-root-aliased`, every scan warns, naming what each walk found, and an
+unmanaged scan proceeds as before; with only the direction dispatch 000325 refused, the warning's words are unchanged.
+Docs: [repository
 scanning](docs/repository-scanning.md#a-scan-root-reached-through-a-link-and-a-settings-path-read-as-a-wildcard-owner-rulings-rel2-r4-and-rel2-r5)
 and [the preflight doctor](docs/preflight-doctor.md).
 
@@ -395,20 +399,20 @@ on one data root both ran `scripts/ensure-pses.ps1` and `scripts/ensure-pssa.ps1
 neither held a lock: `ensure-pses` named its download, extraction directory and swap-aside backup from the version tag
 alone and deleted all three on entry, and `ensure-pssa` deleted the shared final directory and copied into it. Measured
 at the base with a pair whose second installer started the moment the first was extracting, every trial ended with a
-failed installer or an install that failed verification for PSES on both hosts and for PSScriptAnalyzer on Windows
-PowerShell 5.1, and 24 of 30 did for PSScriptAnalyzer on PowerShell 7 -- in some, an installer exited 0 and wrote its
-marker over a module missing files; three cold installers on one empty data root ended with an installer failing. Each
-installer now takes an exclusive operating-system lock on `<data root>/<component>-install.lock` (`pses-install.lock`,
-`pssa-install.lock`; a sharing check on Windows, `flock` on Linux and macOS, released by the system if its holder dies)
-after its marker fast path, which is unchanged and takes no lock, and holds it until its marker is written. An installer
-that waited re-checks the marker and exits 0 without installing when another process did the work. The wait is bounded
-at 180 seconds, inside the SessionStart hook's budget (the plugin declares none, and Claude Code's documented default
-for a command hook is 600 seconds); past it the installer fails with its existing exit 1, naming the lock, and installs
-nothing. Staging names are per process (PSScriptAnalyzer's staging moves from the shared temp directory to the data
-root, where the lock covers it), and what an installer that died left behind is removed only while holding the lock. The
-swap keeps its order and its rollback, and every pin, hash, URL, source layer, retry, fallback and pre-swap verification
-is unchanged line for line; the only lines that name the version and changed are the three PSES staging names ruling
-ER4-R3 replaces.
+failed installer or an install that failed verification for PSES on both hosts (in 12 of its 20 trials a first installer
+exited 0 and wrote its marker over a module missing between 1 and 158 of its 168 files) and for PSScriptAnalyzer on
+Windows PowerShell 5.1, and 24 of 30 did for PSScriptAnalyzer on PowerShell 7; three cold installers on one empty data
+root ended with an installer failing. Each installer now takes an exclusive operating-system lock on `<data
+root>/<component>-install.lock` (`pses-install.lock`, `pssa-install.lock`; a sharing check on Windows, `flock` on Linux
+and macOS, released by the system if its holder dies) after its marker fast path, which is unchanged and takes no lock,
+and holds it until its marker is written. An installer that waited re-checks the marker and exits 0 without installing
+when another process did the work. The wait is bounded at 180 seconds, inside the SessionStart hook's budget (the plugin
+declares none, and Claude Code's documented default for a command hook is 600 seconds); past it the installer fails with
+its existing exit 1, naming the lock, and installs nothing. Staging names are per process (PSScriptAnalyzer's staging
+moves from the shared temp directory to the data root, where the lock covers it), and what an installer that died left
+behind is removed only while holding the lock. The swap keeps its order and its rollback, and every pin, hash, URL,
+source layer, retry, fallback and pre-swap verification is unchanged line for line; the only lines that name the version
+and changed are the three PSES staging names ruling ER4-R3 replaces.
 
 PATCH: **A client that connects and sends nothing can no longer hold the daemon** (dispatch 000316, leg ER4 --
 enterprise-review finding ER-F10, owner ruling ER4-R5; pre-existing). The daemon serves every client, writes its
@@ -1030,7 +1034,7 @@ camelCase override. A fix therefore has to keep every spelling out of a scan chi
 names; `MaxWaitMs` (an argument) and the capture mode and capture log (read by exact name) are not affected. An ambient
 `ps_host` overrides the analysis host the scan declares. Each measured failure is its own test, tagged with the leg that
 fixes it (`ScanRed-A2`, `ScanRed-A3`) and excluded by default (new `-ExcludeTag` parameter of `tests/run-tests.ps1`), so
-CI stays green; `tests/assert-expected-red.ps1` requires each listed test to fail exactly as declared and every other
+CI stays green; `tests/assert-expected-red.ps1` requires each excluded test to fail exactly as declared and every other
 test in its file to pass.
 
 PATCH: **R25 silently changed what `scripts/lsp-scan.ps1` -- the shipped SARIF CLI that CI and enterprise users run --
@@ -1041,9 +1045,12 @@ of the capture log's `message` field -- there turned out to be two, not the one 
 
 - `tests/corpus` derives each snapshot from the same capture log, and the canonical string it compares includes the
   human-readable `message`, which `metadata` does not write, so the corpus and one-engine SARIF assertion sets went red
-  on every CI leg. This is a TEST-ONLY consumer, fixed by opting the test oracle into `full` explicitly -- the corpus
-  derivation, the two `(000039)` capture tests and two in-process capture Contexts -- scoped to exactly the call that
-  needs it and restored afterward, leaving the shipped default untouched.
+  on every CI leg. This is a TEST-ONLY consumer, fixed in three files by opting the test oracle into `full` explicitly,
+  scoped to exactly the call that needs it and restored afterward, leaving the shipped default untouched:
+  `tests/corpus/Corpus.Common.ps1`'s derivation, `tests/PowerShellLsp.Integration.Tests.ps1`'s two `(000039)` capture
+  tests, and `tests/PowerShellLsp.Unit.Tests.ps1`'s two in-process `Add-DiagnosticCaptureEntries` Contexts.
+  `tests/PowerShellLsp.SarifScan.Tests.ps1`'s one-engine identity Describe needed the same at first, and no longer opts
+  in now that the second bullet's fix lands.
 - **`scripts/lsp-scan.ps1` is not a test.** It derives every finding by reading the SAME capture log's `message` field
   back, and never set `POWERSHELL_LSP_CAPTURE_MODE` itself -- so it inherited whatever the CALLING process's ambient
   value was, unset on essentially every real invocation of the CLI. Under R25's new default that meant an EMPTY message
