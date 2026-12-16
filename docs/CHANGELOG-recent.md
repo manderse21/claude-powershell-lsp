@@ -85,195 +85,156 @@ measurement, recorded in `docs/roadmap-ii/SLO-BASELINES.md` and `evidence/v1.36.
 diagnostics status token is added, removed or renamed, and the CI legs are those of 1.35.0; the notes this release
 adds to `CONTRACT.md` each record a change outside its frozen Tier 1 surface.
 
-PATCH: **The known timing-sensitive tests, all but the honor tests of dispatch 000018 (ruling FU4-RC4), no longer
-depend on how fast the host is, and four of the suite's own spawners no longer leave a child running on Windows
-PowerShell 5.1** (test-only; dispatch 000327, leg REL4; owner
-ruling FU6-R2, option (b); rulings REL4-R1 and REL4-R2). Tests and their fixtures only: nothing under `scripts/`
-changes, no assertion, expected value, timeout or bound is loosened, and nothing is skipped, retried or tagged out of
-a run. The Benchmark's warm-path tests now run on the daemon the last cold-start iteration has just timed to ready and
-keep no wait of their own; they used to start a daemon of their own and ask 80 times, 100 ms apart, whether it was
-ready, so with PSES's start delayed 9 s -- the cold-start median still inside its 20 s bound, which is unchanged --
-three of them failed. The broken-pipe guard's stub writes its pid file whole, to a temporary name and then renamed,
-and the test holds until that file holds a non-zero pid: a read between the file's creation and its content got 0 in 2
-of 16 ubuntu-pwsh jobs. The three cold installers run under the orchestrated pair's driver, so the one that takes the
-install lock is held until the other two have found it held, and the test asserts that overlap; one that started only
-after another had finished used to fail it. The driver counts as a wait only a second question from `Enter-InstallLock`
-itself: on Linux and macOS the installer that creates the lock file asks about it once more before its `chmod`, and
-counted, that holder of the lock failed the test on every non-Windows host (amendment REL4-RC1). FU7's race control
-guarded option W only by chance; a second control now holds the acquisition deadline's stop until the gallery
-fallback's wrapper starts its pipeline, so with W's handover removed every run loses the stop and with W none does.
-Four of the suite's spawners -- `Invoke-HiHook`,
-`Invoke-PluginHook`, `Invoke-CaptureU` and `Invoke-CaptureC`, the four the leg's charter names -- stopped a child they
-gave up on with `Process.Kill($true)`, which Windows PowerShell 5.1 does not have, behind a `catch` that hid the
-failure, so each run of the hook-instrumentation tests left three children running there; they now stop the child's
-tree on either host, fail the case if it survives, and the hook-instrumentation tests check after each case that none
-does. Six more spawners, and one test that starts its child itself, still give up that way; `docs/DEV_NOTES.md`
-names them for a follow-up. Review finding F10
-of dispatch 000319 gets its test: with no settings file, a document a query opened before the first diagnostics
-request is cached as before. Ruling FU4-RC5's question is answered without a change: the FU4 tests' elapsed-time
-helper no longer fails on Linux or macOS. Each new or changed test fails with its trigger or its defect put back and
-passes now; `docs/DEV_NOTES.md` gives one line per item. No knob, status token, CLI flag or exit code is added.
+Several entries below are condensed; each change's pull request holds its full record.
 
-MINOR: **The doctor holds PowerShell 7 to the 7.4.6 floor and reads an answer to initialize without an initialize
-result as UNKNOWN; it stops a probe driver it gave up on under Windows PowerShell 5.1 too; the SessionStart reap
-survives a session record it cannot read; SessionEnd keeps the record of a daemon it could not stop; the plugin reads
-its own UTF-8 logs as UTF-8 on Windows PowerShell 5.1; a managed scan refuses a scan root whose two settings walks
-disagree in either direction** (dispatch 000326, leg REL3; owner rulings REL3-R1 to REL3-R4). Classified MINOR, as
-every earlier entry that added a managed-scan refusal: a managed scan that certified now exits `4`, and the doctor now
-fails a host it passed; no knob, status token, CLI flag, doctor check number, exit code or reason code is added.
-**Doctor check 1** (`Test-DoctorPwsh`) passed any PowerShell 7, while README states 7.4.6 or later: the pinned
-PSScriptAnalyzer 1.25.0 refuses to load below it, so its installer fails in every session there. A PowerShell 7 below
-7.4.6 now reads FAIL -- the check's existing failing status -- naming the floor, with `winget upgrade
-Microsoft.PowerShell` as its fix (REL3-R2); 7.4.6 and later pass as before, and a pwsh below 7, a missing pwsh and an
-undeterminable version keep their status and detail (the last one's fix now names 7.4.6); its fixes point to README's
-Prerequisites section, not a Requirements section README does not have. **Check 7**
-(`-ProbeNativeServe`): `scripts/probe-native-serve.ps1` counted any id-1 response that was not an
-error as a received initialize, so one with neither a result nor an error, a null result, or a result without
-capabilities read PASS "still GATED" (dispatch 000317's review, R2). A response is now received only when its result is
-an object carrying a capabilities object; any other answer takes check 7's existing UNKNOWN row ("did not return an
-initialize result"), its detail naming what came. A result whose capabilities object is empty is still received, and the
-driver no longer throws reading it (it recorded the exception as its error and skipped its graceful teardown).
-**Process stops.** `Get-DoctorNativeServeObservation` stopped a probe driver past its wait with `Process.Kill($true)`,
-which does not exist on .NET Framework: under Windows PowerShell 5.1 the call threw, was swallowed, and the driver and
-what it had started kept running. `Stop-DoctorProcessTree` now stops the tree on either host with the fallback the
-test harness's `Stop-SvProcessTree` carries -- `Kill($true)` where the runtime has it, else `taskkill /T /F`, then
-`Kill()` -- and judges the stop by what still runs: on Windows it lists the tree first (Win32_Process, each process
-keyed by pid and creation time, within 30 s) and names in check 7's detail each process of it still running 2 s after
-the stop, with the stop's own error, or says the stop was not confirmed when the tree could not be listed again; when
-it could not be listed at all, only the root is judged, and the stop of the rest of the tree reads as not confirmed,
-with any `taskkill` error kept; elsewhere an exception from `Kill($true)` is named. A failed stop is no longer
-swallowed, and a `taskkill` error for a process of a listed tree that ended by itself is not one. Of the
-`Kill($true)` calls under `scripts/`, that was the one a .NET Framework host reaches without a fallback (the census is
-in the dispatch record). **The SessionStart reap** (`Invoke-Reap`) held its whole loop in one try, so the first session
-record whose pid or psesPid could not be read as a process id ended it, and every record after it -- other sessions'
-stale daemons included -- went unreaped (dispatch 000318's review, R6). Each record now has its own try: such a record
-is logged (`reap: skipped session record <file>: ...`) and left in place, and the reap goes on. **SessionEnd** (REL3-R1):
-when the verified-pid fallback's kill of a verified daemon fails, the session record is now kept even if the recorded
-PSES child was stopped -- the daemon is still running and the record is what names it, so the reap at a later
+PATCH: **The known timing-sensitive tests, all but the honor tests of dispatch 000018 (ruling FU4-RC4), no longer depend
+on how fast the host is, and four of the suite's own spawners no longer leave a child running on Windows PowerShell
+5.1** (test-only; dispatch 000327, leg REL4; owner ruling FU6-R2, option (b); rulings REL4-R1 and REL4-R2). Tests and
+their fixtures only: nothing under `scripts/` changes, no assertion, expected value, timeout or bound is loosened, and
+nothing is skipped, retried or tagged out of a run. The Benchmark's warm-path tests now run on the daemon the last
+cold-start iteration has just timed to ready and keep no wait of their own (the cold-start median's 20 s bound is
+unchanged); the broken-pipe guard's stub writes its pid file whole; the three cold installers run under the orchestrated
+pair's driver, which counts as a wait only a second question from `Enter-InstallLock` itself (amendment REL4-RC1); and
+FU7's option W, which its race control guarded only by chance, gets a second control. Four spawners -- `Invoke-HiHook`,
+`Invoke-PluginHook`, `Invoke-CaptureU` and `Invoke-CaptureC` -- stopped a child they gave up on with
+`Process.Kill($true)`, which Windows PowerShell 5.1 does not have, behind a `catch` that hid the failure, so each run of
+the hook-instrumentation tests left three children running there; they now stop the child's tree on either host and fail
+the case if it survives. Six more spawners, and one test that starts its child itself, still give up that way;
+`docs/DEV_NOTES.md` names them for a follow-up. Review finding F10 of dispatch 000319 gets its test, and ruling
+FU4-RC5's question is answered without a change: the FU4 tests' elapsed-time helper no longer fails on Linux or macOS.
+`docs/DEV_NOTES.md` gives one line per item. No knob, status token, CLI flag or exit code is added.
+
+MINOR: **The doctor holds PowerShell 7 to the 7.4.6 floor and reads an answer to initialize without an initialize result
+as UNKNOWN; it stops a probe driver it gave up on under Windows PowerShell 5.1 too; the SessionStart reap survives a
+session record it cannot read; SessionEnd keeps the record of a daemon it could not stop; the plugin reads its own UTF-8
+logs as UTF-8 on Windows PowerShell 5.1; a managed scan refuses a scan root whose two settings walks disagree in either
+direction** (dispatch 000326, leg REL3; owner rulings REL3-R1 to REL3-R4). Classified MINOR, as every earlier entry that
+added a managed-scan refusal: a managed scan that certified now exits `4`, and the doctor now fails a host it passed; no
+knob, status token, CLI flag, doctor check number, exit code or reason code is added. **Doctor check 1** passed any
+PowerShell 7, while README states 7.4.6 or later: the pinned PSScriptAnalyzer 1.25.0 refuses to load below it, so its
+installer fails in every session there. A PowerShell 7 below 7.4.6 now reads FAIL -- the check's existing failing status
+-- naming the floor, with `winget upgrade Microsoft.PowerShell` as its fix (REL3-R2); 7.4.6 and later pass as before,
+and a pwsh below 7, a missing pwsh and an undeterminable version keep their status and detail (the last one's fix now
+names 7.4.6); its fixes point to README's Prerequisites section. **Check 7** (`-ProbeNativeServe`) counted any id-1
+response that was not an error as a received initialize, so one with neither a result nor an error, a null result, or a
+result without capabilities read PASS "still GATED" (dispatch 000317's review, R2). A response is now received only when
+its result is an object carrying a capabilities object; any other answer takes check 7's existing UNKNOWN row ("did not
+return an initialize result"), its detail naming what came. A result whose capabilities object is empty is still
+received, and the probe driver no longer throws reading it. **Process stops.** The doctor stopped a probe driver past
+its wait with `Process.Kill($true)`, which does not exist on .NET Framework: under Windows PowerShell 5.1 the call
+threw, was swallowed, and the driver and what it had started kept running. It now stops the tree on either host --
+`Kill($true)` where the runtime has it, else `taskkill /T /F`, then `Kill()` -- and judges the stop by what still runs:
+on Windows check 7's detail names each process of the tree still running 2 s after the stop, with the stop's own error,
+or says the stop was not confirmed when the tree could not be listed; elsewhere an exception from `Kill($true)` is
+named. A failed stop is no longer swallowed. **The SessionStart reap** held its whole loop in one try, so the first
+session record whose pid or psesPid could not be read as a process id ended it, and every record after it -- other
+sessions' stale daemons included -- went unreaped (dispatch 000318's review, R6). Each record now has its own try: such
+a record is logged (`reap: skipped session record <file>: ...`) and left in place, and the reap goes on. **SessionEnd**
+(REL3-R1): when the verified-pid fallback's kill of a verified daemon fails, the session record is now kept even if the
+recorded PSES child was stopped -- the daemon is still running and the record is what names it, so the reap at a later
 SessionStart retries it -- and `session-end.log` says so ("fallback stopped the recorded PSES child but not the daemon
-(the kill of daemon pid <pid> failed); ..."). What is killed, and when, is unchanged. **UTF-8 logs.**
-`Read-DogfoodLog`, `Read-DogfoodAnnotations` and `Test-DogfoodLogNonEmpty` (`scripts/lib/dogfood-reader.psm1`), the
-`Read-StatsLines` of `scripts/export-otel.ps1` and of `scripts/show-stats.ps1`, and `Read-LifecycleLog`
-(`scripts/lib/lifecycle-provenance.ps1`) read the plugin's BOM-less UTF-8 logs with a bare `Get-Content`, which Windows
-PowerShell 5.1 decodes with the ANSI code page, so a non-ASCII message, snippet, path or rule name came back garbled
-there (dispatch 000304's census). They read UTF-8 on both hosts now; every other read under `scripts/` reads a file
-written as ASCII, a shipped file, a file the plugin does not write, or reads UTF-8 already (the census is in the
-dispatch record). **An aliased scan root,
-both directions** (REL3-R4): a link whose walk from the path as given finds a settings file or a repository root that
-the walk from its final path does not -- inside a repository, next to a settings file that does not govern where the
-link leads, or onto a folder outside any repository -- certified with that settings file's rules (dispatch 000325's
-review, R1; measured on both hosts). A managed scan now refuses it with the existing reason code
-`policy-scan-root-aliased`, every scan warns, naming what each walk found, and an unmanaged scan proceeds as before;
-the code's description reads either direction; with only the direction dispatch 000325 refused, the warning's words are
-unchanged. Tests, each named `REL3-<item>`: `tests/PowerShellLsp.NativeServeProbe.Tests.ps1` (A, B),
-`tests/PowerShellLsp.SessionStartReap.Tests.ps1` (C, new), `tests/PowerShellLsp.SessionEndAck.Tests.ps1` (D, which runs
-the unchanged hook through a wrapper whose function `Stop-Process` fails for the daemon's pid only),
-`tests/PowerShellLsp.Utf8Readers.Tests.ps1` (E, new), `tests/PowerShellLsp.Unit.Tests.ps1` (F; three tests that passed
-7.4.2 now use 7.4.6) and `tests/PowerShellLsp.ScanDaemonRobustness.Tests.ps1` (G). Docs:
-[repository scanning](docs/repository-scanning.md#a-scan-root-reached-through-a-link-and-a-settings-path-read-as-a-wildcard-owner-rulings-rel2-r4-and-rel2-r5)
+(the kill of daemon pid <pid> failed); ..."). What is killed, and when, is unchanged. **UTF-8 logs.** The plugin's
+readers of its own BOM-less UTF-8 logs -- the dogfood log readers, the stats readers of `scripts/export-otel.ps1` and
+`scripts/show-stats.ps1`, and the lifecycle log reader -- used a bare `Get-Content`, which Windows PowerShell 5.1
+decodes with the ANSI code page, so a non-ASCII message, snippet, path or rule name came back garbled there (dispatch
+000304's census). They read UTF-8 on both hosts now. **An aliased scan root, both directions** (REL3-R4): a link whose
+walk from the path as given finds a settings file or a repository root that the walk from its final path does not --
+inside a repository, next to a settings file that does not govern where the link leads, or onto a folder outside any
+repository -- certified with that settings file's rules (dispatch 000325's review, R1; measured on both hosts). A
+managed scan now refuses it with the existing reason code `policy-scan-root-aliased`, every scan warns, naming what each
+walk found, and an unmanaged scan proceeds as before; with only the direction dispatch 000325 refused, the warning's
+words are unchanged. Docs: [repository
+scanning](docs/repository-scanning.md#a-scan-root-reached-through-a-link-and-a-settings-path-read-as-a-wildcard-owner-rulings-rel2-r4-and-rel2-r5)
 and [the preflight doctor](docs/preflight-doctor.md).
 
 MINOR: **A Windows PowerShell 5.1 analysis works when PowerShell 7 starts it; a scan root reached through a link that
 hides the repository's settings from the settings walk, and a settings path PSScriptAnalyzer would read as a wildcard,
-no longer certify on the wrong settings; a scan child never
-receives formatOnEdit or orgPolicy under a spelling only its own PowerShell reads; a respawn whose initialize times out
-no longer ends the daemon; lsp-query takes an absolute path** (dispatch 000325, leg REL2; owner rulings REL2-R1 to
-REL2-R6). **`ps_host` powershell, and a scan's `-PsHost powershell`, under PowerShell 7.** Every hook runs under pwsh,
-and PowerShell 7 puts its own module directories at the front of `PSModulePath`; a Windows PowerShell 5.1 process it
-started through `ProcessStartInfo` or `Start-Process` inherited them, resolved its core modules to PowerShell 7's copies
-and could not load them (`Import-PowerShellDataFile` "not recognized"; only the call operator gives such a child its own
-directories, measured). So a session whose `ps_host` was `powershell` came up `unavailable` -- PSES never answered
-initialize -- and a PowerShell 7 scan given `-PsHost powershell` exited `4` ("the analyzer daemon did not become
-ready"). Every place the plugin starts Windows PowerShell 5.1 another way -- each scan child, the detached daemon, the
-daemon's PSES and the native-serve shim's PSES -- now hands it the module path without PowerShell 7's CurrentUser,
-AllUsers and `$PSHOME` module directories, and nothing else about its environment changes (REL2-R2): that session comes
-up ready and analyzes, and that scan's findings equal a Windows PowerShell 5.1 scan's of the same tree (measured on
-Windows). **An aliased scan root.** The settings walk climbs the scan root as given, so a root reached through a
-junction, a symbolic link, a substituted drive or a mapped network drive into a repository's `src\` found neither the
-repository root nor its settings file, and a managed scan certified on PSES's defaults (measured at the base on both
-hosts for a junction, a subst drive, a mapped drive and a file reached through a junction). The scan now reads the root's
-final path; when the walk from there finds a repository root or a settings file the walk from the given path does not,
-or the final path cannot be read, every scan names both paths on stderr, a managed scan is NOT CERTIFIED with the new
-reason code `policy-scan-root-aliased`, and an unmanaged scan proceeds as before (REL2-R4); when both walks agree --
-a plain root, a link inside the repository onto its own `src`, a drive mapped onto the repository root -- nothing
-changes. The reverse -- the walk from the given path finds a settings file or a repository root that the walk from the
-final path does not -- is not refused by this leg: REL2-R4 does not cover it (the leg's independent review, finding R1,
-left for the owner to rule on). [Since dispatch 000326 (ruling REL3-R4, above) the reverse is refused too.]
-**A settings path read as a wildcard.** PSScriptAnalyzer opens the settings path it is handed as a wildcard
-pattern, so in a repository directory named `p[1]` beside a sibling `p1` holding its own settings file, `p1`'s settings
-governed PSES's analysis and the formatter, and a managed scan certified (measured on both hosts: `Invoke-ScriptAnalyzer
--Settings` and `Invoke-Formatter -Settings` alike; a backtick alone, and a bracket with no matching sibling, are read as
-written). A settings path holding `*`, `?`, `[` or `]` is now handed to PSES and to `Invoke-Formatter` as a copy of the
-same bytes under the data root (`orgpolicy-settings/literal-settings-<hash>.psd1`, swept like the merged settings
-files), so the file that governs is exactly the one resolved; where no copy can be made, a managed scan is NOT CERTIFIED
-with the new reason code `policy-settings-path-wildcard`, every scan warns, and the formatter is not run at all (its
-answer is the fail-safe error, so format-on-edit neither suggests nor writes) (REL2-R5). The session record and each
-scan receipt name the copy PSES reads -- the same bytes, so the same SHA-256 -- and the format answer still names the
-resolved file. Because PSES then reads the copy, an edit to such a settings file reaches the analysis at the next
-session, as its validation already did.
-**Spellings.** A scan removes formatOnEdit and orgPolicy from its children's environment under every spelling either
-PowerShell reads (`Test-ScanOptionSpelling`), not only the ones its own runtime reads: in three measurements of 8 runs at
-the base, a PowerShell 7 scan's 5.1 child read `format<U+A7F2>OnEdit=apply` in 8 of 8 each time, and a 5.1 scan's
-PowerShell 7 child read `format<U+200B>OnEdit=apply` in 2, 5 and 4 of 8 and took an exotic `orgPolicy` over the declared
-one in 1, 3 and 4 of 8 (which spelling a PowerShell 7 child enumerates first changes from one process to the next); 0 of
-8 for each now (REL2-R1). The "keep option names plain ASCII" caveat is gone. **The daemon's restart budget.** A respawn whose
-initialize timed out set the first start's state, and the daemon then exited after that one attempt (measured on both
-hosts with the scripted server: "re-spawn attempt 1 FAILED", then "main loop ended"). It now counts against the
-existing budget like any other failed respawn: a later attempt that answers brings the daemon back to ready, and an
-exhausted budget leaves it up and `degraded`, serving `incomplete`. No timing changes. **lsp-query.ps1** uses a rooted
-`-File` as given; under PowerShell 7 an absolute path was joined to the working directory and the daemon answered "file
-not found" (Windows PowerShell 5.1 fell back to the path as given). **Measured, not changed:** a cache hit already
+no longer certify on the wrong settings; a scan child never receives formatOnEdit or orgPolicy under a spelling only its
+own PowerShell reads; a respawn whose initialize times out no longer ends the daemon; lsp-query takes an absolute path**
+(dispatch 000325, leg REL2; owner rulings REL2-R1 to REL2-R6). **`ps_host` powershell, and a scan's `-PsHost
+powershell`, under PowerShell 7.** Every hook runs under pwsh, and PowerShell 7 puts its own module directories at the
+front of `PSModulePath`; a Windows PowerShell 5.1 process it started through `ProcessStartInfo` or `Start-Process`
+inherited them, resolved its core modules to PowerShell 7's copies and could not load them (`Import-PowerShellDataFile`
+"not recognized"; only the call operator gives such a child its own directories, measured). So a session whose `ps_host`
+was `powershell` came up `unavailable` -- PSES never answered initialize -- and a PowerShell 7 scan given `-PsHost
+powershell` exited `4` ("the analyzer daemon did not become ready"). Every place the plugin starts Windows PowerShell
+5.1 another way -- each scan child, the detached daemon, the daemon's PSES and the native-serve shim's PSES -- now hands
+it the module path without PowerShell 7's CurrentUser, AllUsers and `$PSHOME` module directories, and nothing else about
+its environment changes (REL2-R2): that session comes up ready and analyzes, and that scan's findings equal a Windows
+PowerShell 5.1 scan's of the same tree (measured on Windows). **An aliased scan root.** The settings walk climbs the
+scan root as given, so a root reached through a junction, a symbolic link, a substituted drive or a mapped network drive
+into a repository's `src\` found neither the repository root nor its settings file, and a managed scan certified on
+PSES's defaults. The scan now reads the root's final path; when the walk from there finds a repository root or a
+settings file the walk from the given path does not, or the final path cannot be read, every scan names both paths on
+stderr, a managed scan is NOT CERTIFIED with the new reason code `policy-scan-root-aliased`, and an unmanaged scan
+proceeds as before (REL2-R4); when both walks agree -- a plain root, a link inside the repository onto its own `src`, a
+drive mapped onto the repository root -- nothing changes. The reverse -- the walk from the given path finds a settings
+file or a repository root that the walk from the final path does not -- is not refused by this leg: REL2-R4 does not
+cover it (the leg's independent review, finding R1, left for the owner to rule on). [Since dispatch 000326 (ruling
+REL3-R4, above) the reverse is refused too.] **A settings path read as a wildcard.** PSScriptAnalyzer opens the settings
+path it is handed as a wildcard pattern, so in a repository directory named `p[1]` beside a sibling `p1` holding its own
+settings file, `p1`'s settings governed PSES's analysis and the formatter, and a managed scan certified (a backtick
+alone, and a bracket with no matching sibling, are read as written). A settings path holding `*`, `?`, `[` or `]` is now
+handed to PSES and to `Invoke-Formatter` as a copy of the same bytes under the data root
+(`orgpolicy-settings/literal-settings-<hash>.psd1`, swept like the merged settings files), so the file that governs is
+exactly the one resolved; where no copy can be made, a managed scan is NOT CERTIFIED with the new reason code
+`policy-settings-path-wildcard`, every scan warns, and the formatter is not run at all (its answer is the fail-safe
+error, so format-on-edit neither suggests nor writes) (REL2-R5). The session record and each scan receipt name the copy
+PSES reads -- the same bytes, so the same SHA-256 -- and the format answer still names the resolved file. Because PSES
+then reads the copy, an edit to such a settings file reaches the analysis at the next session, as its validation already
+did. **Spellings.** A scan removes formatOnEdit and orgPolicy from its children's environment under every spelling
+either PowerShell reads, not only the ones its own runtime reads: in three measurements of 8 runs at the base, a
+PowerShell 7 scan's 5.1 child read `format<U+A7F2>OnEdit=apply` in 8 of 8 each time, and a 5.1 scan's PowerShell 7 child
+read `format<U+200B>OnEdit=apply` in 2, 5 and 4 of 8 and took an exotic `orgPolicy` over the declared one in 1, 3 and 4
+of 8 (which spelling a PowerShell 7 child enumerates first changes from one process to the next); 0 of 8 for each now
+(REL2-R1). The "keep option names plain ASCII" caveat is gone. **The daemon's restart budget.** A respawn whose
+initialize timed out set the first start's state, and the daemon then exited after that one attempt. It now counts
+against the existing budget like any other failed respawn: a later attempt that answers brings the daemon back to ready,
+and an exhausted budget leaves it up and `degraded`, serving `incomplete`. No timing changes. **lsp-query.ps1** uses a
+rooted `-File` as given; under PowerShell 7 an absolute path was joined to the working directory and the daemon answered
+"file not found" (Windows PowerShell 5.1 fell back to the path as given). **Measured, not changed:** a cache hit already
 carries the status a fresh pass would, and the edit path renders it, and a pass that does not settle is never served as
-a cache hit (both hosts) -- the two leftovers dispatch 000304 recorded did not survive dispatch 000315.
-`tests/PowerShellLsp.ScanDaemonRobustness.Tests.ps1` holds the units, the scripted-server cases and the real-daemon
-cases (`-FullNameFilter '*000325*'`); the scripted language server learns `initializeByStart`. Docs:
-[repository scanning](docs/repository-scanning.md#a-scan-root-reached-through-a-link-and-a-settings-path-read-as-a-wildcard-owner-rulings-rel2-r4-and-rel2-r5)
-and [configuration](docs/configuration.md#ps_host). Two managed-scan reason codes and two stderr warning lines are added;
-`docs/scan-receipt.schema.json` is unchanged by it. No knob, status token, CLI flag, exit code or timing constant is
-added.
+a cache hit (both hosts) -- the two leftovers dispatch 000304 recorded did not survive dispatch 000315. Docs:
+[repository
+scanning](docs/repository-scanning.md#a-scan-root-reached-through-a-link-and-a-settings-path-read-as-a-wildcard-owner-rulings-rel2-r4-and-rel2-r5)
+and [configuration](docs/configuration.md#ps_host). Two managed-scan reason codes and two stderr warning lines are
+added; `docs/scan-receipt.schema.json` is unchanged by it. No knob, status token, CLI flag, exit code or timing constant
+is added.
 
 MINOR: **A scan below the repository's settings file is governed by it; with no repository root, a settings file above
 the scan root is named and a managed scan refuses it; and a file whose name holds `[`, `(`, `&` or a like character is
-analyzed and its prohibited suppressions re-surfaced like any other** (dispatch 000324, leg B1i -- the two
-certification routes of dispatch 000312, B1h; owner rulings REL1-R1 to REL1-R5). **Route 1.** A managed scan of
-`./src`, or of one file in it, never consulted the repository's root `PSScriptAnalyzerSettings.psd1`: the settings
-lookup stopped at the scan root, PSES ran its default rules, and the scan certified without the rules the repository
-declared (B1h's reproducer, run unchanged at the base: reproduced on Windows PowerShell 5.1 and PowerShell 7). The
-lookup now walks up from each analyzed file past the scan root to the repository root -- the nearest directory at or
-above the scan root that holds a `.git` entry, a directory or a file (REL1-R1) -- so such a scan runs the repository's
-rules and certifies; a settings file nearer the analyzed file, in the scan root or between it and the repository root,
-still wins. This is what the edit hook does in a Claude Code session whose working directory is the repository root
-(measured through the real hooks on both hosts: such a session resolves the root settings file for `src\a.ps1`, and a
-session started in `src\` resolves none). **With no repository root** (an export or a scratch copy) the walk stops at
-the scan root as before, and a settings file above it that a scanned file has no nearer one than is named on stderr by
-every scan, in the same words, and a managed scan is NOT CERTIFIED with the new reason code
-`policy-settings-above-root`; an unmanaged scan proceeds as before (REL1-R2). **Route 2.** On Windows PowerShell 5.1 a
-managed scan of `thing[1].ps1` certified although its prohibited suppression was never re-surfaced: the
-`ProhibitedSuppressions` pass called `Invoke-ScriptAnalyzer -Path`, which has no `-LiteralPath` and reads `[`, `]`, `*`
-and `?` as wildcards, so it analyzed `thing1.ps1` when one existed -- charging that file's suppression to
-`thing[1].ps1` -- and nothing when none did (measured on both hosts). The pass now hands it each path with a backtick
-before every backtick, `[`, `]`, `*` and `?` -- written by the plugin, because `[WildcardPattern]::Escape` leaves a
-backtick on Windows PowerShell 5.1, where `` p`[1].ps1 `` was still not re-surfaced (the leg's independent review,
-finding R1) -- which analyzes exactly the named file on both hosts (REL1-R3). Under PowerShell 7 the same
-file was never analyzed at all, and that was one case of a wider defect: the daemon keys every document by the URI it
-spells, PSES publishes its diagnostics under its own spelling, and on Windows the two differed for a file name holding
-any of `! $ & ' ( ) + , ; = @`, and `[ ]` too under PowerShell 7 -- so every analysis of such a file timed out unsettled
-and the file was never analyzed, by the edit hook or by a scan (26 names measured at the base: 11 never analyzed on
-5.1, 13 on 7). The daemon now spells a drive-letter path's URI as PSES does, each byte but the RFC 3986 unreserved
-characters percent-encoded, and every one of the 26 names is analyzed on both hosts; a UNC path is spelled by .NET as
-before. The same spelling now writes the SARIF report's `originalUriBaseIds.SRCROOT` for a drive-letter scan root, so a
-root holding one of those characters, or a space, is percent-encoded there too. An unmanaged scan run with
+analyzed and its prohibited suppressions re-surfaced like any other** (dispatch 000324, leg B1i -- the two certification
+routes of dispatch 000312, B1h; owner rulings REL1-R1 to REL1-R5). **Route 1.** A managed scan of `./src`, or of one
+file in it, never consulted the repository's root `PSScriptAnalyzerSettings.psd1`: the settings lookup stopped at the
+scan root, PSES ran its default rules, and the scan certified without the rules the repository declared. The lookup now
+walks up from each analyzed file past the scan root to the repository root -- the nearest directory at or above the scan
+root that holds a `.git` entry, a directory or a file (REL1-R1) -- so such a scan runs the repository's rules and
+certifies; a settings file nearer the analyzed file, in the scan root or between it and the repository root, still wins.
+This is what the edit hook does in a Claude Code session whose working directory is the repository root (a session
+started in `src\` resolves none). **With no repository root** (an export or a scratch copy) the walk stops at the scan
+root as before, and a settings file above it that a scanned file has no nearer one than is named on stderr by every
+scan, in the same words, and a managed scan is NOT CERTIFIED with the new reason code `policy-settings-above-root`; an
+unmanaged scan proceeds as before (REL1-R2). **Route 2.** On Windows PowerShell 5.1 a managed scan of `thing[1].ps1`
+certified although its prohibited suppression was never re-surfaced: the `ProhibitedSuppressions` pass read `[`, `]`,
+`*` and `?` in the path as wildcards, so it analyzed `thing1.ps1` when one existed -- charging that file's suppression
+to `thing[1].ps1` -- and nothing when none did. The pass now hands the analyzer each path with a backtick before every
+backtick, `[`, `]`, `*` and `?`, which analyzes exactly the named file on both hosts (REL1-R3). Under PowerShell 7 the
+same file was never analyzed at all, and that was one case of a wider defect: the daemon keys every document by the URI
+it spells, PSES publishes its diagnostics under its own spelling, and on Windows the two differed for a file name
+holding any of `! $ & ' ( ) + , ; = @`, and `[ ]` too under PowerShell 7 -- so every analysis of such a file timed out
+unsettled and the file was never analyzed, by the edit hook or by a scan (26 names measured at the base: 11 never
+analyzed on 5.1, 13 on 7). The daemon now spells a drive-letter path's URI as PSES does, each byte but the RFC 3986
+unreserved characters percent-encoded, and every one of the 26 names is analyzed on both hosts; a UNC path is spelled by
+.NET as before. The same spelling now writes the SARIF report's `originalUriBaseIds.SRCROOT` for a drive-letter scan
+root, so a root holding one of those characters, or a space, is percent-encoded there too. An unmanaged scan run with
 `referenceSurfacing` set in its environment now builds its reference index from the repository root, the directory its
-hooks are handed (a managed scan refuses that option as ambient, as before). A census of every call on the scan and
-edit paths that hands a path to a cmdlet that expands wildcards (333 calls) found no other that can receive an analyzed
-file's path; it is in the dispatch record. Two cases the leg's independent review found stay as they were, for the
-owner to rule on, and are stated under "It does NOT prove" in the repository-scanning page: a scan root reached through
-a junction or a symbolic link (finding R2), and a repository settings path holding `[` or `]` beside a sibling that
-matches it as a wildcard (finding R7). `tests/PowerShellLsp.ScanSettingsRoot.Tests.ps1` holds the units, the pass and
-both routes through the real daemon on the host running it (`-FullNameFilter '*000324*'`); the tests named `B1i-R1:`
-to `B1i-R3:` and `B1i-URI:` fail at the base -- most of the units because the functions they call are new there -- and
-the `B1i control:` tests pass at both. Docs:
-[repository scanning](docs/repository-scanning.md#which-settings-file-governs-a-scan-owner-rulings-q07-and-rv-01) and
+hooks are handed (a managed scan refuses that option as ambient, as before). A census of every call on the scan and edit
+paths that hands a path to a cmdlet that expands wildcards found no other that can receive an analyzed file's path; it
+is in the dispatch record. Two cases the leg's independent review found stay as they were, for the owner to rule on, and
+are stated under "It does NOT prove" in the repository-scanning page: a scan root reached through a junction or a
+symbolic link (finding R2), and a repository settings path holding `[` or `]` beside a sibling that matches it as a
+wildcard (finding R7). Docs: [repository
+scanning](docs/repository-scanning.md#which-settings-file-governs-a-scan-owner-rulings-q07-and-rv-01) and
 [configuration](docs/configuration.md#prohibitedsuppressions----forbidding-a-suppression-enforced-two-ways-dispatch-000294).
 One managed-scan reason code and one stderr warning line are added; `docs/scan-receipt.schema.json` is unchanged by it.
 No knob, status token, CLI flag or exit code is added.
@@ -284,268 +245,186 @@ review finding F2 of leg FU4, dispatch 000320, by ruling FU4-RC1, option (c); ow
 amended by FU7-RC2, and FU7-RC3). This is the case that the entry of leg FU4, below, leaves for the owner. That leg
 ended each stalled request after 60 s, but an installer makes its requests one after another: with every
 PSScriptAnalyzer source silent the first installer held the lock for about 250 s, or 310 s with a silent mirror in
-front, and the one waiting for it failed at 181 s with exit 1, naming the lock (measured again at the base on Windows
-PowerShell 5.1 and PowerShell 7). A download that kept receiving, however slowly, had no limit at all. Both installers
-now run their whole acquisition -- mirror, bundle, cache, every attempt of the download and the sleeps between them, the
-gallery fallback -- under one deadline, 140 s from the first request (FU7-R1 set 120 s; FU7-RC2 made it 140 s). At the
-deadline it is stopped where it stands, no further attempt or source is tried, and the installer fails the way it
-already did: its log names the deadline and the source it was trying, its stderr line and exit 1 are the existing ones,
-and the lock goes with the process. Each request keeps its own 60 s bound; whichever comes first ends it. Three more
-changes come with it, by ruling FU7-RC2. **A direct PSScriptAnalyzer download attempt that used its whole 60 s bound is
-not tried again** (option N: one that ran for the bound and that a timeout ended); the gallery fallback comes next. So
-with every source silent the first installer now ends after about 125 s at the fallback's own bound, or at the deadline
-with a silent mirror in front, and the waiter installs, on both hosts; and behind a direct download that connects and
-stays silent, a working fallback is reached and installs (after about 77 s, where the deadline's first form, 120 s,
-failed after about 126 s and the base installed after 203 to 211 s). Any other failure is retried as before: a quicker
-one, such as the transient refusals the retries are for, or one that comes late another way, such as, on PowerShell 7, a
-connection cut after a minute of receiving (Windows PowerShell 5.1 takes such a cut for a finished download, which the
-pin check then refuses, as before). The log line before the fallback still says "after 3 attempts". **The installers
-draw no progress display** (option P, one line each): on Windows PowerShell 5.1 it was nearly all of a download's time
--- ten normal PSES downloads took 60 to 156 s at full link speed on a busy machine, against 2 to 3.5 s in five with this
-change -- and most of an extraction's. **The gallery fallback's wrapper hands its pipeline to the deadline's watcher**
-(option W), inside its own try, so that a stop there still disposes what it set up: a deadline that fell in the 50 ms or
-so in which that wrapper set up its own watcher missed the fallback, which then ran to its own 60 s bound or for as long
-as it kept receiving (26 and 23 of 69 such runs per host in the review, and 54 and 49 of 69 on the same machine under
-more load); now none of 69 do, on either host. The acquisition runs in a nested pipeline of the installer's own
-runspace, which a watcher stops. On both hosts the stop reaches the wait for a response, Save-Package and a retry sleep,
-and on PowerShell 7.6 a read of a response body; Windows PowerShell 5.1's web cmdlet stays in a body read until that
-read returns, so there the watcher also aborts the request, which the WebRequest creator of leg FU4 now remembers. What
-answers to neither still ends only by itself and holds the lock until then: a body read on PowerShell 7.0 (by
-PowerShell's source a stop reaches one from 7.1 on; no host of 7.0 to 7.3 was measured), and a file copy from a bundle
-or cache directory on storage that is slow or hangs. A run whose only source is such a copy and that needs longer than
-the deadline fails where it used to install, and lets the lock go no sooner; ruling FU7-RC3 accepts that as it is. The
-deadline fits inside the lock's 180 s wait (FU7-R2): the longest a normal install held the lock after its acquisition
-was 12.55 s on Windows PowerShell 5.1 and 9.09 s on PowerShell 7 (five downloads and five offline-bundle installs of
-each installer per host, with this change, on a machine 92 % busy on average), and 140, 12.55 and 15 s are 167.55 s.
-**What it costs**, by the rulings, and measured. A download that needs more than 140 s fails however steadily it
-receives, and fails again in every session; before, it finished, and so did an installer waiting for it whenever the
-lock was free again within its 180 s. The 20.5 MB PSES archive needs at least 147 kB/s and the 14.7 MB PSScriptAnalyzer
-package 105 kB/s, and more where a silent mirror or a stalled attempt came first; behind both, the fallback has some 20
-s left. A nearer mirror is a way out of a slow link, the offline bundle on local storage of both. A bundle behind a
-mirror that keeps sending too slowly is not tried. And the deadline is one run's: where the sources of several
-installers on one data root all stay silent, each may hold the lock for 140 s, and a third one can still reach its 180
-s. Pins, hashes, URLs and source layers are unchanged line for line; so are the retries and their order, but for the one
-that option N drops, and the lock, its wait and the 60 s bound. `tests/PowerShellLsp.InstallLock.Tests.ps1` gains one
-Describe beside FU4's (`-FullNameFilter '*FU7 deadline*'`, 13 cases, 12 of them on Windows PowerShell 5.1): every
-PSScriptAnalyzer request stalled, with a silent mirror in front (the fallback reached at once behind the stalled
-download, then stopped at the deadline); a download of each component, and a mirror, that keeps receiving but never
-finishes; what the installers rely on in the wrapper; a stalled body read; a deadline that falls while the fallback's
-wrapper sets up its watcher (24 runs, none of which may leave a runspace open); the failures option N tells apart (a
-response that never comes and a body that stops are timeouts; a cut, an HTTP error and a refusal are not); the two
-numbers; and four controls, which pass at the base too (the cut download there by way of the gallery fallback, over the
-network) -- a download of each component that takes 90 s is not cut off and installs, a stalled gallery fallback is
-still stopped by its own bound, and on PowerShell 7 a direct download cut after a minute of receiving is tried again.
-FU4's ten cases, its fallback case among them, and ER4's lock tests are as they were. **`README.md` states the supported
-PowerShell 7 floor, 7.4.6** (FU7-R3, from ruling FU4-RC3): the pinned PSScriptAnalyzer 1.25.0 refuses to load below it;
-on PowerShell 7.0 to 7.3 a body read keeps no bound of its own, and on 7.0 the gallery fallback has the deadline but not
-its own 60 s bound; the installer logs both. Documentation only. No knob, status token, CLI flag or exit code is added.
+front, and the one waiting for it failed at 181 s with exit 1, naming the lock. A download that kept receiving, however
+slowly, had no limit at all. Both installers now run their whole acquisition -- mirror, bundle, cache, every attempt of
+the download and the sleeps between them, the gallery fallback -- under one deadline, 140 s from the first request
+(FU7-R1 set 120 s; FU7-RC2 made it 140 s). At the deadline it is stopped where it stands, no further attempt or source
+is tried, and the installer fails the way it already did: its log names the deadline and the source it was trying, its
+stderr line and exit 1 are the existing ones, and the lock goes with the process. Each request keeps its own 60 s bound;
+whichever comes first ends it. Three more changes come with it, by ruling FU7-RC2. **A direct PSScriptAnalyzer download
+attempt that used its whole 60 s bound is not tried again** (option N: one that ran for the bound and that a timeout
+ended); the gallery fallback comes next. So with every source silent the first installer now ends after about 125 s at
+the fallback's own bound, or at the deadline with a silent mirror in front, and the waiter installs, on both hosts; and
+behind a direct download that connects and stays silent, a working fallback is reached and installs (after about 77 s).
+Any other failure is retried as before: a quicker one, such as the transient refusals the retries are for, or one that
+comes late another way, such as, on PowerShell 7, a connection cut after a minute of receiving (Windows PowerShell 5.1
+takes such a cut for a finished download, which the pin check then refuses, as before). The log line before the fallback
+still says "after 3 attempts". **The installers draw no progress display** (option P): on Windows PowerShell 5.1 it was
+nearly all of a download's time -- ten normal PSES downloads took 60 to 156 s at full link speed on a busy machine,
+against 2 to 3.5 s in five with this change -- and most of an extraction's. **The gallery fallback's wrapper hands its
+pipeline to the deadline's watcher** (option W): a deadline that fell in the 50 ms or so in which that wrapper set up
+its own watcher missed the fallback, which then ran to its own 60 s bound or for as long as it kept receiving; in 69
+such runs on each host, none does now. On both hosts the deadline's stop reaches the wait for a response, Save-Package
+and a retry sleep, and on PowerShell 7.6 a read of a response body; Windows PowerShell 5.1's web cmdlet stays in a body
+read until that read returns, so there the watcher also aborts the request. What answers to neither still ends only by
+itself and holds the lock until then: a body read on PowerShell 7.0 (by PowerShell's source a stop reaches one from 7.1
+on; no host of 7.0 to 7.3 was measured), and a file copy from a bundle or cache directory on storage that is slow or
+hangs. A run whose only source is such a copy and that needs longer than the deadline fails where it used to install,
+and lets the lock go no sooner; ruling FU7-RC3 accepts that as it is. The deadline fits inside the lock's 180 s wait
+(FU7-R2): the longest a normal install held the lock after its acquisition was 12.55 s on Windows PowerShell 5.1 and
+9.09 s on PowerShell 7, and 140, 12.55 and 15 s are 167.55 s. **What it costs**, by the rulings, and measured. A
+download that needs more than 140 s fails however steadily it receives, and fails again in every session; before, it
+finished, and so did an installer waiting for it whenever the lock was free again within its 180 s. The 20.5 MB PSES
+archive needs at least 147 kB/s and the 14.7 MB PSScriptAnalyzer package 105 kB/s, and more where a silent mirror or a
+stalled attempt came first; behind both, the fallback has some 20 s left. A nearer mirror is a way out of a slow link,
+the offline bundle on local storage of both. A bundle behind a mirror that keeps sending too slowly is not tried. And
+the deadline is one run's: where the sources of several installers on one data root all stay silent, each may hold the
+lock for 140 s, and a third one can still reach its 180 s. Pins, hashes, URLs and source layers are unchanged line for
+line; so are the retries and their order, but for the one that option N drops, and the lock, its wait and the 60 s
+bound. **`README.md` states the supported PowerShell 7 floor, 7.4.6** (FU7-R3, from ruling FU4-RC3): the pinned
+PSScriptAnalyzer 1.25.0 refuses to load below it; on PowerShell 7.0 to 7.3 a body read keeps no bound of its own, and on
+7.0 the gallery fallback has the deadline but not its own 60 s bound; the installer logs both. Documentation only. No
+knob, status token, CLI flag or exit code is added.
 
 PATCH: **Four timing-sensitive tests no longer depend on how fast the host is; two more are left as they were, with
-their causes recorded** (dispatch 000321, leg FU6; owner rulings FU6-R1 to FU6-R3; the follow-up that ruling FU4-RC6
-of dispatch 000320 asked for). Tests and their fixtures only: nothing under `scripts/` changes, and no assertion,
-expected value, timeout or bound is loosened. First, leg ER3's respawn test (dispatch 000315), which failed now and
-then in the container-pwsh CI job with "Expected 1, but got 0.": the scripted stand-in server recorded its answer to
-`initialize` after writing it, and the daemon stops a server that refused `initialize` as soon as it has read that
-answer, so a stop between the two lost the record of an answer the daemon had received. The stand-in now records a
-message before it writes it. The test's refusing server also stands still for 5 s after its answer, so the daemon's
-stop lands in that gap every time, on every host: with the old order the test then fails on Windows PowerShell 5.1 and
-PowerShell 7 with the CI job's message, and with the new order it passes. Three more were treated the same way, each
-failing at the base on both hosts with its gap held open on purpose and passing now with the same delay in place.
-ER3's cache-stale test: its stand-in answered late on a clock that left the third request 0.1 to 0.5 s to spare on an
-unloaded host; each late answer is now released by the document's next change. The hook instrumentation's
-`INJECTION 2`: its 1,500 ms cap also had to cover a cold `pwsh` start; the capped wait now begins once the child has
-exited. And leg ER4's orchestrated installer pairs (dispatch 000316): the second installer's start-up raced what was
-left of the first one's work, about two seconds in all for PSES; a driver around the unchanged installers now holds
-the first one's extraction until the second is waiting for the lock. Each of the four still fails when the defect it
-was written for is put back; run against the installers from before the install lock, both pairs failed every time,
-twelve runs on each host, by the damage the two installers do each other. Left as they were: the Benchmark's warm-path
-tests, which poll 80 times, 100 ms apart, for their daemon to be ready once its SessionStart hook has returned --
-every fix would give that daemon more time, so it is put to the owner (ruling FU6-R2) -- and the honor tests of
-dispatch 000018, which fail when the host enters Modern Standby while their daemon starts PSES (ruling FU4-RC4).
-`docs/DEV_NOTES.md` gives the cause and the treatment of each, one line per test. No knob, status token, CLI flag or
-exit code is added.
+their causes recorded** (dispatch 000321, leg FU6; owner rulings FU6-R1 to FU6-R3; the follow-up that ruling FU4-RC6 of
+dispatch 000320 asked for). Tests and their fixtures only: nothing under `scripts/` changes, and no assertion, expected
+value, timeout or bound is loosened. The four: leg ER3's respawn test (dispatch 000315), which failed now and then in
+the container-pwsh CI job -- its scripted stand-in server now records a message before it writes it; ER3's cache-stale
+test, whose stand-in's late answers are now released by the document's next change; the hook instrumentation's
+`INJECTION 2`, whose capped wait now begins once the child has exited; and leg ER4's orchestrated installer pairs
+(dispatch 000316), whose driver now holds the first installer's extraction until the second is waiting for the lock.
+Each of the four still fails when the defect it was written for is put back. Left as they were: the Benchmark's
+warm-path tests, which poll for their daemon to be ready once its SessionStart hook has returned -- every fix would give
+that daemon more time, so it is put to the owner (ruling FU6-R2) -- and the honor tests of dispatch 000018, which fail
+when the host enters Modern Standby while their daemon starts PSES (ruling FU4-RC4). `docs/DEV_NOTES.md` gives the cause
+and the treatment of each, one line per test. No knob, status token, CLI flag or exit code is added.
 
 PATCH: **A hung download no longer holds the install lock indefinitely: each acquisition request fails once it has
 waited 60 seconds for its response, or 60 seconds for the next byte of its body (on Windows PowerShell 5.1 and
 PowerShell 7.4 and later)** (dispatch 000320, leg FU4 -- review finding R2 of leg ER4, dispatch 000316; owner rulings
 FU4-R1 to FU4-R3). The installers hold their install lock across acquisition, and no request had a time bound, so an
-installer whose request waited forever for a byte held the lock: every other installer of that data root waited its
-180 s, failed with exit 1 naming the lock, and SessionStart showed the bootstrap-failure banner, until the first
-process was stopped. Measured at the base on Windows PowerShell 5.1 and PowerShell 7 with a loopback endpoint that
-accepts the connection and sends nothing -- as the mirror, and as the proxy of the direct download and of the gallery
-fallback: the first installer never returned and the second failed at 180 s. Each request is now bounded (FU4-R1), and
-the installer takes the path it already had for its failure: a mirror miss falls through to the next source, a failed
-download attempt to the next attempt and then to the gallery fallback, and the last failure to the existing loud exit
-1. The web requests -- the mirror fetch and both installers' downloads -- take the bound as default parameter values,
-so no request line changes: `TimeoutSec` bounds the wait for the response (connection, TLS and headers) at 60 s in
-total on every host, so a response whose headers trickle in over more than 60 s is cut, though it never went 60 s
-without a byte (measured; put to the owner), and `OperationTimeoutSeconds` bounds each read of the body on PowerShell
-7.4 and later. Windows PowerShell 5.1's web cmdlet has no per-read setting -- it leaves .NET Framework's 300 s read
-timeout in place, and a stop does not interrupt its read -- so the installer's process registers a WebRequest creator
-that sets each request's read timeout to the bound. PowerShell 7.0 to 7.3 have no per-read setting either, so there a
-body read keeps no bound and the installer logs that (no such host measured; a choice, since the plugin's analyzer
-needs 7.4.6). Save-Package has no timeout setting and shows no progress (a throttled download that kept receiving left
-its file unchanged for 95 to 121 s), so it runs in a nested pipeline of the installer's own runspace, which a watcher
-stops once the process has received no byte for 60 s -- read from System.Net.Sockets' bytes-received counter on
-PowerShell 7.1 and later and from the kernel's read and other I/O transfer counters on Windows PowerShell 5.1, which
-count the process's file I/O too, appends included, so a file write inside that window restarts the bound's 60 s,
-and file I/O repeated less than 60 s apart would keep it from firing there (nothing writes today). PowerShell 7.0's
-.NET has no such counter: there the fallback runs unwatched, as
-before, and the installer logs that. Both are compiled with Add-Type; where Add-Type is refused (a policy that allows
-the plugin's scripts but not a compiled assembly, say; unmeasured) the installer logs why and acquires as before. At
-the head, on both hosts, the first installer abandons a silent mirror after the bound and installs from the next
-source, a stalled download fails at the bound, and a download whose first attempt stalls, followed by a stalled
-fallback, fails after about two bounds; each time the waiting installer then proceeds. A download that keeps receiving
--- 80 s in all, never 40 s without a byte -- is not cut off. The offline bundle path installs and logs as before on
-Windows PowerShell 5.1 and PowerShell 7.4 and later (on 5.1 it now first compiles the read bound, 0.3 to 0.4 s); on
-7.0 to 7.3 it logs the note above as well. Pins, hashes, URLs, source layers, retries and fallbacks are unchanged line
-for line (FU4-R2), as are the lock and its 180 s wait -- and so one case is left for the owner: three stalled
-PSScriptAnalyzer download attempts and their retry sleeps take 186 s, longer than a waiter's 180 s, so when that
-download stalls persistently the installer waiting on the lock still fails, as before (measured: the waiter fails at
-181 s); the hold now ends by itself, at about 190 s, at 249 s when the fallback stalls too (measured on both hosts),
-and later still with a stalled mirror. `tests/PowerShellLsp.InstallLock.Tests.ps1` gains one Describe beside ER4's
-(`-FullNameFilter '*FU4 stall-bound*'`, 10 cases): the four lock cases above (the fallback case stalls the download's
-first attempt only), a stalled body read and a progressing one under each of the two mechanisms, and the offline
-bundle path; RED at the base on both hosts in the six cases that need the bound, while the controls pass there too;
-the tests assume Windows PowerShell 5.1 or PowerShell 7.4 and later (the analyzer itself needs 7.4.6). No knob, status
-token, CLI flag or exit code is added.
+installer whose request waited forever for a byte held the lock: every other installer of that data root waited its 180
+s, failed with exit 1 naming the lock, and SessionStart showed the bootstrap-failure banner, until the first process was
+stopped. Each request is now bounded (FU4-R1), and the installer takes the path it already had for its failure: a mirror
+miss falls through to the next source, a failed download attempt to the next attempt and then to the gallery fallback,
+and the last failure to the existing loud exit 1. The wait for the response (connection, TLS and headers) is bounded at
+60 s in total on every host, so a response whose headers trickle in over more than 60 s is cut, though it never went 60
+s without a byte (measured; put to the owner); each read of the body is bounded at 60 s on PowerShell 7.4 and later, and
+on Windows PowerShell 5.1, whose web cmdlet has no per-read setting -- it leaves .NET Framework's 300 s read timeout in
+place, and a stop does not interrupt its read -- through a WebRequest creator the installer's process registers.
+PowerShell 7.0 to 7.3 have no per-read setting either, so there a body read keeps no bound and the installer logs that
+(no such host measured; a choice, since the plugin's analyzer needs 7.4.6). The gallery fallback's Save-Package has no
+timeout setting, so a watcher stops it once the process has received no byte for 60 s -- read from the socket byte
+counter on PowerShell 7.1 and later and, on Windows PowerShell 5.1, from the kernel's read and other I/O transfer
+counters, which count the process's file I/O too, appends included, so a file write inside that window restarts the
+bound's 60 s, and file I/O repeated less than 60 s apart would keep it from firing there (nothing writes today).
+PowerShell 7.0's .NET has no such counter: there the fallback runs unwatched, as before, and the installer logs that.
+The WebRequest creator and the watcher are both compiled with Add-Type; where Add-Type is refused (a policy that allows
+the plugin's scripts but not a compiled assembly, say; unmeasured) the installer logs why and acquires as before. On
+both hosts the first installer now abandons a silent mirror after the bound and installs from the next source, a stalled
+download fails at the bound, and a download whose first attempt stalls, followed by a stalled fallback, fails after
+about two bounds; each time the waiting installer then proceeds. A download that keeps receiving -- 80 s in all, never
+40 s without a byte -- is not cut off. The offline bundle path installs and logs as before on Windows PowerShell 5.1 and
+PowerShell 7.4 and later (on 5.1 it now first compiles the read bound, 0.3 to 0.4 s); on 7.0 to 7.3 it logs the note
+above as well. Pins, hashes, URLs, source layers, retries and fallbacks are unchanged line for line (FU4-R2), as are the
+lock and its 180 s wait -- and so one case is left for the owner: three stalled PSScriptAnalyzer download attempts and
+their retry sleeps take 186 s, longer than a waiter's 180 s, so when that download stalls persistently the installer
+waiting on the lock still fails, as before; the hold now ends by itself, at about 190 s, at 249 s when the fallback
+stalls too, and later still with a stalled mirror. No knob, status token, CLI flag or exit code is added.
 
-PATCH: **A settings push counts as an event for every open document, so the cache no longer keeps the false clean it
-can cause** (dispatch 000319, leg FU1 -- review finding R9 of leg ER3, dispatch 000315; owner ruling FU1-R1, option
-(b); pre-existing). PSES answers each settings push (`workspace/didChangeConfiguration`) with an empty diagnostics list
-for every document it has open -- measured here with the pinned PSES v4.6.0 on Windows PowerShell 5.1 and PowerShell 7:
-21 to 32 ms after the push, with no document version, again on an unchanged repeat push, and nothing when no document
-is open. The push that carries the settings file goes out on the daemon's first diagnostics request when one resolves,
-so a document a semantic query opened before then receives that empty list. When it landed inside the document's next
-pass, after that pass's change, the pass settled on it and served zero records, and the cache stored it: every
-identical request was then served zero records from the cache, a false clean. Measured at the base on both hosts with
-the scripted server publishing the empty list late; with the real PSES on this machine the empty list reached the
-daemon 65 to 163 ms after the push, inside its 150 ms debounce, and the base answered correctly in all four runs. Each
-settings push the daemon sends now counts as one unanswered event for every document open at that moment, answered by
-that document's next publication through the count the cache's store rule already keeps (dispatch 000315, review R1):
-a pass that begins with it unanswered is served as before and not stored, and the identical request analyzes again.
-What a pass serves, the settle decision, every timing value and the push itself are unchanged. The cost is review
-R10's, ruled acceptable (FU1-R2) -- re-analysis, never a wrong answer: a document whose event PSES never answers stays
-uncached until a respawn, and the push's empty list no longer answers such an event by accident. Measured with the
-real PSES on both hosts: when a second semantic query's open made PSES drop the analysis of the first document's open,
-the base cached that document after the push and the head re-analyzes it on every request, with the same findings.
-`tests/PowerShellLsp.DaemonAnswers.Tests.ps1` gains one Describe beside ER3's [cache] ones, through the scripted
-server, which now publishes an empty list for every open document on a configuration change when its scenario asks:
-two documents opened by semantic queries before the push are not stored and their identical requests get their
-findings (RED at the base on both hosts), caching resumes once the push is answered, and a document opened after the
-push is stored as before (control); a second Describe, a control, pins PSES's own timing -- the empty list taken in
-during the debounce, before the pass reads its count -- and a push that finds nothing open, each stored as before.
-R9 itself stays open: the leg's independent review measured a second path with no push, identical at the base on both
-hosts -- when the settings file a push named is deleted mid-session, PSES's next open or change clears every open
-document's diagnostics inside that pass, and the pass is stored as a false clean. That path is settings-file
-revalidation within a PSES session, which the owner's routing leaves to leg B2; it is not changed here.
+PATCH: **A settings push counts as an event for every open document, so the cache no longer keeps the false clean it can
+cause** (dispatch 000319, leg FU1 -- review finding R9 of leg ER3, dispatch 000315; owner ruling FU1-R1, option (b);
+pre-existing). PSES answers each settings push (`workspace/didChangeConfiguration`) with an empty diagnostics list for
+every document it has open, with no document version. The push that carries the settings file goes out on the daemon's
+first diagnostics request when one resolves, so a document a semantic query opened before then receives that empty list.
+When it landed inside the document's next pass, after that pass's change, the pass settled on it and served zero
+records, and the cache stored it: every identical request was then served zero records from the cache, a false clean.
+Each settings push the daemon sends now counts as one unanswered event for every document open at that moment, answered
+by that document's next publication through the count the cache's store rule already keeps (dispatch 000315, review R1):
+a pass that begins with it unanswered is served as before and not stored, and the identical request analyzes again. What
+a pass serves, the settle decision, every timing value and the push itself are unchanged. The cost is review R10's,
+ruled acceptable (FU1-R2) -- re-analysis, never a wrong answer: a document whose event PSES never answers stays uncached
+until a respawn, and the push's empty list no longer answers such an event by accident. R9 itself stays open: the leg's
+independent review measured a second path with no push -- when the settings file a push named is deleted mid-session,
+PSES's next open or change clears every open document's diagnostics inside that pass, and the pass is stored as a false
+clean. That path is settings-file revalidation within a PSES session, which the owner's routing leaves to leg B2; it is
+not changed here.
 
-PATCH: **SessionEnd keeps the session record when its fallback stopped nothing, and says why** (dispatch 000318, leg
-FU5 -- review finding R1 of leg ER4, dispatch 000316; owner ruling FU5-R1; pre-existing). When SessionEnd could not
-reach the daemon's pipe, or could not write the shutdown request, the verified-pid fallback in `scripts/session-end.ps1`
-removed the session record whether or not it stopped anything -- so a live daemon it could not verify (one whose
-single pipe instance stayed busy past the 1.5-second connect timeout, say, and whose command line could not be read)
-was left with nothing that named it. Measured at the base on Windows PowerShell 5.1 and PowerShell 7, with the real
-hook run against an unreachable pipe: the record was removed when it named a live process that is not a daemon, a pid
-no process has, or no pid at all, and when it could not be read. The fallback now removes the record only when it
-stopped a verified process -- the recorded daemon, or the recorded PSES child, each verified by its command line as
-before. When it stopped nothing, the record stays for the reap at a later SessionStart, and `session-end.log` says why:
-"fallback stopped nothing (<reason>); session record left in place for the reap at a later SessionStart: <path>".
-Which processes it may stop, the 1.5-second connect timeout, the two-second wait for an acknowledgement and the exit 0
-are unchanged; a kill of the PSES child that fails is now logged as failed rather than as done, and a record whose pid
-or psesPid cannot be read as a process id is kept with its reason, where it used to end the hook in its fail-safe line
--- nothing it names is stopped, as before -- and its line says the SessionStart reap cannot read it either, so it stays
-until removed by hand (that reap stopped at such a record, as at the base; it is another hook, not changed here).
-[Since dispatch 000326 (above) that reap logs and skips such a record and reaps every record after it.]
-`tests/PowerShellLsp.SessionEndAck.Tests.ps1`: ER4's unreachable-pipe control
-now expects the record kept (the one assertion that encoded the old removal, with its title and comment), and a second
-Describe runs the hook against eight records the fallback stops nothing for -- a live process that is not a daemon, a
-pid no process has, a record that cannot be read, one naming no pid, a dead daemon whose recorded PSES pid no process
-has or is held by a process that is not PSES (PowerShell or not), and a psesPid that cannot be read as one -- and two
-controls in which a verified daemon, or a verified PSES child, is still stopped and its record removed. The SessionEnd
-hook budget was measured, not changed (ruling FU5-R2; the hooks' declarations in `.claude-plugin/plugin.json` are
-unchanged): on Claude Code 2.1.332, 2.1.263 and 2.1.261 on Windows, a `timeout` declared on a plugin's SessionEnd hook
-did not extend that hook's budget, and run as the plugin's hook on 2.1.332, `session-end.ps1` was cut before it reached
-the fallback in every trial, so the fallback's rule takes effect where the hook is given longer -- the scan's teardown,
-for one (docs/DEV_NOTES.md).
+PATCH: **SessionEnd keeps the session record when its fallback stopped nothing, and says why** (dispatch 000318, leg FU5
+-- review finding R1 of leg ER4, dispatch 000316; owner ruling FU5-R1; pre-existing). When SessionEnd could not reach
+the daemon's pipe, or could not write the shutdown request, the verified-pid fallback in `scripts/session-end.ps1`
+removed the session record whether or not it stopped anything -- so a live daemon it could not verify (one whose single
+pipe instance stayed busy past the 1.5-second connect timeout, say, and whose command line could not be read) was left
+with nothing that named it. The fallback now removes the record only when it stopped a verified process -- the recorded
+daemon, or the recorded PSES child, each verified by its command line as before. When it stopped nothing, the record
+stays for the reap at a later SessionStart, and `session-end.log` says why: "fallback stopped nothing (<reason>);
+session record left in place for the reap at a later SessionStart: <path>". Which processes it may stop, the 1.5-second
+connect timeout, the two-second wait for an acknowledgement and the exit 0 are unchanged; a kill of the PSES child that
+fails is now logged as failed rather than as done, and a record whose pid or psesPid cannot be read as a process id is
+kept with its reason, where it used to end the hook in its fail-safe line -- nothing it names is stopped, as before --
+and its line says the SessionStart reap cannot read it either, so it stays until removed by hand (that reap stopped at
+such a record, as at the base; it is another hook, not changed here). [Since dispatch 000326 (above) that reap logs and
+skips such a record and reaps every record after it.] The SessionEnd hook budget was measured, not changed (ruling
+FU5-R2; the hooks' declarations in `.claude-plugin/plugin.json` are unchanged): on Claude Code 2.1.332, 2.1.263 and
+2.1.261 on Windows, a `timeout` declared on a plugin's SessionEnd hook did not extend that hook's budget, and run as the
+plugin's hook on 2.1.332, `session-end.ps1` was cut before it reached the fallback in every trial, so the fallback's
+rule takes effect where the hook is given longer -- the scan's teardown, for one (docs/DEV_NOTES.md).
 
 PATCH: **A refused initialize is not a received one: the native-serve probe records the server's error, and the doctor
 reports it UNKNOWN** (dispatch 000317, leg FU2 -- review finding R5 of leg ER3, dispatch 000315; owner ruling FU2-R1;
 pre-existing). The opt-in removability probe (`doctor.ps1 -ProbeNativeServe`, check 7) took any response to its
 `initialize` as the initialize result, so a server that answered with a JSON-RPC error read as an initialize received
 with no static navigation, and the doctor reported PASS "native serve is still GATED" about a server that never
-initialized. Measured at the base on Windows PowerShell 5.1 and PowerShell 7, with the shipped driver and doctor run
-against ER3's scripted stand-in staged as the PSES bundle: the driver wrote `InitReceived: true` and check 7 read PASS
-"still GATED". `scripts/probe-native-serve.ps1` now records a response whose `error` member is present and not null
--- an error object, or whatever a malformed server puts there -- as an error: `InitError`, with the server's code and
-message as text in `InitErrorCode` and `InitErrorMessage` ('' for a part it did not send), and not as a received
+initialized. The probe now records a response whose `error` member is present and not null -- an error object, or
+whatever a malformed server puts there -- as an error, with the server's code and message, and not as a received
 initialize. When a response carries a result and an error object the error wins, as it does in the daemon's response
-reducer. Only the id-1 response decides: an error with a null id, JSON-RPC's answer to any message the server could
-not read, is not taken as the answer to initialize. The three fields are new in the driver's result file, which only
-the doctor reads, and the doctor now reads that file as UTF-8 on Windows PowerShell 5.1 too, so a message that is not
-ASCII is named as the server sent it. Check 7 (`Test-DoctorNativeServe`
-in `scripts/doctor.ps1`) maps the error to UNKNOWN, naming it in the wording the daemon uses for a JSON-RPC error
-("server error <code>: <message>", with "(no code)" or "(no message)" for a part the server did not send), ahead of
-both PASS rows. Check 7 keeps the pass/fail/unknown vocabulary and still never fails, and what it decides for an
-initialize result ("still gated" or "removable") and for no answer at all (UNKNOWN) is unchanged. Because
-`-RequireProven` exits 2 when nothing failed and any check is UNKNOWN, `-ProbeNativeServe -RequireProven` against a
-server that refuses initialize now exits 2 where it exited 0, check 7 reading PASS, if no other check failed or was
-unknown. `tests/PowerShellLsp.NativeServeProbe.Tests.ps1` runs the shipped driver and
-`doctor.ps1 -ProbeNativeServe -Json` against ER3's stand-in -- which gains a `raw` answer mode, so a test can send a
-result and an error together, an error that is not an object, or a null-id error followed by a result -- for each of
-those, a well-formed error, a result without static navigation, a result with it, and no answer, and observes a
-message that is not ASCII through the doctor's own observation on the host running the test;
-`tests/PowerShellLsp.Unit.Tests.ps1` adds the error input to check 7's decision tests, whose existing tests are
-unedited.
+reducer. Only the id-1 response decides: an error with a null id, JSON-RPC's answer to any message the server could not
+read, is not taken as the answer to initialize. The doctor now reads the probe's result file as UTF-8 on Windows
+PowerShell 5.1 too, so a message that is not ASCII is named as the server sent it. Check 7 maps the error to UNKNOWN,
+naming it in the wording the daemon uses for a JSON-RPC error ("server error <code>: <message>", with "(no code)" or
+"(no message)" for a part the server did not send), ahead of both PASS rows. Check 7 keeps the pass/fail/unknown
+vocabulary and still never fails, and what it decides for an initialize result ("still gated" or "removable") and for no
+answer at all (UNKNOWN) is unchanged. Because `-RequireProven` exits 2 when nothing failed and any check is UNKNOWN,
+`-ProbeNativeServe -RequireProven` against a server that refuses initialize now exits 2 where it exited 0, check 7
+reading PASS, if no other check failed or was unknown.
 
 PATCH: **One installer at a time: two sessions starting together no longer break each other's install** (dispatch
 000316, leg ER4 -- enterprise-review finding ER-F06, owner rulings ER4-R2 to ER4-R4; pre-existing). Two first sessions
 on one data root both ran `scripts/ensure-pses.ps1` and `scripts/ensure-pssa.ps1` before either marker existed, and
 neither held a lock: `ensure-pses` named its download, extraction directory and swap-aside backup from the version tag
-alone and deleted all three on entry, and `ensure-pssa` deleted the shared final directory and copied into it.
-Measured at the base on both local hosts with the shipped installers run offline, in an orchestrated pair -- the
-second started the moment the first was extracting: every trial ended with a failed installer or an install that
-failed verification for PSES on both hosts (10 of 10 each; in 12 of those 20 a first installer exited 0 and wrote its
-marker over a module missing between 1 and 158 of its 168 files) and for PSScriptAnalyzer on Windows PowerShell 5.1
-(10 of 10), and 24 of 30 trials did for PSScriptAnalyzer on PowerShell 7, where the race is therefore shown
-statistically; three cold installers on one empty data root ended with an installer failing. Each installer now takes
-an exclusive operating-system lock on `<data root>/<component>-install.lock` (`pses-install.lock`,
-`pssa-install.lock`; the file opened with `FileShare.None` -- a sharing check on Windows, `flock` on Linux and macOS
--- and released by the system if its holder dies) after its marker fast path, which is unchanged and takes no lock,
-and holds it until its marker is written. An installer that waited re-checks the marker and exits 0 without installing
-when another process did the work. The wait is bounded at 180 seconds, inside the SessionStart hook's budget (the
-plugin declares none, and Claude Code's documented default for a command hook is 600 seconds); past it the installer
-fails with its existing exit 1, naming the lock, and installs nothing. Staging names are per process
-(`pses-stage-<token>`, `pses-old-<token>`, `pssa-stage-<token>` -- PSScriptAnalyzer's staging moves from the shared
-temp directory to the data root, where the lock covers it), and what an installer that died left behind is removed
-only while holding the lock. The swap keeps its order and its rollback, and every pin, hash, URL, source layer, retry,
-fallback and pre-swap verification is unchanged line for line; the only lines that name the version and changed are
-the three PSES staging names ruling ER4-R3 replaces. At the head the same pair ended clean in every trial: 10 per
-installer and host, and 30 for PSScriptAnalyzer on PowerShell 7. `tests/PowerShellLsp.InstallLock.Tests.ps1` drives
-the shipped installers as real child processes from an offline bundle on Windows PowerShell 5.1 and PowerShell 7:
-three cold installers, the orchestrated pair, an installer stopped mid-extraction, the lock held past the bound, and
-the marker-present control. The pin and airgap tests pass unedited.
+alone and deleted all three on entry, and `ensure-pssa` deleted the shared final directory and copied into it. Measured
+at the base with a pair whose second installer started the moment the first was extracting, every trial ended with a
+failed installer or an install that failed verification for PSES on both hosts and for PSScriptAnalyzer on Windows
+PowerShell 5.1, and 24 of 30 did for PSScriptAnalyzer on PowerShell 7 -- in some, an installer exited 0 and wrote its
+marker over a module missing files; three cold installers on one empty data root ended with an installer failing. Each
+installer now takes an exclusive operating-system lock on `<data root>/<component>-install.lock` (`pses-install.lock`,
+`pssa-install.lock`; a sharing check on Windows, `flock` on Linux and macOS, released by the system if its holder dies)
+after its marker fast path, which is unchanged and takes no lock, and holds it until its marker is written. An installer
+that waited re-checks the marker and exits 0 without installing when another process did the work. The wait is bounded
+at 180 seconds, inside the SessionStart hook's budget (the plugin declares none, and Claude Code's documented default
+for a command hook is 600 seconds); past it the installer fails with its existing exit 1, naming the lock, and installs
+nothing. Staging names are per process (PSScriptAnalyzer's staging moves from the shared temp directory to the data
+root, where the lock covers it), and what an installer that died left behind is removed only while holding the lock. The
+swap keeps its order and its rollback, and every pin, hash, URL, source layer, retry, fallback and pre-swap verification
+is unchanged line for line; the only lines that name the version and changed are the three PSES staging names ruling
+ER4-R3 replaces.
 
 PATCH: **A client that connects and sends nothing can no longer hold the daemon** (dispatch 000316, leg ER4 --
 enterprise-review finding ER-F10, owner ruling ER4-R5; pre-existing). The daemon serves every client, writes its
 heartbeat, checks its idle expiry and honours shutdown from one loop, and it read each request with an unbounded
 `ReadLine` -- so a client that connected and stayed silent, or sent a line that never ended, held all of it, and with
 the pipe's single instance no other client could even connect. The request line must now arrive within 5,000 ms of the
-connection and within 1 MiB (`Read-BoundedRequestLine`, `Get-DaemonRequestTimeoutMs` and `Get-DaemonRequestMaxBytes`
-in `scripts/lib/lsp-common.ps1`; constants, not knobs). A client outside either is disconnected and logged ("request
+connection and within 1 MiB (constants, not knobs). A client outside either is disconnected and logged ("request
 refused: ..."), and the loop goes on serving. The cap is ruling ER4-R5's 1 MiB floor, because four times the largest
-request a shipped client sends is far below it: measured in this leg against a capture double on both hosts, the
-largest was 1,015 bytes (a scan-mode request carrying 28 touched ranges, the most in 3,492 real scoped edits recorded
-on the measuring machine), 53,152 bytes for a stress edit of 2,000 ranges; the longest pause from connecting to the
-end of a request was 110 ms. A shipped client never sends a line over the cap: an edit's touched ranges -- one per
-hunk, the one part of a request that grows without bound -- are dropped when they would carry the line past it, and
-the edit is analyzed whole-file, the scoping fail-open (`ConvertTo-DaemonRequestLine`; the independent review's
-finding R3). And the PostToolUse client now builds its request before connecting, so however many ranges an edit has,
-building them never spends the daemon's 5,000 ms (review finding R10). Otherwise a line is read exactly as before: it
-ends at LF, CR or CR LF, a leading byte order mark is dropped, and a client that connects and closes without sending
--- the POSIX presence probe does -- is still an empty request, not a refusal. Measured RED at the base on both hosts
-(a second client was never answered while the first stayed silent, the heartbeat stopped, and an oversized line was
-read on), green after; `tests/PowerShellLsp.DaemonRequestBound.Tests.ps1`.
+request a shipped client sends is far below it: the largest measured was 1,015 bytes (the most touched ranges in 3,492
+real scoped edits), 53,152 bytes for a stress edit of 2,000 ranges; the longest pause from connecting to the end of a
+request was 110 ms. A shipped client never sends a line over the cap: an edit's touched ranges -- one per hunk, the one
+part of a request that grows without bound -- are dropped when they would carry the line past it, and the edit is
+analyzed whole-file, the scoping fail-open. And the PostToolUse client now builds its request before connecting, so
+however many ranges an edit has, building them never spends the daemon's 5,000 ms. Otherwise a line is read exactly as
+before: it ends at LF, CR or CR LF, a leading byte order mark is dropped, and a client that connects and closes without
+sending -- the POSIX presence probe does -- is still an empty request, not a refusal.
 
 PATCH: **An unacknowledged shutdown is not reported as a success** (dispatch 000316, leg ER4 -- finding ER-F10, ruling
 ER4-R6; pre-existing). `scripts/session-end.ps1` sent the daemon its shutdown, waited two seconds for a reply, ignored
@@ -682,37 +561,27 @@ manifest that names a tag no test carries. The guard in `tests/PowerShellLsp.Sca
 `ScanRed-*` tag as RED, so a ScanRed tag put back on a test fails it although the manifest names none, and proves its
 tag census on a synthetic file now that the suite holds no tag. No shipped file changes.
 
-PATCH: **The daemon starts from an install path, data root or host path that holds a space** (dispatch 000313, leg
-ER1 -- enterprise-review finding ER-F05, owner ruling ER1-R2; pre-existing). `Start-PsesDaemonDetached` handed
-`Start-Process` its argument vector as an array, which `Start-Process` joins with single spaces and quotes nothing
-(measured on Windows PowerShell 5.1 and PowerShell 7.6), so a plugin tree, data root or host path holding a space
-arrived as two or more arguments: the child host reported that the first half of the path is not a script file,
-the daemon never started, and the launcher still reported the launch fired -- for the SessionStart hook and the
-PostToolUse auto-relaunch alike. A rule list, settings path or org-policy path holding a space split the same way.
-One routine, `ConvertTo-ProcessArgumentString`, now builds every command line string the plugin hands a child, by
-the Windows command line rules (a value is quoted when it is empty or holds white space or a double quote; a
-backslash run is doubled before a double quote and before the closing quote; a double quote is escaped), and both
-arms of the detached launch and the Windows PowerShell 5.1 arm of `Add-ProcessArguments` use it -- the latter's
-hand quoting lost a value ending in a backslash inside quotes, a backslash run before a double quote, and an empty
-value. The daemon's argument vector is unchanged element for element, a value holding no white space and no double
-quote is emitted verbatim (so the default launch's command line is byte-identical), the PowerShell 7
-`ArgumentList` arm is unchanged, and no hook gains a wait, a probe or a process.
-`tests/PowerShellLsp.ArgumentBoundary.Tests.ps1` compares the argument vector a stand-in daemon actually received
-with the one the launcher intended, for each plugin-tree and data-root shape, and starts one real daemon from a
-spaced install path with a spaced data root.
+PATCH: **The daemon starts from an install path, data root or host path that holds a space** (dispatch 000313, leg ER1
+-- enterprise-review finding ER-F05, owner ruling ER1-R2; pre-existing). The detached daemon's launch handed
+`Start-Process` its argument vector as an array, which `Start-Process` joins with single spaces and quotes nothing, so a
+plugin tree, data root or host path holding a space arrived as two or more arguments: the child host reported that the
+first half of the path is not a script file, the daemon never started, and the launcher still reported the launch fired
+-- for the SessionStart hook and the PostToolUse auto-relaunch alike. A rule list, settings path or org-policy path
+holding a space split the same way. One routine now builds every command line string the plugin hands a child, by the
+Windows command line rules, and both arms of the detached launch and the Windows PowerShell 5.1 arm of
+`Add-ProcessArguments` use it -- the latter's hand quoting lost a value ending in a backslash inside quotes, a backslash
+run before a double quote, and an empty value. The daemon's argument vector is unchanged element for element, a value
+holding no white space and no double quote is emitted verbatim (so the default launch's command line is byte-identical),
+the PowerShell 7 `ArgumentList` arm is unchanged, and no hook gains a wait, a probe or a process.
 
-PATCH: **The test runner's exit code is the suite's verdict, never a count** (test-only; dispatch 000313, leg ER1
--- enterprise-review finding ER-F08, owner ruling ER1-R3). `tests/run-tests.ps1` exited with Pester's failed-test
-count, so a `-FullNameFilter` that selected nothing, a test file that failed at discovery and a run whose every
-selected test was skipped all exited `0`, and on Linux and macOS 256 failed tests exited `0` (an exit status is one
-byte there). It now exits `0` only when Pester reports the run passed and at least one test was executed (reached
-a passed or failed verdict), `1` for any failed test, failed `BeforeAll`/`AfterAll` block or failed container, and
-`2` when no test was executed. The `Pester: N passed, N failed, N skipped` line is unchanged; one line after it
-reports how many tests were discovered and how many were not run, the failed blocks and failed containers, the
-Pester version and the host edition and version. The runner's parameters and defaults -- the `ScanRed-A3`
-exclusion included -- are unchanged, and no workflow changed. `tests/PowerShellLsp.RunnerVerdict.Tests.ps1` runs a
-copy of the runner over seven fixture suites in a child process; `docs/corpus.md` no longer tells a reader to check
-the selected count by hand. No shipped file changes.
+PATCH: **The test runner's exit code is the suite's verdict, never a count** (test-only; dispatch 000313, leg ER1 --
+enterprise-review finding ER-F08, owner ruling ER1-R3). `tests/run-tests.ps1` exited with Pester's failed-test count, so
+a `-FullNameFilter` that selected nothing, a test file that failed at discovery and a run whose every selected test was
+skipped all exited `0`, and on Linux and macOS 256 failed tests exited `0`. It now exits `0` only when Pester reports
+the run passed and at least one test was executed, `1` for any failed test, failed `BeforeAll`/`AfterAll` block or
+failed container, and `2` when no test was executed. The `Pester: N passed, N failed, N skipped` line is unchanged; one
+line after it reports the discovered and not-run counts, the failed blocks and containers, the Pester version and the
+host. No shipped file changes.
 
 MINOR: **A scan names a directory it could not list instead of reading clean** (dispatch 000313, leg ER1 --
 enterprise-review finding ER-F07, owner ruling ER1-R4; pre-existing). `Get-ScanTargets` listed the scan tree with
@@ -810,46 +679,37 @@ repository settings file now names only that boundary. No `userConfig` knob, sta
 managed-scan reason code is (`policy-settings-not-utf8`), exit codes are unchanged (a managed scan that is not
 certified exits `4`, as before), and `doctor -Json`'s `orgPolicy` keys keep their names, order and types.
 
-MINOR: **On Windows PowerShell 5.1 a managed scan refuses a repository settings file 5.1 reads in the ANSI code
-page, a lone surrogate makes the merged settings write fail, and the suite's daemon census no longer races slow
-WMI** (dispatch 000309, leg B1e -- owner rulings RV-02, design (a), and D2 on review findings B1d-RV-02 and
-B1d-RV2-01; B1d-RV-05; and the dispatch 000293 test). **The repository's settings file on 5.1:** Windows
-PowerShell 5.1 reads a settings file that has no byte order mark in the system ANSI code page (Windows-1252 on a
-US or Western-European system) -- PSScriptAnalyzer and the daemon's check alike -- so a character outside ASCII
-that a repository wrote in UTF-8 reached a 5.1 analysis as other characters: a Kelvin-sign `IncludeRules` entry
-selected nothing and a managed scan CERTIFIED without that rule (measured through the real daemon). When the
-daemon runs under 5.1 and the settings file it resolved has no byte order mark and holds a byte above 0x7F, it
-now records so in its application evidence (`settings.ansiDecoded`, an optional field of
-receipt schema version 2, present only then), every scan warns on stderr, naming the fix (save the file with a
-byte order mark), and a managed scan is NOT CERTIFIED with the new reason code `policy-settings-ansi-decoded`.
-PSES is handed the file as before, so on 5.1 the edit hook and an unmanaged scan still read such a file in the
-ANSI code page; and the refusal also covers a file saved without a mark in the ANSI code page itself, which 5.1
-reads as written (measured: a managed scan that certified before is refused now). Under PowerShell 7 nothing
-changes (measured through the real daemon). **A lone surrogate** (pre-existing under PowerShell 7 since dispatch
-000294): a lone UTF-16 surrogate in a repository settings string -- the `` `u{D800} `` escape, PowerShell 7 only --
-was written to the merged file as U+FFFD, so once merged an `ExcludeRules` entry or a `CustomRulePath` holding one
-could name something a repository created under that spelling, and a managed scan CERTIFIED while the settings
-the repository declared did not govern (a decoy rule directory; an excluded custom rule's findings hidden --
-measured through the real daemon). The merged text is now encoded strictly: such a merge writes no merged file,
-the daemon records `merge-write-failed`, a managed scan is NOT CERTIFIED with `policy-merge-write-failed`, and an
-unmanaged scan falls back to the repository's own file, read as written. Every valid text, a surrogate pair
-included, is written byte for byte as before, so no pinned text or merged file name changes. **The census:**
-`Get-IntegrationDaemonLeak` (`tests/Integration.Common.ps1`) looked up each `pwsh` and `powershell` process's
-command line in its own `Win32_Process` query, and dispatch 000293's fake daemon slept 60 seconds and exited.
-When this host's WMI took about 3.6 s a query, one census took 72 to 98 s, reached the fake after it had gone,
-and the test read 0 for 1. On Windows the census now makes ONE query for both process names, and the fake lives
-until its `AfterAll` stops it -- it reads its stdin to the end, which only the test host holds open, so a host
-that dies first takes it along. Reproduced deterministically, by holding a census's first `Win32_Process` answer
-90 s, never by waiting for slow WMI: RED at be1f38e and GREEN now, under Windows PowerShell 5.1 and PowerShell 7;
-a new test pins the one query. The dispatch 000293 control test now also removes the `not-a-suite-root-` data
-root it makes under the OS temp root, which nothing removed. **Documentation:** `docs/repository-scanning.md`
-describes both refusals, and its "It does NOT prove" entry for a repository settings file saved without a byte
-order mark now says only what remains (PowerShell 7 reads one saved in the ANSI code page as UTF-8); the comment
-in `scripts/lib/lsp-common.ps1`, `docs/DEV_NOTES.md` and two test files say Windows PowerShell 5.1 reads a
-settings file without a byte order mark in the system ANSI code page (Windows-1252 on a US or Western-European
-system), as the documentation does. No `userConfig` knob, status token or CLI flag is added; one managed-scan
-reason code is (`policy-settings-ansi-decoded`), exit codes are unchanged (a managed scan that is not certified
-exits `4`, as before), and `doctor -Json`'s `orgPolicy` keys keep their names, order and types.
+MINOR: **On Windows PowerShell 5.1 a managed scan refuses a repository settings file 5.1 reads in the ANSI code page, a
+lone surrogate makes the merged settings write fail, and the suite's daemon census no longer races slow WMI** (dispatch
+000309, leg B1e -- owner rulings RV-02, design (a), and D2 on review findings B1d-RV-02 and B1d-RV2-01; B1d-RV-05; and
+the dispatch 000293 test). **The repository's settings file on 5.1:** Windows PowerShell 5.1 reads a settings file that
+has no byte order mark in the system ANSI code page (Windows-1252 on a US or Western-European system) --
+PSScriptAnalyzer and the daemon's check alike -- so a character outside ASCII that a repository wrote in UTF-8 reached a
+5.1 analysis as other characters: a Kelvin-sign `IncludeRules` entry selected nothing and a managed scan CERTIFIED
+without that rule (measured through the real daemon). When the daemon runs under 5.1 and the settings file it resolved
+has no byte order mark and holds a byte above 0x7F, it now records so in its application evidence
+(`settings.ansiDecoded`, an optional field of receipt schema version 2, present only then), every scan warns on stderr,
+naming the fix (save the file with a byte order mark), and a managed scan is NOT CERTIFIED with the new reason code
+`policy-settings-ansi-decoded`. PSES is handed the file as before, so on 5.1 the edit hook and an unmanaged scan still
+read such a file in the ANSI code page; and the refusal also covers a file saved without a mark in the ANSI code page
+itself, which 5.1 reads as written (measured: a managed scan that certified before is refused now). Under PowerShell 7
+nothing changes (measured through the real daemon). **A lone surrogate** (pre-existing under PowerShell 7 since dispatch
+000294): a lone UTF-16 surrogate in a repository settings string -- the `` `u{D800} `` escape, PowerShell 7 only -- was
+written to the merged file as U+FFFD, so once merged an `ExcludeRules` entry or a `CustomRulePath` holding one could
+name something a repository created under that spelling, and a managed scan CERTIFIED while the settings the repository
+declared did not govern (a decoy rule directory; an excluded custom rule's findings hidden -- measured through the real
+daemon). The merged text is now encoded strictly: such a merge writes no merged file, the daemon records
+`merge-write-failed`, a managed scan is NOT CERTIFIED with `policy-merge-write-failed`, and an unmanaged scan falls back
+to the repository's own file, read as written. Every valid text, a surrogate pair included, is written byte for byte as
+before, so no pinned text or merged file name changes. **The census** (test-only): the integration suite's daemon census
+made one `Win32_Process` query per process, so on a host whose WMI took about 3.6 s a query it reached dispatch 000293's
+fake daemon after the fake had gone, and the test read 0 for 1; on Windows it now makes ONE query for both process
+names, and the fake lives until its test stops it. **Documentation:** `docs/repository-scanning.md` describes both
+refusals, and its "It does NOT prove" entry for a repository settings file saved without a byte order mark now says only
+what remains (PowerShell 7 reads one saved in the ANSI code page as UTF-8). No `userConfig` knob, status token or CLI
+flag is added; one managed-scan reason code is (`policy-settings-ansi-decoded`), exit codes are unchanged (a managed
+scan that is not certified exits `4`, as before), and `doctor -Json`'s `orgPolicy` keys keep their names, order and
+types.
 
 PATCH: **The merged settings file reads the same on Windows PowerShell 5.1 as on PowerShell 7** (dispatch
 000308, leg B1d -- owner ruling RR-02 on review findings B1c-RR-02 and B1c-RX-12, and B1c's found-on-the-way
@@ -1101,170 +961,107 @@ reason `pending`, not as a mismatch (finding B1-I02).
 validation degrade of a configured policy fails an edit closed, not only the two W3-3 cases. No
 `userConfig` knob and no status token is added.
 
-MINOR: **`scripts/lsp-scan.ps1` now reports a file analyzed only on a validated completion receipt,
-and a scan can no longer reformat what it scans** (dispatch 000304, leg A2 -- fixes the F1 and the
-A2-owned F2 failures dispatch 000302 measured). Before, a scan inferred "analyzed" from what the
-child did NOT say: seven ways a child can end without analyzing anything read as a clean file, and
-`formatOnEdit=apply` in the scanner's environment rewrote the source and dropped its findings. Now
-the scan asks the client, in its hook payload, under a fresh request id, to write a typed **completion
-receipt** (`scripts/lib/lsp-scan-receipt.ps1`, described by `docs/scan-receipt.schema.json`), and the
-scanner validates it before believing anything: the right request id, the right file, the SHA-256 of
-the bytes the daemon actually read and handed to PSES equal to the file's bytes before and after the
-child, a settled PSScriptAnalyzer pass, and the receipt's finding count and digest equal to the
-records read back. Only a COMPLETE receipt counts; a missing, truncated, malformed, mis-correlated,
-mis-pathed, wrong-bytes, changed-source, degraded, unsettled, unavailable, capped or merely partial one
-is NOT analyzed, and is named with machine reason codes (`receipt-missing`, `child-silent-exit`,
-`daemon-refused`, `source-changed`, ...) on stderr, in the text report and in each SARIF
-`toolExecutionNotifications` entry (message text plus a `properties.reasons` bag). A receipt carries
-the public status token unchanged (`ok` / `incomplete` / `degraded` / `unavailable` -- no new token)
-plus an additive `completeness` (`complete` / `partial` / `failed`); its configuration identity is
-reported as observed and **unbound**, its policy identity **unbound**, and its engine versions are what
-the daemon reads from the PSES and PSScriptAnalyzer module manifests on disk, or `unknown` -- nothing
-is certified that was not bound. **One deliberate behaviour change** (kept by owner ruling, 2026-10-11):
-a file that does not parse, or that the byte-level pre-pass stops (smart punctuation in a BOM-less
-file), was always reported with its findings but without any PSScriptAnalyzer pass; it is now
-**partial**, so the scan exits `4` and names it (`parse-errors` / `pre-pssa-short-circuit`) instead of
-exiting `0` as if it had been fully analyzed. **Under `-FailOn` the effect reaches a scan that used to
-fail the gate:** when such a file's parser finding met the threshold the scan exited `2`; it now exits
-`4` (scan incomplete, SARIF `executionSuccessful=false`), because an incomplete scan outranks the
-threshold -- a gate that tests for exit `2` alone should treat `4` as a failure too. Its findings are still
-in the report, and the text report's warning now reads `no COMPLETE completion receipt -- not a clean
-result` and marks such a file `valid receipt, PARTIAL analysis`, so it is never mistaken for a file
-with no receipt. Exit codes are otherwise as before: `0` complete, `2` `-FailOn` threshold, `3` usage,
-`4` incomplete. **The scan's child payload is pure ASCII:** each non-ASCII character in the JSON a scan
-child reads on stdin is written as a `\uXXXX` escape, because the child decodes stdin with its console's
-code page -- the OEM code page on a stock Windows console, not UTF-8 -- so a non-ASCII file path or data
-root (the default data root is under the user profile) reaches the client intact under any code page.
-Before, on such a console, a file whose path held a non-ASCII character reached the client mangled and
-was silently not analyzed: the scan exited `0` without that file's findings.
-**A Windows PowerShell 5.1 scan reads its findings back as UTF-8.** The client writes them as UTF-8
-without a BOM, and a 5.1 scanner read them with the ANSI code page, so a finding whose message holds a
-non-ASCII character -- PSScriptAnalyzer quotes function, variable, parameter and alias names into its
-messages -- printed garbled in the text report and in SARIF `message.text`. Now that the receipt's digest
-covers every message, the same misread would also have reported the fully analyzed file as not analyzed
-(`diagnostics-mismatch`, exit `4`).
-Underneath: every scan child now runs through one typed spawner
-(`Invoke-ScanChildProcess`: exit code, stdout, stderr, killed, elapsed), which starts both stream drains
-before it waits (a child that floods stderr is no longer held to the cap), kills the whole process tree
-on a timeout on **both** Windows hosts (`Process.Kill($true)` does not exist on Windows PowerShell 5.1,
-where the old cap kill killed nothing; it now falls back to `taskkill /T`), and disposes the process;
-`Invoke-ScanHook` remains as a compatible wrapper. **Formatter-off containment:** every scan child gets
-`formatOnEdit=off` under exactly one spelling -- every other spelling the option resolver would accept
-is removed first -- and the client forces the mode off again in scan mode. The daemon reads each file's
-bytes once and decodes the analyzed text from them (the same decoder as before), and answers a request
-that carries a `requestId` with that id echoed and an additive `analysis` binding; an interactive
-request carries none and its answer is byte-identical. The client loads the receipt library only for a
-scan-mode payload, so the interactive edit path is unchanged: still silent on a clean file, still exit
-0. Tests: the 39 `ScanRed-A2` tests are green and untagged, and the tag is retired from the runner and
-the manifest, which now bounds only A3's 15 tests; `tests/PowerShellLsp.ScanReceipt.Tests.ps1` pins
-the vocabulary, the status/completeness table, valid-envelope negative controls, the schema, the
-spawner and the real daemon's binding, and runs the shipped CLI under capture modes full, metadata and
-off, and on a console pinned to code page 437 over a file whose name and data root are non-ASCII
-(beside a raw-UTF-8 control that must arrive mangled); the real client is now also driven behind the
-shipped CLI, including a file that does not parse under `-FailOn error` (exit `4`).
+MINOR: **`scripts/lsp-scan.ps1` now reports a file analyzed only on a validated completion receipt, and a scan can no
+longer reformat what it scans** (dispatch 000304, leg A2 -- fixes the F1 and the A2-owned F2 failures dispatch 000302
+measured). Before, a scan inferred "analyzed" from what the child did NOT say: seven ways a child can end without
+analyzing anything read as a clean file, and `formatOnEdit=apply` in the scanner's environment rewrote the source and
+dropped its findings. Now the scan asks the client, under a fresh request id, to write a typed **completion receipt**
+(described by `docs/scan-receipt.schema.json`), and the scanner validates it before believing anything: the right
+request id, the right file, the SHA-256 of the bytes the daemon actually read and handed to PSES equal to the file's
+bytes before and after the child, a settled PSScriptAnalyzer pass, and the receipt's finding count and digest equal to
+the records read back. Only a COMPLETE receipt counts; a missing, truncated, malformed, mis-correlated, mis-pathed,
+wrong-bytes, changed-source, degraded, unsettled, unavailable, capped or merely partial one is NOT analyzed, and is
+named with machine reason codes (`receipt-missing`, `child-silent-exit`, `daemon-refused`, `source-changed`, ...) on
+stderr, in the text report and in each SARIF `toolExecutionNotifications` entry (message text plus a
+`properties.reasons` bag). A receipt carries the public status token unchanged (`ok` / `incomplete` / `degraded` /
+`unavailable` -- no new token) plus an additive `completeness` (`complete` / `partial` / `failed`); its configuration
+identity is reported as observed and **unbound**, its policy identity **unbound**, and its engine versions are what the
+daemon reads from the PSES and PSScriptAnalyzer module manifests on disk, or `unknown` -- nothing is certified that was
+not bound. **One deliberate behaviour change** (kept by owner ruling, 2026-10-11): a file that does not parse, or that
+the byte-level pre-pass stops (smart punctuation in a BOM-less file), was always reported with its findings but without
+any PSScriptAnalyzer pass; it is now **partial**, so the scan exits `4` and names it (`parse-errors` /
+`pre-pssa-short-circuit`) instead of exiting `0` as if it had been fully analyzed. **Under `-FailOn` the effect reaches
+a scan that used to fail the gate:** when such a file's parser finding met the threshold the scan exited `2`; it now
+exits `4` (scan incomplete, SARIF `executionSuccessful=false`), because an incomplete scan outranks the threshold -- a
+gate that tests for exit `2` alone should treat `4` as a failure too. Its findings are still in the report, and the text
+report's warning now reads `no COMPLETE completion receipt -- not a clean result` and marks such a file `valid receipt,
+PARTIAL analysis`, so it is never mistaken for a file with no receipt. Exit codes are otherwise as before: `0` complete,
+`2` `-FailOn` threshold, `3` usage, `4` incomplete. **The scan's child payload is pure ASCII:** each non-ASCII character
+in the JSON a scan child reads on stdin is written as a `\uXXXX` escape, because the child decodes stdin with its
+console's code page -- the OEM code page on a stock Windows console, not UTF-8 -- so a non-ASCII file path or data root
+(the default data root is under the user profile) reaches the client intact under any code page. Before, on such a
+console, a file whose path held a non-ASCII character reached the client mangled and was silently not analyzed: the scan
+exited `0` without that file's findings. **A Windows PowerShell 5.1 scan reads its findings back as UTF-8.** The client
+writes them as UTF-8 without a BOM, and a 5.1 scanner read them with the ANSI code page, so a finding whose message
+holds a non-ASCII character -- PSScriptAnalyzer quotes function, variable, parameter and alias names into its messages
+-- printed garbled in the text report and in SARIF `message.text`; with the receipt's digest over every message, the
+same misread would also have reported the fully analyzed file as not analyzed (`diagnostics-mismatch`, exit `4`).
+**Underneath:** every scan child now runs through one spawner, which starts draining both streams before it waits (a
+child that floods stderr is no longer held to the cap) and kills the whole process tree on a timeout on **both** Windows
+hosts (`Process.Kill($true)` does not exist on Windows PowerShell 5.1, where the old cap kill killed nothing; it now
+falls back to `taskkill /T`). **Formatter-off containment:** every scan child gets `formatOnEdit=off` under exactly one
+spelling -- every other spelling the option resolver would accept is removed first -- and the client forces the mode off
+again in scan mode. An interactive request's answer is byte-identical, and the client loads the receipt library only for
+a scan-mode payload, so the interactive edit path is unchanged: still silent on a clean file, still exit 0. The 39
+`ScanRed-A2` tests are green and untagged.
 
-PATCH: **Two review findings about `scripts/lsp-scan.ps1` are now measured rather than argued: a
-scan can report a file it never analysed as analysed (F1), and a scan run with `formatOnEdit=apply`
-in its environment rewrites the files it scans (F2)** (test-only; no shipped behaviour changes --
-dispatch 000302, leg A1). The 2026-09-30 enterprise review read both from source and asked for
-deterministic failing tests before any fix. `tests/PowerShellLsp.ScanVerdict.Tests.ps1` drives the
-production `Invoke-ScanFileDiagnostics` through fake clients (`tests/fixtures/scan-verdict/`) in nine
-situations. Measured at the A1 head, seven of them come back "analysed" for a file that was not:
-a silent exit 0, a nonzero exit, a stderr-only error, an unparseable response, a truncated or
-missing record stream, a daemon `ok=false` answer, and a source file that vanished. The shipped
-CLI, copied byte for byte beside the same fakes, exits 0 with `executionSuccessful=true` for each.
-The REAL client reproduces four of them: a vanished source, a client the host cannot load, an
-`ok=false` answer, and a daemon answer of the wrong type, which drives it into its FATAL fail-safe.
-Already green: the deadline kill (dispatch 000132), a truncated daemon answer (the client's own
-`incomplete` banner catches it), and a clean completion. The census also found two process-handling
-faults: an undrained stderr pipe holds a finished child until the cap, and on Windows PowerShell 5.1
-the cap kill (`Process.Kill($true)` exists only on .NET Core) throws an exception that is swallowed,
-leaving the timed-out child running. `tests/PowerShellLsp.ScanReadOnly.Tests.ps1` measured F2 with
-the real daemon and formatter. With `formatOnEdit=apply` in the environment, under every profile, the
-scan rewrote the source and reported none of its findings, and the shipped CLI did the same end to
-end, still reporting a complete scan; `suggest` and `off` never wrote. Ambient `ruleExclude` and
-`ruleInclude` values reached the scan's daemon and emptied its finding set, and an ambient `profile`
-broadened it (`ruleset=base`). An ambient `perFileCap` did not reproduce only under the exact name
-the scan sets for its own cap (`CLAUDE_PLUGIN_OPTION_perFileCap`, which the scan's value replaces).
-The plugin's option resolver accepts any `CLAUDE_PLUGIN_OPTION_*` name that normalizes to a knob
-(underscores stripped, case ignored) and takes the first one it enumerates, in an order that changes
-from one process to the next, while the scan's per-child overrides replace only the names they set.
-So `CLAUDE_PLUGIN_OPTION_PER_FILE_CAP=1` reached the scan's session-start beside the declared 0 in
-every run, and in 6 of 12 real-daemon scans across both hosts the daemon took the 1 and reported one
-finding of two for a file that still read as analysed. The scan's other declared values behave the
-same way: an underscore spelling of `severityThreshold`, `scopeToEdit` or `timeoutMs` reaches the scan
-child beside the declared value and wins in some runs and not others, and underscore spellings of
-`formatOnEdit`, `ruleInclude`, `ruleExclude`, `profile` and `ps_host` reach it as the camelCase ones
-do. Claude Code exports `CLAUDE_PLUGIN_OPTION_<KEY>` with the key upper-cased, which on Linux and
-macOS, where environment names are case-sensitive, is also a different variable from a camelCase
-override. A fix therefore has to keep every spelling out of a scan child, not just override the one
-the scan names; `MaxWaitMs` (an argument) and the capture mode and capture log (read by exact name)
-are not affected. An ambient `ps_host` overrides the analysis host the scan declares: with
-`ps_host=powershell` in the environment, the scan's session-start resolved `powershell` over the
-`-PreferredHost pwsh` the scan passed it. Each measured failure is its own test, tagged with the leg
-that fixes it (`ScanRed-A2`, `ScanRed-A3`); a spelling test asserts the part that is the same in
-every run -- the hostile value reached the scan child -- so it fails identically each time.
-`tests/run-tests.ps1` excludes those tags by default (new `-ExcludeTag` parameter), so CI stays green. `tests/fixtures/scan-verdict/expected-red.psd1` lists every excluded test with the
-assertion it must fail on, and `tests/assert-expected-red.ps1` runs those files in full, requiring
-each listed test to fail exactly as declared and every other test in them to pass; it rejects a
-setup crash, zero discovery, an unexpected pass, an unrelated failure or an undeclared tag.
-`tests/PowerShellLsp.HookInstrumentation.Tests.ps1` now also reads the new harness
-(`tests/ScanHarness.Common.ps1`) and holds its spawner to concurrent stdout/stderr draining.
+PATCH: **Two review findings about `scripts/lsp-scan.ps1` are now measured rather than argued: a scan can report a file
+it never analysed as analysed (F1), and a scan run with `formatOnEdit=apply` in its environment rewrites the files it
+scans (F2)** (test-only; no shipped behaviour changes -- dispatch 000302, leg A1). The 2026-09-30 enterprise review read
+both from source and asked for deterministic failing tests before any fix. Measured at the A1 head, seven of nine
+situations come back "analysed" for a file that was not: a silent exit 0, a nonzero exit, a stderr-only error, an
+unparseable response, a truncated or missing record stream, a daemon `ok=false` answer, and a source file that vanished;
+the shipped CLI exits 0 with `executionSuccessful=true` for each. Already green: the deadline kill (dispatch 000132), a
+truncated daemon answer (the client's own `incomplete` banner catches it), and a clean completion. The census also found
+two process-handling faults: an undrained stderr pipe holds a finished child until the cap, and on Windows PowerShell
+5.1 the cap kill throws an exception that is swallowed, leaving the timed-out child running. For F2, with
+`formatOnEdit=apply` in the environment, under every profile, the scan rewrote the source and reported none of its
+findings, still reporting a complete scan; `suggest` and `off` never wrote. Ambient `ruleExclude` and `ruleInclude`
+values reached the scan's daemon and emptied its finding set, and an ambient `profile` broadened it (`ruleset=base`).
+The plugin's option resolver accepts any `CLAUDE_PLUGIN_OPTION_*` name that normalizes to a knob (underscores stripped,
+case ignored) and takes the first one it enumerates, in an order that changes from one process to the next, while the
+scan's per-child overrides replace only the names they set: so `CLAUDE_PLUGIN_OPTION_PER_FILE_CAP=1` reached the scan's
+session-start beside the declared 0 in every run, and in 6 of 12 real-daemon scans the daemon took the 1 and reported
+one finding of two for a file that still read as analysed. The scan's other declared values (`severityThreshold`,
+`scopeToEdit`, `timeoutMs`) behave the same way, and underscore spellings of `formatOnEdit`, `ruleInclude`,
+`ruleExclude`, `profile` and `ps_host` reach the child as the camelCase ones do; Claude Code exports
+`CLAUDE_PLUGIN_OPTION_<KEY>` with the key upper-cased, which on Linux and macOS is also a different variable from a
+camelCase override. A fix therefore has to keep every spelling out of a scan child, not just override the one the scan
+names; `MaxWaitMs` (an argument) and the capture mode and capture log (read by exact name) are not affected. An ambient
+`ps_host` overrides the analysis host the scan declares. Each measured failure is its own test, tagged with the leg that
+fixes it (`ScanRed-A2`, `ScanRed-A3`) and excluded by default (new `-ExcludeTag` parameter of `tests/run-tests.ps1`), so
+CI stays green; `tests/assert-expected-red.ps1` requires each listed test to fail exactly as declared and every other
+test in its file to pass.
 
-PATCH: **R25 silently changed what `scripts/lsp-scan.ps1` -- the shipped SARIF CLI that CI and
-enterprise users run -- emits by default, and R25's own CHANGELOG entry did not say so; this
-entry closes it.** `docs/dogfood.md` argued that `metadata` (R25's new default) costs the
-analysis nothing, since the review tool and the efficacy ledger key on `ruleId` and `hash`, and
-`hash` is computed in every mode. That is true of those two readers, and it is NOT true of every
-reader of the capture log's `message` field -- there turned out to be two, not the one
-`docs/dogfood.md` named:
+PATCH: **R25 silently changed what `scripts/lsp-scan.ps1` -- the shipped SARIF CLI that CI and enterprise users run --
+emits by default, and R25's own CHANGELOG entry did not say so; this entry closes it.** `docs/dogfood.md` argued that
+`metadata` (R25's new default) costs the analysis nothing, since the review tool and the efficacy ledger key on `ruleId`
+and `hash`, and `hash` is computed in every mode. That is true of those two readers, and it is NOT true of every reader
+of the capture log's `message` field -- there turned out to be two, not the one `docs/dogfood.md` named:
 
-- `tests/corpus` derives each snapshot by reading the same capture log, and the canonical string
-  it compares includes the human-readable `message`, which `metadata` does not write. Every
-  corpus sample derived a blank message -- rule id, source, severity, line and column all
-  matching, message empty -- and the corpus and one-engine SARIF assertion sets went red on every
-  CI leg. This is a TEST-ONLY consumer, fixed in three files by opting the test oracle into
-  `full` explicitly, scoped to exactly the call that needs it and restored afterward, leaving the
-  shipped default untouched: `tests/corpus/Corpus.Common.ps1`'s derivation,
-  `tests/PowerShellLsp.Integration.Tests.ps1`'s two `(000039)` capture tests, and
-  `tests/PowerShellLsp.Unit.Tests.ps1`'s two in-process `Add-DiagnosticCaptureEntries` Contexts. A
-  test oracle opting in is exactly what R25's explicit opt-in is for.
-  `tests/PowerShellLsp.SarifScan.Tests.ps1`'s one-engine identity Describe needed the SAME
-  treatment at first, but no longer opts in at all now that the second bullet's fix lands -- and
-  deliberately proves that by running with `POWERSHELL_LSP_CAPTURE_MODE` explicitly UNSET, not
-  merely unconfigured by coincidence.
-- **`scripts/lsp-scan.ps1` is not a test.** It derives every finding through
-  `Invoke-ScanFileDiagnostics` (`scripts/lib/lsp-scan-common.ps1`), which reads the SAME capture
-  log's `message` field back and never set `POWERSHELL_LSP_CAPTURE_MODE` itself -- so it inherited
-  whatever the CALLING process's ambient value was, unset on essentially every real invocation of
-  the CLI. Under R25's new default that meant an EMPTY message on every finding, which
-  `New-SarifResult`'s pre-existing (and otherwise correct) bare-rule-id fallback then papered over
-  silently: the SARIF stayed well-formed, just wrong -- `message.text` read `"PSUseApprovedVerbs"`
-  instead of `"The cmdlet 'Frobnicate-Thing' uses an unapproved verb."` This is a real,
-  shipped-behavior regression a fleet-privacy default should never have reached, and it shipped
-  invisibly because the only assertion on derived message text went through a test-only path that
-  forced `full` on itself and so could not have caught a regression in the product's own default.
-  **Fixed at the source, not worked around:** `Invoke-ScanFileDiagnostics` now forces
-  `POWERSHELL_LSP_CAPTURE_MODE=full` unconditionally on its own `-ExtraEnv`, regardless of the
-  caller's ambient value. This is sound specifically because the capture log there is a TRANSPORT,
-  not the control surface `POWERSHELL_LSP_CAPTURE_MODE` governs: the function already redirected
-  it to a brand-new per-scan temp file under `DataRoot/scan-capture/`, read back a few lines later
-  and deleted before returning, never the administrator's real, persistent
-  `dogfood/diagnostics.jsonl`. Forcing `full` on a child process's own env block changes the
-  CONTENT of a file that already existed and was already discarded; it does not change the shipped
-  `Get-DiagnosticCaptureModeInfo` default, and it cannot leak into or override the calling
-  process's own environment (a fleet's real, persistent capture log is written by a completely
-  separate code path -- the live edit-hook -- untouched by this). **Guarded going forward:** a new
-  end-to-end `lsp-scan.ps1` subprocess test, with `POWERSHELL_LSP_CAPTURE_MODE` proven unset (not
-  merely absent by luck), asserts `message.text` is the real diagnostic text; a RED control in an
-  isolated child process, dot-sourcing the PRIOR `Invoke-ScanFileDiagnostics` frozen at
-  `tests/fixtures/red-controls/lsp-scan-common.pre-000301.ps1`, measures that same assertion
-  failing against the pre-fix code -- proof the guard would have caught this, not just a claim
-  that it now would.
+- `tests/corpus` derives each snapshot from the same capture log, and the canonical string it compares includes the
+  human-readable `message`, which `metadata` does not write, so the corpus and one-engine SARIF assertion sets went red
+  on every CI leg. This is a TEST-ONLY consumer, fixed by opting the test oracle into `full` explicitly -- the corpus
+  derivation, the two `(000039)` capture tests and two in-process capture Contexts -- scoped to exactly the call that
+  needs it and restored afterward, leaving the shipped default untouched.
+- **`scripts/lsp-scan.ps1` is not a test.** It derives every finding by reading the SAME capture log's `message` field
+  back, and never set `POWERSHELL_LSP_CAPTURE_MODE` itself -- so it inherited whatever the CALLING process's ambient
+  value was, unset on essentially every real invocation of the CLI. Under R25's new default that meant an EMPTY message
+  on every finding, which the SARIF writer's bare-rule-id fallback then papered over silently: the SARIF stayed
+  well-formed, just wrong -- `message.text` read `"PSUseApprovedVerbs"` instead of `"The cmdlet 'Frobnicate-Thing' uses
+  an unapproved verb."` This is a real, shipped-behavior regression a fleet-privacy default should never have reached.
+  **Fixed at the source, not worked around:** the scan now forces `POWERSHELL_LSP_CAPTURE_MODE=full` unconditionally on
+  its own child's environment, regardless of the caller's ambient value. This is sound because the capture log there is
+  a TRANSPORT, not the control surface `POWERSHELL_LSP_CAPTURE_MODE` governs: a brand-new per-scan temp file under
+  `DataRoot/scan-capture/`, read back and deleted before returning, never the administrator's real, persistent
+  `dogfood/diagnostics.jsonl`. It does not change the shipped default, and it cannot leak into or override the calling
+  process's own environment (a fleet's real, persistent capture log is written by a separate code path -- the live
+  edit-hook -- untouched by this). **Guarded going forward:** an end-to-end `lsp-scan.ps1` test, with
+  `POWERSHELL_LSP_CAPTURE_MODE` proven unset, asserts `message.text` is the real diagnostic text, and a RED control
+  against the pre-fix code shows that same assertion failing.
 
-`docs/dogfood.md`'s claim is corrected in place rather than left standing, since the next person
-to change a capture field would have read it and believed it: it named `tests/corpus` as the one
-reader `metadata` narrows and said nothing about the CLI. Dispatch 000301 N6.
+`docs/dogfood.md`'s claim is corrected in place rather than left standing: it named `tests/corpus` as the one reader
+`metadata` narrows and said nothing about the CLI. Dispatch 000301 N6.
 
 MINOR: **`doctor -Json` gains an `orgPolicy` object: which exact policy was active on this
 device, without a trust root.** `orgPolicy` carries `path`, `sha256` (of the file as read),
@@ -1353,29 +1150,21 @@ acceptance: "Real PowerShell analysis after every AI edit -- with proof it ran."
 Hover/go-to-definition/find-references sentence is unchanged, the two files stay consistent with
 each other, and the `powershell-lsp` marketplace slug is untouched.
 
-PATCH: **Release Gate 4 now requires the `container-pwsh` CI leg as well as the four matrix legs**
-(release workflow, tests and docs only; no plugin runtime change -- dispatch 000303, leg D3). The
-CI workflow has five non-advisory legs -- `windows-pwsh`, `windows-powershell`, `ubuntu-pwsh`,
-`macos-pwsh` and, since dispatch 000286, `container-pwsh`, a job of its own -- and one advisory
-job, `claude-code-compat` (`continue-on-error: true`, ruling R-G). Gate 4's per-leg check listed
-only the four matrix legs. A red container job already failed the run, and Gate 4 refused that at
-its run-level check; but a push-CI run whose container job was missing (renamed or removed) or
-skipped still concludes `success`, and Gate 4 passed it. `REQUIRED_LEGS` in
-`.github/workflows/powershell-lsp-release.yml` now lists all five. `claude-code-compat` stays
-unlisted and advisory, and no CI job or job name changed. `tests/PowerShellLsp.Release.Tests.ps1`
-now runs Gate 4's own bash, cut from the workflow file at test time, with `gh` stubbed, against
-the GitHub API record of a real push-CI run (run 36435564569 at `d5ce581`,
-`tests/fixtures/release-gate4/`) and single-field mutations of it. It accepts the all-success
-record, and the record with only compat failed or removed. It refuses the record with
-`container-pwsh` removed, or concluding `failure`, `skipped` or `cancelled` under a `success` run,
-and with each other required leg removed. As a control, the old four-leg list accepts the missing-
-and failed-container records; run against the old workflow, 9 of the 18 new or changed tests
-fail. A consistency test holds `REQUIRED_LEGS` equal to the CI workflow's non-advisory
-jobs, so adding, renaming or reclassifying a job without updating the gate fails CI. The execution
-tests need `bash` and `jq`, and skip, saying why, where either is missing (the container image has
-no `jq`). `docs/RELEASING.md` and `docs/SUPPORT-POLICY.md` now give five required release legs and
-say that the release gate's list is separate from the branch-protection required checks on
-`main`, which this change does not touch.
+PATCH: **Release Gate 4 now requires the `container-pwsh` CI leg as well as the four matrix legs** (release workflow,
+tests and docs only; no plugin runtime change -- dispatch 000303, leg D3). The CI workflow has five non-advisory legs --
+`windows-pwsh`, `windows-powershell`, `ubuntu-pwsh`, `macos-pwsh` and, since dispatch 000286, `container-pwsh`, a job of
+its own -- and one advisory job, `claude-code-compat` (`continue-on-error: true`, ruling R-G). Gate 4's per-leg check
+listed only the four matrix legs. A red container job already failed the run, and Gate 4 refused that at its run-level
+check; but a push-CI run whose container job was missing (renamed or removed) or skipped still concludes `success`, and
+Gate 4 passed it. `REQUIRED_LEGS` in `.github/workflows/powershell-lsp-release.yml` now lists all five.
+`claude-code-compat` stays unlisted and advisory, and no CI job or job name changed. The tests run Gate 4's own bash
+against the GitHub API record of a real push-CI run and single-field mutations of it: it accepts the all-success record,
+and the record with only compat failed or removed, and refuses the record with `container-pwsh` removed, or concluding
+`failure`, `skipped` or `cancelled` under a `success` run, and with each other required leg removed. A consistency test
+holds `REQUIRED_LEGS` equal to the CI workflow's non-advisory jobs, so adding, renaming or reclassifying a job without
+updating the gate fails CI. `docs/RELEASING.md` and `docs/SUPPORT-POLICY.md` now give five required release legs and say
+that the release gate's list is separate from the branch-protection required checks on `main`, which this change does
+not touch.
 
 
 ## [1.35.0] - 2026-09-13
