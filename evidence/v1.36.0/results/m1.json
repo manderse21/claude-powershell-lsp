@@ -1,0 +1,97 @@
+{
+  "block": "M1 warm per-edit settle latency",
+  "commit": "51724d7e652f0c525bd7c898fb97b7d837b21d8c",
+  "fixture": {
+    "bytes": 224,
+    "lines": 7
+  },
+  "priming_edits": 2,
+  "attempted": 30,
+  "kept": 30,
+  "excluded": 0,
+  "exclusions": [],
+  "summaries": [
+    {
+      "metric": "end_to_end_wall_ms",
+      "n": 30,
+      "median": 2510.0,
+      "p95": 2633.0,
+      "min": 2431.0,
+      "max": 2792.0,
+      "spread": 361.0
+    },
+    {
+      "metric": "client_totalMs",
+      "n": 30,
+      "median": 1894.5,
+      "p95": 1956.0,
+      "min": 1829.0,
+      "max": 1976.0,
+      "spread": 147.0
+    },
+    {
+      "metric": "daemon_analysisMs",
+      "n": 30,
+      "median": 1410.5,
+      "p95": 1429.0,
+      "min": 1358.0,
+      "max": 1431.0,
+      "spread": 73.0
+    },
+    {
+      "metric": "client_connectMs",
+      "n": 30,
+      "median": 8.0,
+      "p95": 8.0,
+      "min": 7.0,
+      "max": 10.0,
+      "spread": 3.0
+    },
+    {
+      "metric": "daemon_codeActionMs",
+      "n": 30,
+      "median": 5.0,
+      "p95": 8.0,
+      "min": 3.0,
+      "max": 15.0,
+      "spread": 12.0
+    }
+  ],
+  "load_before": {
+    "cpu_samples": [
+      10.0,
+      1.0,
+      4.0,
+      13.0,
+      0.0
+    ],
+    "cpu_median": 4.0,
+    "processes": 305
+  },
+  "load_after": {
+    "cpu_samples": [
+      4.0,
+      0.0,
+      2.0,
+      3.0,
+      3.0
+    ],
+    "cpu_median": 3.0,
+    "processes": 301
+  },
+  "head_before": {
+    "tree": "rel6-freeze",
+    "commit": "51724d7e652f0c525bd7c898fb97b7d837b21d8c",
+    "staged_client_sha256": "236997e43564d7d55a57c2ee0c7790175ec06773d0c531affe79579b9dba840f",
+    "staged_daemon_sha256": "fecbf0e0ef2d5ebef56119e447414f49696515682cc4bcdf574beec3a7913b15",
+    "at": "2026-12-16T11:06:29.5385151-05:00"
+  },
+  "head_after": {
+    "tree": "rel6-freeze",
+    "commit": "51724d7e652f0c525bd7c898fb97b7d837b21d8c",
+    "staged_client_sha256": "236997e43564d7d55a57c2ee0c7790175ec06773d0c531affe79579b9dba840f",
+    "staged_daemon_sha256": "fecbf0e0ef2d5ebef56119e447414f49696515682cc4bcdf574beec3a7913b15",
+    "at": "2026-12-16T11:07:58.7815070-05:00"
+  },
+  "scoped_strays_swept": 0
+}

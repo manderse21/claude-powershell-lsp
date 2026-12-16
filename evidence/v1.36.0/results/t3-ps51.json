@@ -1,0 +1,85 @@
+{
+    "role":  "DISCLOSURE ONLY (ruling 2026-12-16): T3 is judged on the PowerShell 7 host as ratified; this is the same 15-session measurement under Windows PowerShell 5.1",
+    "host":  "powershell.exe 5.1.26100.10248",
+    "total_sessions":  15,
+    "sessions_over_one":  10,
+    "max_unchecked_per_session":  2,
+    "per_session":  [
+                        {
+                            "fixture":  "small",
+                            "i":  1,
+                            "unchecked":  2
+                        },
+                        {
+                            "fixture":  "small",
+                            "i":  2,
+                            "unchecked":  2
+                        },
+                        {
+                            "fixture":  "small",
+                            "i":  3,
+                            "unchecked":  2
+                        },
+                        {
+                            "fixture":  "small",
+                            "i":  4,
+                            "unchecked":  2
+                        },
+                        {
+                            "fixture":  "small",
+                            "i":  5,
+                            "unchecked":  2
+                        },
+                        {
+                            "fixture":  "small",
+                            "i":  6,
+                            "unchecked":  2
+                        },
+                        {
+                            "fixture":  "small",
+                            "i":  7,
+                            "unchecked":  2
+                        },
+                        {
+                            "fixture":  "small",
+                            "i":  8,
+                            "unchecked":  2
+                        },
+                        {
+                            "fixture":  "small",
+                            "i":  9,
+                            "unchecked":  2
+                        },
+                        {
+                            "fixture":  "small",
+                            "i":  10,
+                            "unchecked":  2
+                        },
+                        {
+                            "fixture":  "large",
+                            "i":  1,
+                            "unchecked":  1
+                        },
+                        {
+                            "fixture":  "large",
+                            "i":  2,
+                            "unchecked":  1
+                        },
+                        {
+                            "fixture":  "large",
+                            "i":  3,
+                            "unchecked":  1
+                        },
+                        {
+                            "fixture":  "large",
+                            "i":  4,
+                            "unchecked":  1
+                        },
+                        {
+                            "fixture":  "large",
+                            "i":  5,
+                            "unchecked":  1
+                        }
+                    ],
+    "verdict_if_it_were_judged":  "FAIL"
+}

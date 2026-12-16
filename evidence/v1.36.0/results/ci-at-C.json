@@ -1,0 +1,324 @@
+{
+  "gate": "the server CI runs on commit C, read with gh (dispatch 000330, REL6E); shape of evidence/v1.33.0/results/ci-at-C.json",
+  "commit": "51724d7e652f0c525bd7c898fb97b7d837b21d8c",
+  "run_id": 49719450523,
+  "run_url": "https://github.com/manderse21/claude-powershell-lsp/actions/runs/49719450523",
+  "workflow": "powershell-lsp CI",
+  "event": "push",
+  "createdAt": "2026-12-16T04:35:20Z",
+  "run_headSha": "51724d7e652f0c525bd7c898fb97b7d837b21d8c",
+  "headSha_matches_C": true,
+  "run_conclusion": "failure",
+  "run_attempt": 1,
+  "expected_legs": [
+    "ubuntu-pwsh",
+    "macos-pwsh",
+    "windows-pwsh",
+    "windows-powershell",
+    "container-pwsh"
+  ],
+  "advisory_legs": [
+    "claude-code-compat"
+  ],
+  "missing_legs": [],
+  "legs_total": 5,
+  "legs_green": 4,
+  "legs_not_green": [
+    "ubuntu-pwsh"
+  ],
+  "legs": [
+    {
+      "name": "container-pwsh",
+      "conclusion": "success",
+      "status": "completed",
+      "startedAt": "2026-12-16T04:35:23Z",
+      "completedAt": "2026-12-16T05:22:43Z",
+      "url": "https://github.com/manderse21/claude-powershell-lsp/actions/runs/49719450523/job/153159157944"
+    },
+    {
+      "name": "windows-powershell",
+      "conclusion": "success",
+      "status": "completed",
+      "startedAt": "2026-12-16T04:35:22Z",
+      "completedAt": "2026-12-16T05:39:37Z",
+      "url": "https://github.com/manderse21/claude-powershell-lsp/actions/runs/49719450523/job/153159158221"
+    },
+    {
+      "name": "ubuntu-pwsh",
+      "conclusion": "failure",
+      "status": "completed",
+      "startedAt": "2026-12-16T04:35:22Z",
+      "completedAt": "2026-12-16T05:31:50Z",
+      "url": "https://github.com/manderse21/claude-powershell-lsp/actions/runs/49719450523/job/153159158225"
+    },
+    {
+      "name": "claude-code-compat",
+      "conclusion": "success",
+      "status": "completed",
+      "startedAt": "2026-12-16T04:35:23Z",
+      "completedAt": "2026-12-16T04:35:58Z",
+      "url": "https://github.com/manderse21/claude-powershell-lsp/actions/runs/49719450523/job/153159158304"
+    },
+    {
+      "name": "macos-pwsh",
+      "conclusion": "success",
+      "status": "completed",
+      "startedAt": "2026-12-16T04:35:24Z",
+      "completedAt": "2026-12-16T05:36:53Z",
+      "url": "https://github.com/manderse21/claude-powershell-lsp/actions/runs/49719450523/job/153159158390"
+    },
+    {
+      "name": "windows-pwsh",
+      "conclusion": "success",
+      "status": "completed",
+      "startedAt": "2026-12-16T04:35:23Z",
+      "completedAt": "2026-12-16T05:36:10Z",
+      "url": "https://github.com/manderse21/claude-powershell-lsp/actions/runs/49719450523/job/153159158419"
+    }
+  ],
+  "verdict": "FAIL",
+  "failed_tests": [
+    {
+      "leg": "ubuntu-pwsh",
+      "source": "the leg's pester-results-ubuntu-pwsh artifact (testResults.xml) and its log (gh run view --log-failed)",
+      "test": "Start-PsesDaemonDetached delivers every argument intact (dispatch 000313, T1).the data root in each shape (plugin tree: control).data root that ends in a directory separator, with a space",
+      "file": "tests/PowerShellLsp.ArgumentBoundary.Tests.ps1:311 (assertion at :214)",
+      "message": "Expected a value, because the stand-in daemon must start and record what it received within 45 s; a split -File path never starts it, but got $null or empty.",
+      "leg_counts": "Tests Passed: 3967, Failed: 1, Skipped: 53, Inconclusive: 0, NotRun: 0 (Pester 5.9.0 on PowerShell Core 7.6.10)"
+    }
+  ],
+  "same_tree_pull_request_run": {
+    "note": "C is the merge commit of PR #290; its second parent is the PR head, and the two commits have the same tree, so this run tested the same files as C",
+    "pr_head": "c29a5d0e2196bc497ecef036b46b25315435fef7",
+    "tree_of_C": "aeeb434af6cca316952b88bb48d18a903c26b790",
+    "tree_of_pr_head": "aeeb434af6cca316952b88bb48d18a903c26b790",
+    "trees_equal": true,
+    "run_id": 49710631819,
+    "run_url": "https://github.com/manderse21/claude-powershell-lsp/actions/runs/49710631819",
+    "event": "pull_request",
+    "headSha": "c29a5d0e2196bc497ecef036b46b25315435fef7",
+    "createdAt": "2026-12-16T03:30:57Z",
+    "run_conclusion": "success",
+    "legs": [
+      {
+        "name": "container-pwsh",
+        "conclusion": "success"
+      },
+      {
+        "name": "windows-powershell",
+        "conclusion": "success"
+      },
+      {
+        "name": "ubuntu-pwsh",
+        "conclusion": "success"
+      },
+      {
+        "name": "macos-pwsh",
+        "conclusion": "success"
+      },
+      {
+        "name": "claude-code-compat",
+        "conclusion": "success"
+      },
+      {
+        "name": "windows-pwsh",
+        "conclusion": "success"
+      }
+    ]
+  },
+  "other_runs_at_C": [
+    {
+      "workflow": "powershell-lsp code scanning",
+      "run_id": 49719450527,
+      "event": "push",
+      "conclusion": "success",
+      "headSha": "51724d7e652f0c525bd7c898fb97b7d837b21d8c",
+      "url": "https://github.com/manderse21/claude-powershell-lsp/actions/runs/49719450527"
+    },
+    {
+      "workflow": "CodeQL",
+      "run_id": 49719449822,
+      "event": "dynamic",
+      "conclusion": "success",
+      "headSha": "51724d7e652f0c525bd7c898fb97b7d837b21d8c",
+      "url": "https://github.com/manderse21/claude-powershell-lsp/actions/runs/49719449822"
+    },
+    {
+      "workflow": "powershell-lsp OpenSSF Scorecard",
+      "run_id": 49719450532,
+      "event": "push",
+      "conclusion": "success",
+      "headSha": "51724d7e652f0c525bd7c898fb97b7d837b21d8c",
+      "url": "https://github.com/manderse21/claude-powershell-lsp/actions/runs/49719450532"
+    }
+  ],
+  "tests_skipped_on_the_freeze_host": {
+    "note": "Release (73 passed, 13 skipped) and SignPlugin (13 passed, 2 skipped) as results/pester-release.json and pester-signplugin.json record them. The skipped tests were named by re-running the two files at C's tree on the freeze host, which reproduced both counts; their results at C come from each leg's pester-results artifact of the run above.",
+    "files": [
+      {
+        "local_run": "Release-ps7.xml",
+        "skipped_on_the_freeze_host": 13,
+        "tests": [
+          {
+            "name": "Release workflow Gate 4 -- the five non-advisory CI legs are required, compat is not (dispatch 000303).ACCEPTS a run where only the advisory claude-code-compat job failed",
+            "result_at_C_by_leg": {
+              "container-pwsh": "Ignored",
+              "macos-pwsh": "Success",
+              "ubuntu-pwsh": "Success",
+              "windows-powershell": "Success",
+              "windows-pwsh": "Success"
+            }
+          },
+          {
+            "name": "Release workflow Gate 4 -- the five non-advisory CI legs are required, compat is not (dispatch 000303).ACCEPTS a run with no claude-code-compat job at all -- an advisory job is never required",
+            "result_at_C_by_leg": {
+              "container-pwsh": "Ignored",
+              "macos-pwsh": "Success",
+              "ubuntu-pwsh": "Success",
+              "windows-powershell": "Success",
+              "windows-pwsh": "Success"
+            }
+          },
+          {
+            "name": "Release workflow Gate 4 -- the five non-advisory CI legs are required, compat is not (dispatch 000303).ACCEPTS the recorded all-success run: all five required legs checked green, compat not judged",
+            "result_at_C_by_leg": {
+              "container-pwsh": "Ignored",
+              "macos-pwsh": "Success",
+              "ubuntu-pwsh": "Success",
+              "windows-powershell": "Success",
+              "windows-pwsh": "Success"
+            }
+          },
+          {
+            "name": "Release workflow Gate 4 -- the five non-advisory CI legs are required, compat is not (dispatch 000303).CONTROL: the pre-000303 four-leg list ACCEPTS the missing- and failed-container records the gate now refuses",
+            "result_at_C_by_leg": {
+              "container-pwsh": "Ignored",
+              "macos-pwsh": "Success",
+              "ubuntu-pwsh": "Success",
+              "windows-powershell": "Success",
+              "windows-pwsh": "Success"
+            }
+          },
+          {
+            "name": "Release workflow Gate 4 -- the five non-advisory CI legs are required, compat is not (dispatch 000303).REFUSES a container-pwsh failure that failed the run with it -- the shape GitHub produces -- at the run-level check",
+            "result_at_C_by_leg": {
+              "container-pwsh": "Ignored",
+              "macos-pwsh": "Success",
+              "ubuntu-pwsh": "Success",
+              "windows-powershell": "Success",
+              "windows-pwsh": "Success"
+            }
+          },
+          {
+            "name": "Release workflow Gate 4 -- the five non-advisory CI legs are required, compat is not (dispatch 000303).REFUSES a run missing the required macos-pwsh leg, naming it",
+            "result_at_C_by_leg": {
+              "container-pwsh": "Ignored",
+              "macos-pwsh": "Success",
+              "ubuntu-pwsh": "Success",
+              "windows-powershell": "Success",
+              "windows-pwsh": "Success"
+            }
+          },
+          {
+            "name": "Release workflow Gate 4 -- the five non-advisory CI legs are required, compat is not (dispatch 000303).REFUSES a run missing the required ubuntu-pwsh leg, naming it",
+            "result_at_C_by_leg": {
+              "container-pwsh": "Ignored",
+              "macos-pwsh": "Success",
+              "ubuntu-pwsh": "Success",
+              "windows-powershell": "Success",
+              "windows-pwsh": "Success"
+            }
+          },
+          {
+            "name": "Release workflow Gate 4 -- the five non-advisory CI legs are required, compat is not (dispatch 000303).REFUSES a run missing the required windows-powershell leg, naming it",
+            "result_at_C_by_leg": {
+              "container-pwsh": "Ignored",
+              "macos-pwsh": "Success",
+              "ubuntu-pwsh": "Success",
+              "windows-powershell": "Success",
+              "windows-pwsh": "Success"
+            }
+          },
+          {
+            "name": "Release workflow Gate 4 -- the five non-advisory CI legs are required, compat is not (dispatch 000303).REFUSES a run missing the required windows-pwsh leg, naming it",
+            "result_at_C_by_leg": {
+              "container-pwsh": "Ignored",
+              "macos-pwsh": "Success",
+              "ubuntu-pwsh": "Success",
+              "windows-powershell": "Success",
+              "windows-pwsh": "Success"
+            }
+          },
+          {
+            "name": "Release workflow Gate 4 -- the five non-advisory CI legs are required, compat is not (dispatch 000303).REFUSES a run whose container-pwsh job is MISSING, though the run itself reads success",
+            "result_at_C_by_leg": {
+              "container-pwsh": "Ignored",
+              "macos-pwsh": "Success",
+              "ubuntu-pwsh": "Success",
+              "windows-powershell": "Success",
+              "windows-pwsh": "Success"
+            }
+          },
+          {
+            "name": "Release workflow Gate 4 -- the five non-advisory CI legs are required, compat is not (dispatch 000303).REFUSES container-pwsh concluding cancelled while the run itself reads success",
+            "result_at_C_by_leg": {
+              "container-pwsh": "Ignored",
+              "macos-pwsh": "Success",
+              "ubuntu-pwsh": "Success",
+              "windows-powershell": "Success",
+              "windows-pwsh": "Success"
+            }
+          },
+          {
+            "name": "Release workflow Gate 4 -- the five non-advisory CI legs are required, compat is not (dispatch 000303).REFUSES container-pwsh concluding failure while the run itself reads success",
+            "result_at_C_by_leg": {
+              "container-pwsh": "Ignored",
+              "macos-pwsh": "Success",
+              "ubuntu-pwsh": "Success",
+              "windows-powershell": "Success",
+              "windows-pwsh": "Success"
+            }
+          },
+          {
+            "name": "Release workflow Gate 4 -- the five non-advisory CI legs are required, compat is not (dispatch 000303).REFUSES container-pwsh concluding skipped while the run itself reads success",
+            "result_at_C_by_leg": {
+              "container-pwsh": "Ignored",
+              "macos-pwsh": "Success",
+              "ubuntu-pwsh": "Success",
+              "windows-powershell": "Success",
+              "windows-pwsh": "Success"
+            }
+          }
+        ]
+      },
+      {
+        "local_run": "SignPlugin-ps7.xml",
+        "skipped_on_the_freeze_host": 2,
+        "tests": [
+          {
+            "name": "sign-plugin.ps1 -- behavioral signing with a throwaway certificate (Windows legs).reports Valid for every file, and exits 0, once the signing root is trusted",
+            "result_at_C_by_leg": {
+              "container-pwsh": "Ignored",
+              "macos-pwsh": "Ignored",
+              "ubuntu-pwsh": "Ignored",
+              "windows-powershell": "Success",
+              "windows-pwsh": "Success"
+            }
+          },
+          {
+            "name": "sign-plugin.ps1 -- host gate (non-Windows legs carry this one).refuses a non-Windows host, exits 2, and says why",
+            "result_at_C_by_leg": {
+              "container-pwsh": "Success",
+              "macos-pwsh": "Success",
+              "ubuntu-pwsh": "Success",
+              "windows-powershell": "Ignored",
+              "windows-pwsh": "Ignored"
+            }
+          }
+        ]
+      }
+    ]
+  },
+  "read_at": "2026-12-16T17:41:45Z",
+  "read_with": "gh run list --commit C; gh run view <id> --json jobs; gh run view --log-failed --job <ubuntu-pwsh job>; gh run download <id> --name pester-results-<leg>; git rev-parse <commit>^{tree}"
+}
