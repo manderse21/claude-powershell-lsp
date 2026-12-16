@@ -1,0 +1,493 @@
+{
+    "block":  "M2 cold start to first-analysis-ready",
+    "commit":  "51724d7e652f0c525bd7c898fb97b7d837b21d8c",
+    "tree":  "rel6-freeze",
+    "host":  "powershell 5.1.26100.10248",
+    "attempted":  10,
+    "converged":  10,
+    "summaries":  [
+                      {
+                          "metric":  "sessionstart_hook_wall_ms",
+                          "n":  10,
+                          "median":  1699,
+                          "p95":  1851,
+                          "min":  1686,
+                          "max":  1851,
+                          "spread":  165
+                      },
+                      {
+                          "metric":  "segment_A_pipe_answers_ping_ms",
+                          "n":  10,
+                          "median":  2712,
+                          "p95":  3033,
+                          "min":  2681,
+                          "max":  3033,
+                          "spread":  352
+                      },
+                      {
+                          "metric":  "cold_start_to_first_settled_ms",
+                          "n":  10,
+                          "median":  8903.5,
+                          "p95":  9452,
+                          "min":  8852,
+                          "max":  9452,
+                          "spread":  600
+                      },
+                      {
+                          "metric":  "edits_until_first_settled",
+                          "n":  10,
+                          "median":  3,
+                          "p95":  3,
+                          "min":  3,
+                          "max":  3,
+                          "spread":  0
+                      },
+                      {
+                          "metric":  "edits_returned_not_checked",
+                          "n":  10,
+                          "median":  2,
+                          "p95":  2,
+                          "min":  2,
+                          "max":  2,
+                          "spread":  0
+                      }
+                  ],
+    "sessions":  [
+                     {
+                         "i":  1,
+                         "hookWallMs":  1851,
+                         "segAMs":  3033,
+                         "coldMs":  9452,
+                         "edits":  3,
+                         "unchecked":  2,
+                         "sid":  "m2-rel6p5-1",
+                         "startedAt":  "2026-12-16T11:22:35.5614821-05:00",
+                         "endedAt":  "2026-12-16T11:22:47.2493154-05:00",
+                         "editDetail":  [
+                                            {
+                                                "n":  1,
+                                                "wallMs":  1078,
+                                                "exited":  true,
+                                                "checked":  false,
+                                                "notChecked":  true,
+                                                "statsDelta":  1,
+                                                "analysisMs":  0
+                                            },
+                                            {
+                                                "n":  2,
+                                                "wallMs":  941,
+                                                "exited":  true,
+                                                "checked":  false,
+                                                "notChecked":  true,
+                                                "statsDelta":  1,
+                                                "analysisMs":  0
+                                            },
+                                            {
+                                                "n":  3,
+                                                "wallMs":  4331,
+                                                "exited":  true,
+                                                "checked":  true,
+                                                "notChecked":  false,
+                                                "statsDelta":  1,
+                                                "analysisMs":  1446
+                                            }
+                                        ]
+                     },
+                     {
+                         "i":  2,
+                         "hookWallMs":  1686,
+                         "segAMs":  2681,
+                         "coldMs":  8890,
+                         "edits":  3,
+                         "unchecked":  2,
+                         "sid":  "m2-rel6p5-2",
+                         "startedAt":  "2026-12-16T11:22:47.3236653-05:00",
+                         "endedAt":  "2026-12-16T11:22:58.3943141-05:00",
+                         "editDetail":  [
+                                            {
+                                                "n":  1,
+                                                "wallMs":  1097,
+                                                "exited":  true,
+                                                "checked":  false,
+                                                "notChecked":  true,
+                                                "statsDelta":  1,
+                                                "analysisMs":  0
+                                            },
+                                            {
+                                                "n":  2,
+                                                "wallMs":  964,
+                                                "exited":  true,
+                                                "checked":  false,
+                                                "notChecked":  true,
+                                                "statsDelta":  1,
+                                                "analysisMs":  0
+                                            },
+                                            {
+                                                "n":  3,
+                                                "wallMs":  4133,
+                                                "exited":  true,
+                                                "checked":  true,
+                                                "notChecked":  false,
+                                                "statsDelta":  1,
+                                                "analysisMs":  1413
+                                            }
+                                        ]
+                     },
+                     {
+                         "i":  3,
+                         "hookWallMs":  1767,
+                         "segAMs":  2804,
+                         "coldMs":  9020,
+                         "edits":  3,
+                         "unchecked":  2,
+                         "sid":  "m2-rel6p5-3",
+                         "startedAt":  "2026-12-16T11:22:58.4714987-05:00",
+                         "endedAt":  "2026-12-16T11:23:09.6315360-05:00",
+                         "editDetail":  [
+                                            {
+                                                "n":  1,
+                                                "wallMs":  1127,
+                                                "exited":  true,
+                                                "checked":  false,
+                                                "notChecked":  true,
+                                                "statsDelta":  1,
+                                                "analysisMs":  0
+                                            },
+                                            {
+                                                "n":  2,
+                                                "wallMs":  955,
+                                                "exited":  true,
+                                                "checked":  false,
+                                                "notChecked":  true,
+                                                "statsDelta":  1,
+                                                "analysisMs":  0
+                                            },
+                                            {
+                                                "n":  3,
+                                                "wallMs":  4121,
+                                                "exited":  true,
+                                                "checked":  true,
+                                                "notChecked":  false,
+                                                "statsDelta":  1,
+                                                "analysisMs":  1423
+                                            }
+                                        ]
+                     },
+                     {
+                         "i":  4,
+                         "hookWallMs":  1700,
+                         "segAMs":  2704,
+                         "coldMs":  8903,
+                         "edits":  3,
+                         "unchecked":  2,
+                         "sid":  "m2-rel6p5-4",
+                         "startedAt":  "2026-12-16T11:23:09.7000916-05:00",
+                         "endedAt":  "2026-12-16T11:23:20.7600592-05:00",
+                         "editDetail":  [
+                                            {
+                                                "n":  1,
+                                                "wallMs":  1120,
+                                                "exited":  true,
+                                                "checked":  false,
+                                                "notChecked":  true,
+                                                "statsDelta":  1,
+                                                "analysisMs":  0
+                                            },
+                                            {
+                                                "n":  2,
+                                                "wallMs":  969,
+                                                "exited":  true,
+                                                "checked":  false,
+                                                "notChecked":  true,
+                                                "statsDelta":  1,
+                                                "analysisMs":  0
+                                            },
+                                            {
+                                                "n":  3,
+                                                "wallMs":  4095,
+                                                "exited":  true,
+                                                "checked":  true,
+                                                "notChecked":  false,
+                                                "statsDelta":  1,
+                                                "analysisMs":  1419
+                                            }
+                                        ]
+                     },
+                     {
+                         "i":  5,
+                         "hookWallMs":  1698,
+                         "segAMs":  2711,
+                         "coldMs":  8985,
+                         "edits":  3,
+                         "unchecked":  2,
+                         "sid":  "m2-rel6p5-5",
+                         "startedAt":  "2026-12-16T11:23:20.8278158-05:00",
+                         "endedAt":  "2026-12-16T11:23:31.9733741-05:00",
+                         "editDetail":  [
+                                            {
+                                                "n":  1,
+                                                "wallMs":  1105,
+                                                "exited":  true,
+                                                "checked":  false,
+                                                "notChecked":  true,
+                                                "statsDelta":  1,
+                                                "analysisMs":  0
+                                            },
+                                            {
+                                                "n":  2,
+                                                "wallMs":  963,
+                                                "exited":  true,
+                                                "checked":  false,
+                                                "notChecked":  true,
+                                                "statsDelta":  1,
+                                                "analysisMs":  0
+                                            },
+                                            {
+                                                "n":  3,
+                                                "wallMs":  4192,
+                                                "exited":  true,
+                                                "checked":  true,
+                                                "notChecked":  false,
+                                                "statsDelta":  1,
+                                                "analysisMs":  1451
+                                            }
+                                        ]
+                     },
+                     {
+                         "i":  6,
+                         "hookWallMs":  1688,
+                         "segAMs":  2703,
+                         "coldMs":  8852,
+                         "edits":  3,
+                         "unchecked":  2,
+                         "sid":  "m2-rel6p5-6",
+                         "startedAt":  "2026-12-16T11:23:32.0434406-05:00",
+                         "endedAt":  "2026-12-16T11:23:43.0603584-05:00",
+                         "editDetail":  [
+                                            {
+                                                "n":  1,
+                                                "wallMs":  1079,
+                                                "exited":  true,
+                                                "checked":  false,
+                                                "notChecked":  true,
+                                                "statsDelta":  1,
+                                                "analysisMs":  0
+                                            },
+                                            {
+                                                "n":  2,
+                                                "wallMs":  943,
+                                                "exited":  true,
+                                                "checked":  false,
+                                                "notChecked":  true,
+                                                "statsDelta":  1,
+                                                "analysisMs":  0
+                                            },
+                                            {
+                                                "n":  3,
+                                                "wallMs":  4114,
+                                                "exited":  true,
+                                                "checked":  true,
+                                                "notChecked":  false,
+                                                "statsDelta":  1,
+                                                "analysisMs":  1397
+                                            }
+                                        ]
+                     },
+                     {
+                         "i":  7,
+                         "hookWallMs":  1713,
+                         "segAMs":  2739,
+                         "coldMs":  8904,
+                         "edits":  3,
+                         "unchecked":  2,
+                         "sid":  "m2-rel6p5-7",
+                         "startedAt":  "2026-12-16T11:23:43.1243687-05:00",
+                         "endedAt":  "2026-12-16T11:23:54.1740457-05:00",
+                         "editDetail":  [
+                                            {
+                                                "n":  1,
+                                                "wallMs":  1092,
+                                                "exited":  true,
+                                                "checked":  false,
+                                                "notChecked":  true,
+                                                "statsDelta":  1,
+                                                "analysisMs":  0
+                                            },
+                                            {
+                                                "n":  2,
+                                                "wallMs":  945,
+                                                "exited":  true,
+                                                "checked":  false,
+                                                "notChecked":  true,
+                                                "statsDelta":  1,
+                                                "analysisMs":  0
+                                            },
+                                            {
+                                                "n":  3,
+                                                "wallMs":  4111,
+                                                "exited":  true,
+                                                "checked":  true,
+                                                "notChecked":  false,
+                                                "statsDelta":  1,
+                                                "analysisMs":  1416
+                                            }
+                                        ]
+                     },
+                     {
+                         "i":  8,
+                         "hookWallMs":  1688,
+                         "segAMs":  2702,
+                         "coldMs":  8885,
+                         "edits":  3,
+                         "unchecked":  2,
+                         "sid":  "m2-rel6p5-8",
+                         "startedAt":  "2026-12-16T11:23:54.2485025-05:00",
+                         "endedAt":  "2026-12-16T11:24:05.3101830-05:00",
+                         "editDetail":  [
+                                            {
+                                                "n":  1,
+                                                "wallMs":  1102,
+                                                "exited":  true,
+                                                "checked":  false,
+                                                "notChecked":  true,
+                                                "statsDelta":  1,
+                                                "analysisMs":  0
+                                            },
+                                            {
+                                                "n":  2,
+                                                "wallMs":  986,
+                                                "exited":  true,
+                                                "checked":  false,
+                                                "notChecked":  true,
+                                                "statsDelta":  1,
+                                                "analysisMs":  0
+                                            },
+                                            {
+                                                "n":  3,
+                                                "wallMs":  4080,
+                                                "exited":  true,
+                                                "checked":  true,
+                                                "notChecked":  false,
+                                                "statsDelta":  1,
+                                                "analysisMs":  1398
+                                            }
+                                        ]
+                     },
+                     {
+                         "i":  9,
+                         "hookWallMs":  1704,
+                         "segAMs":  2717,
+                         "coldMs":  8989,
+                         "edits":  3,
+                         "unchecked":  2,
+                         "sid":  "m2-rel6p5-9",
+                         "startedAt":  "2026-12-16T11:24:05.3793612-05:00",
+                         "endedAt":  "2026-12-16T11:24:16.5338057-05:00",
+                         "editDetail":  [
+                                            {
+                                                "n":  1,
+                                                "wallMs":  1124,
+                                                "exited":  true,
+                                                "checked":  false,
+                                                "notChecked":  true,
+                                                "statsDelta":  1,
+                                                "analysisMs":  0
+                                            },
+                                            {
+                                                "n":  2,
+                                                "wallMs":  958,
+                                                "exited":  true,
+                                                "checked":  false,
+                                                "notChecked":  true,
+                                                "statsDelta":  1,
+                                                "analysisMs":  0
+                                            },
+                                            {
+                                                "n":  3,
+                                                "wallMs":  4175,
+                                                "exited":  true,
+                                                "checked":  true,
+                                                "notChecked":  false,
+                                                "statsDelta":  1,
+                                                "analysisMs":  1451
+                                            }
+                                        ]
+                     },
+                     {
+                         "i":  10,
+                         "hookWallMs":  1692,
+                         "segAMs":  2713,
+                         "coldMs":  8897,
+                         "edits":  3,
+                         "unchecked":  2,
+                         "sid":  "m2-rel6p5-10",
+                         "startedAt":  "2026-12-16T11:24:16.6026336-05:00",
+                         "endedAt":  "2026-12-16T11:24:27.6713996-05:00",
+                         "editDetail":  [
+                                            {
+                                                "n":  1,
+                                                "wallMs":  1106,
+                                                "exited":  true,
+                                                "checked":  false,
+                                                "notChecked":  true,
+                                                "statsDelta":  1,
+                                                "analysisMs":  0
+                                            },
+                                            {
+                                                "n":  2,
+                                                "wallMs":  956,
+                                                "exited":  true,
+                                                "checked":  false,
+                                                "notChecked":  true,
+                                                "statsDelta":  1,
+                                                "analysisMs":  0
+                                            },
+                                            {
+                                                "n":  3,
+                                                "wallMs":  4103,
+                                                "exited":  true,
+                                                "checked":  true,
+                                                "notChecked":  false,
+                                                "statsDelta":  1,
+                                                "analysisMs":  1404
+                                            }
+                                        ]
+                     }
+                 ],
+    "load_before":  {
+                        "cpu_samples":  [
+                                            10,
+                                            6,
+                                            3,
+                                            0,
+                                            5
+                                        ],
+                        "cpu_median":  5,
+                        "processes":  285
+                    },
+    "load_after":  {
+                       "cpu_samples":  [
+                                           7,
+                                           9,
+                                           8,
+                                           4,
+                                           8
+                                       ],
+                       "cpu_median":  8,
+                       "processes":  283
+                   },
+    "head_before":  {
+                        "tree":  "rel6-freeze",
+                        "commit":  "51724d7e652f0c525bd7c898fb97b7d837b21d8c",
+                        "staged_client_sha256":  "236997e43564d7d55a57c2ee0c7790175ec06773d0c531affe79579b9dba840f",
+                        "staged_daemon_sha256":  "fecbf0e0ef2d5ebef56119e447414f49696515682cc4bcdf574beec3a7913b15",
+                        "at":  "2026-12-16T11:22:35.4475941-05:00"
+                    },
+    "head_after":  {
+                       "tree":  "rel6-freeze",
+                       "commit":  "51724d7e652f0c525bd7c898fb97b7d837b21d8c",
+                       "staged_client_sha256":  "236997e43564d7d55a57c2ee0c7790175ec06773d0c531affe79579b9dba840f",
+                       "staged_daemon_sha256":  "fecbf0e0ef2d5ebef56119e447414f49696515682cc4bcdf574beec3a7913b15",
+                       "at":  "2026-12-16T11:24:30.7694174-05:00"
+                   }
+}

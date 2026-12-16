@@ -1,0 +1,16 @@
+SLO REGRESSION TABLE at C = 51724d7e652f0c525bd7c898fb97b7d837b21d8c
+
+T1  PASS  100% of 220 warm edits within 5000 ms; worst observed round trip 2118 ms
+T2  PASS  worst per-edit wall 6708 ms across all warm blocks; 1 s aspiration met = False
+T3  PASS  max 1 per session; 0 of 15 sessions returned more than one
+T4  PASS  p100 runtime file (485868 bytes) converged in 5 of 5 sessions, cap 15
+T5  PASS  median 336.1 MB, peak 344.7 MB
+T6  PASS  wall Q1->Q4 -1%, analysisMs Q1->Q4 -0.3%, daemon+PSES WS drift 11.7 MB over 120 edits / 299.9 s, 0 excluded
+
+LOAD CONTEXT (CPU _Total median at block boundaries):
+  m1   before=4%  after=3%  processes=305
+  m2   before=4%  after=2%  processes=302
+  m35  before=10%  after=11%  processes=302
+  m4b  before=6%  after=0%  processes=289
+
+MET 6 of 6; MISSED: none

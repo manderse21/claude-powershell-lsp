@@ -1,0 +1,14 @@
+{
+  "label": "after m1",
+  "commit": "51724d7e652f0c525bd7c898fb97b7d837b21d8c",
+  "expected_files": 647,
+  "tracked_observed": 647,
+  "missing": [],
+  "differing": [],
+  "extra_ignored_byproducts": [],
+  "extra_unexplained": [],
+  "manifest_sha256": "787602c214e93d0d8c749140023be60b5e8dadac886858694f897e9d2a8ebe82",
+  "data_inside_root": false,
+  "excluded_for_data": 0,
+  "equal": true
+}
