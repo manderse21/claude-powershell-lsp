@@ -703,6 +703,59 @@ rather than N=15 is ruling **R12** of 2026-09-05, which defers it until the quie
 `T3-REGRESSION-SURVEY.md` P1 proposal describes have been run. Neither is settled here, and nothing
 in this document may be read as settling either.
 
+### Standing at v1.36.0 -- recorded 2026-12-16, ruling nothing
+
+**This block records a fact and rules nothing.** No target above moves, no figure above is
+re-rendered, and the v1.32.0 standing column and the v1.33.0 block are left exactly as they are. It
+exists because the v1.36.0 release freeze's measurement lives in `evidence/v1.36.0/` and in
+`PROGRAM.md`'s R2-06 row, and a reader of this document should not have to find it there.
+
+**5 of 6 MET at v1.36.0. T3 MISSED.** Measured by the v1.36.0 release freeze on 2026-12-16 at commit
+`51724d7`, on a **compliant quiet host**: the T3 measurement of record, the freeze's 10:54 sample under
+PowerShell 7, met the quiescence bar at CPU median 17.5%, p95 29%, with zero agent processes and
+283-305 in total over 9.0 minutes. **1 of 15 sessions** returned two NOT-checked edits against a target
+of at most one. Evidence: `evidence/v1.36.0/results/t3-quiet-rerun.json` and the bundle's `README.md`.
+
+**What is missed is the count clause alone**, as at v1.33.0. In the session over the bound, edits 1
+and 2 were answered NOT checked and edit 3 was checked: the extra edit was itself a cold-start edit, so
+the **cold-start clause holds**.
+
+**Every sample is disclosed.** The freeze produced three T3 samples under PowerShell 7 at `51724d7`,
+and one under Windows PowerShell 5.1:
+
+| Sample | Sessions over one | Evidence |
+|---|---|---|
+| PowerShell 7, 10:54 -- **of record** | **1 of 15** | `evidence/v1.36.0/results/t3-quiet-rerun.json` |
+| PowerShell 7, 10:38 | 1 of 15 -- its own quiescence COMPLIANT (CPU median 18%, zero agent processes) | `evidence/v1.36.0/results/t3-sample1-1038/t3-render.json` |
+| PowerShell 7, run-quant | 0 of 15 -- `slo-regression.json` reads T3 PASS on this sample alone | `evidence/v1.36.0/results/m2.json`, `m4b.json` |
+| **PowerShell 7, all three** | **2 of 45** | |
+| Windows PowerShell 5.1 -- disclosure only | 10 of 15 -- every small-file cold start; 0 of 5 large-file sessions | `evidence/v1.36.0/results/t3-ps51.json` |
+
+T3 is judged on the PowerShell 7 daemon host, as ratified; the Windows PowerShell 5.1 figure is
+measured and disclosed beside it. In every session over the bound, in every sample, the extra
+NOT-checked edit was the second edit of the cold start.
+
+**The other five are met at `51724d7`** (`evidence/v1.36.0/results/slo-regression.json`): T1, 100% of
+220 warm edits within the 5000 ms cap (worst round trip 2118 ms); T2, worst per-edit wall 6708 ms, with
+the 1 s aspiration still not met; T4, the p100 runtime file (485,868 bytes) converged in 5 of 5
+sessions; T5, median 336.1 MB, peak 344.7 MB; T6, wall -1% and `analysisMs` -0.3% from the first
+quartile to the last, working set drift 11.7 MB over 120 edits.
+
+**Section 9 ratified T3 with spread zero**, and says in as many words that a T3 miss is to be read
+as a behavioural regression rather than measurement noise. This block does not soften that reading.
+
+**The disposition for this release is Mike Andersen's, recorded here as a fact.** On 2026-12-07 he
+ruled "T3: measure at freeze, disclose"; on 2026-12-16 he ruled that T3 at v1.36.0 is recorded as
+MISSED with all three PowerShell 7 samples and the Windows PowerShell 5.1 figure disclosed (dispatch
+000330, ruling REL6E-R1).
+
+**Ruling R12, as a fact only.** R12 of 2026-09-05 defers re-ratifying T3's spread basis at N=45 rather
+than N=15 until quiet-host re-runs have been run. The freeze now gives 45 PowerShell 7 sessions at one
+commit: the 10:54 and 10:38 samples each with a continuous quiescence record that met the bar, and the
+run-quant sample with block-boundary load readings only (the freeze's whole-run sampler did not start;
+the bundle's `README.md` says why). Re-ratifying the spread basis stays Mike Andersen's, and nothing in
+this block decides it.
+
 ## 10. What these baselines do not establish
 
 - **One host, one OS, one PowerShell version, one analyzer pin.** No cross-platform claim. The four
