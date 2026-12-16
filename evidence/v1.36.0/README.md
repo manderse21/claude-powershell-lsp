@@ -16,10 +16,10 @@ dispatch.
   still C (51724d7)" in `results/rel6-run-part1.log`, `results/rel6-run-part2.log` and
   `results/t3-sample1-1038/rel6-run-1038.log`).
 - Every block JSON and every equality proof stamps `commit` = C, as does `results/slo-regression.json`.
-- **C is not the commit that will carry the tag.** This bundle reaches `main` in a later merge commit, C'.
-  The figures here were measured at C. The proof that C' runs the same plugin as C -- that the runtime files
-  at C' are byte-identical to C's, as `evidence/v1.32.0/results/cprime-verify.json` records for v1.32.0 --
-  is run after this bundle merges (verify-cprime) and is not part of it.
+- **C is not the commit that will carry the tag.** This bundle reaches `main` in a later merge commit, C'
+  (dispatch 000330). The figures here were measured at C. The proof that C' runs the same plugin as C -- that
+  the runtime files at C' are byte-identical to C's, as `evidence/v1.32.0/results/cprime-verify.json` records
+  for v1.32.0 -- is run after this bundle merges (verify-cprime; dispatch 000330) and is not part of it.
 - Owner rulings the freeze ran under (`results/rel6-summary.json`, `rulings`): "T3: measure at freeze,
   disclose (Mike Andersen, 2026-12-07)"; and "Freeze main at C; T3 judged on the PowerShell 7 host, Windows
   PowerShell 5.1 disclosed; evidence written by hub dispatch REL6E (Mike Andersen, 2026-12-16)".
@@ -236,7 +236,8 @@ identity rests on the 10:38 run's record (`results/t3-sample1-1038/harness-prove
   path lies under `C:\Users\mande\Downloads\addtional PK\`, which holds a space. The cause is inferred from
   the code -- no file captures the child's error -- and the bundle corroborates it: the sampler's first act
   is to write the header of `results/load-samples-freeze.csv` (v2, lines 372-376), and that file is not
-  among the freeze's 59. Each run still logged "load sampler started" with a pid. Consequence: steps B2
+  among the freeze's 59 (the freeze's own SHA256SUMS.txt; see Contents). Each run still logged "load sampler
+  started" with a pid. Consequence: steps B2
   and E have only the block-boundary load readings each block JSON records (`load_before`, `load_after`);
   steps C, D and F have no load reading at all; and only the 10:54 and 10:38 T3 samples have continuous
   records (`results/t3-load-samples.txt`; `results/t3-sample1-1038/load-samples.txt`), which
@@ -251,18 +252,20 @@ identity rests on the 10:38 run's record (`results/t3-sample1-1038/harness-prove
 - **Tests skipped on the freeze host.** 13 Release tests were skipped: they drive Gate 4, which pipes
   through jq, and jq was not on the freeze host's PATH (`results/gate-summary.json`: "Gate 4 harness: ...
   jq= skip=no jq on PATH"). At C those 13 passed on ubuntu-pwsh, macos-pwsh, windows-pwsh and
-  windows-powershell; container-pwsh skips them too (its image has no jq). 2 SignPlugin tests were skipped
-  for reasons other than jq, by the test file's own conditions: the non-Windows host-gate test, which every
-  Windows host skips (it passed at C on container-pwsh, macos-pwsh and ubuntu-pwsh), and the Windows test
-  that expects `Valid` for every signed file, which skips when the throwaway certificate's chain cannot be
-  trusted without elevation (it passed at C on windows-pwsh and windows-powershell). The freeze recorded only
-  the counts (`results/pester-release.json`: 73 passed, 13 skipped; `pester-signplugin.json`: 13 passed, 2
-  skipped). Dispatch 000330 named the 15 by running the two test files again on the same host after the
-  freeze, in a worktree at C with this bundle copied in before its first commit (4deac82), in the bytes that
-  commit holds; that run reproduced 73/13 and 13/2, and its result files are in dispatch 000330's hub
-  artifacts, not in this bundle. Every one of the 15 is listed with its result on each CI leg at C in
-  `results/ci-at-C.json`, `tests_skipped_on_the_freeze_host`, whose note's "at C's tree" refers to that same
-  re-run.
+  windows-powershell; container-pwsh skips them too (its image has no jq, as
+  `tests/PowerShellLsp.Release.Tests.ps1` at C says). 2 SignPlugin tests were skipped for reasons other than
+  jq, by the test file's own conditions: the non-Windows host-gate test, which every Windows host skips (it
+  passed at C on container-pwsh, macos-pwsh and ubuntu-pwsh), and the Windows test that expects `Valid` for
+  every signed file, which skips when the throwaway certificate's chain cannot be trusted without elevation
+  (it passed at C on windows-pwsh and windows-powershell). The freeze recorded only the counts
+  (`results/pester-release.json`: 73 passed, 13 skipped; `pester-signplugin.json`: 13 passed, 2 skipped).
+  Dispatch 000330 named the 15 by running the two test files again on the same host after the freeze, in a
+  worktree at C before this bundle's first commit (4deac82), with 70 of its files in the bytes that commit
+  holds (the freeze's 59, the 10:38 sample's 9 and the two runner scripts) and `results/ci-at-C.json`, this
+  README and `SHA256SUMS.txt` not yet in their committed form; that run reproduced 73/13 and 13/2, and its
+  result files are in dispatch 000330's hub artifacts, not in this bundle. Every one of the 15 is listed with
+  its result on each CI leg at C in `results/ci-at-C.json`, `tests_skipped_on_the_freeze_host`, whose note's
+  "at C's tree" refers to that same re-run.
 - **CI at C is not all green.** `results/ci-at-C.json`: the push run of the CI workflow at C (run
   49719450523) concluded failure. ubuntu-pwsh failed one test, `tests/PowerShellLsp.ArgumentBoundary.Tests.ps1`
   line 311, "data root that ends in a directory separator, with a space" ("Expected a value, because the
@@ -274,8 +277,9 @@ identity rests on the 10:38 run's record (`results/t3-sample1-1038/harness-prove
   and both equality proofs had completed. `results/harness-provenance.json` (`note`) names the cause: it
   reads `per_session` from every block that has converged, and m2 has converged but has no `per_session`,
   so under `Set-StrictMode` it throws. It was kept as run, and the verdict is rendered from retained raw
-  outputs by `t3-render-result.ps1`, which never measures. v1.33.0 rendered its crashed first run that way;
-  this freeze measured step A a second time (10:54) before rendering, and rendered that second run.
+  outputs by `t3-render-result.ps1`, which never measures. v1.33.0 rendered its crashed first run that way
+  (`evidence/v1.33.0/results/t3-quiet-rerun.json` at C, `rendered_from`); this freeze measured step A a
+  second time (10:54) before rendering, and rendered that second run.
 - **The runner stopped leftover processes.** At collect, the 11:06 run stopped three `pwsh.exe` processes
   (pids 16088, 23400 and 14568; `results/rel6-run-part2.log`, which calls them processes "this freeze
   started"). v2 selects them by command lines naming `\psl-273\`, `\psl-t3\`, `\psl-p5\` or `\rel6-freeze\`
@@ -324,7 +328,7 @@ same command with `-RawOut` on that folder and `-Samples .\results\t3-load-sampl
 - **No whole-freeze load record for steps B to F** (the sampler gap above): the latency figures of steps B2
   and E rest on block-boundary load readings only, and steps C, D and F have none.
 - **No published-artifact claim.** The bundle measures commit C; nothing in it checks tags. The C to C'
-  proof, the tag and the attestation of this bundle come after it merges.
+  proof, the tag and the attestation of this bundle come after it merges (dispatch 000330).
 - **T3's further disposition and its spread basis are not settled here.** The owner ruled the disposition
   for this release: "T3: measure at freeze, disclose" (`results/rel6-summary.json`, `rulings`), and, on
   2026-12-16, T3 at v1.36.0 recorded as MISSED with every sample disclosed (dispatch 000330, ruling
