@@ -1,8 +1,10 @@
 # powershell-lsp evidence bundle -- v1.36.0
 
 Raw measurement evidence for the v1.36.0 release freeze (REL6), run on 2026-12-16, committed by dispatch
-000330 (REL6E). Every figure below is read from a file in this bundle, and each statement names its source:
-a file here, or, for what dispatch 000330 did itself or an owner ruling no file here records, that dispatch.
+000330 (REL6E). Every figure below is read from a file in this bundle unless its statement names dispatch
+000330 or the repository at C, and each statement names its source: a file here; the repository at C (C's
+commit message, or a file outside this bundle); or, for what dispatch 000330 did itself or an owner ruling
+no file here records, that dispatch.
 **Standing at v1.36.0: 5 of the 6 adopted SLOs are met; T3 is MISSED.**
 
 ## Provenance
@@ -254,9 +256,9 @@ identity rests on the 10:38 run's record (`results/t3-sample1-1038/harness-prove
   that expects `Valid` for every signed file, which skips when the throwaway certificate's chain cannot be
   trusted without elevation (it passed at C on windows-pwsh and windows-powershell). The freeze recorded only
   the counts (`results/pester-release.json`: 73 passed, 13 skipped; `pester-signplugin.json`: 13 passed, 2
-  skipped). Dispatch 000330 named the 15 by running the two test files again at C's tree on the same host
-  after the freeze, which reproduced 73/13 and 13/2; that run's result files are in dispatch 000330's hub
-  artifacts, not in this bundle. Every one of the 15 is listed with its result on each CI leg at C in
+  skipped). Dispatch 000330 named the 15 by running the two test files again on the same host after the
+  freeze, in a worktree at C with this bundle copied in and not yet committed, which reproduced 73/13 and
+  13/2; that run's result files are in dispatch 000330's hub artifacts, not in this bundle. Every one of the 15 is listed with its result on each CI leg at C in
   `results/ci-at-C.json`, `tests_skipped_on_the_freeze_host`.
 - **CI at C is not all green.** `results/ci-at-C.json`: the push run of the CI workflow at C (run
   49719450523) concluded failure. ubuntu-pwsh failed one test, `tests/PowerShellLsp.ArgumentBoundary.Tests.ps1`
