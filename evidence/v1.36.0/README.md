@@ -2,9 +2,10 @@
 
 Raw measurement evidence for the v1.36.0 release freeze (REL6), run on 2026-12-16, committed by dispatch
 000330 (REL6E). Every figure below is read from a file in this bundle unless its statement names dispatch
-000330 or the repository at C, and each statement names its source: a file here; the repository at C (C's
-commit message, or a file outside this bundle); or, for what dispatch 000330 did itself or an owner ruling
-no file here records, that dispatch.
+000330 or the repository at C (the measured commit; see Provenance), and each statement names its source: a
+file here; the repository at C (C's commit message, or a file outside this bundle); or, for what dispatch
+000330 did itself or an owner ruling that neither a file here nor the repository at C records, that
+dispatch.
 **Standing at v1.36.0: 5 of the 6 adopted SLOs are met; T3 is MISSED.**
 
 ## Provenance
@@ -42,8 +43,8 @@ From `results/rel6-summary.json` (`host`) and the runners' preflight lines in th
 ## What ran, in which order, with which runner
 
 The freeze took three starts. The two runner scripts are in `harness/runner/`, as staged with the freeze's
-inputs: the freeze recorded no hash of its runners, so their identity rests on the inputs' `manifest.csv` and on
-the logs matching their text.
+inputs: the freeze recorded no hash of its runners, so their identity rests on the inputs' `manifest.csv`
+(outside this bundle; dispatch 000330 checked these two files against it) and on the logs matching their text.
 
 1. **10:38, runner v1** (`harness/runner/Run-REL6-Freeze.ps1`). Step A ran `t3-quiet-rerun.ps1` under
    PowerShell 7: quiescence pre-flight met, C staged, equality proof before, block m2 (10 small-file
@@ -257,9 +258,11 @@ identity rests on the 10:38 run's record (`results/t3-sample1-1038/harness-prove
   trusted without elevation (it passed at C on windows-pwsh and windows-powershell). The freeze recorded only
   the counts (`results/pester-release.json`: 73 passed, 13 skipped; `pester-signplugin.json`: 13 passed, 2
   skipped). Dispatch 000330 named the 15 by running the two test files again on the same host after the
-  freeze, in a worktree at C with this bundle copied in and not yet committed, which reproduced 73/13 and
-  13/2; that run's result files are in dispatch 000330's hub artifacts, not in this bundle. Every one of the 15 is listed with its result on each CI leg at C in
-  `results/ci-at-C.json`, `tests_skipped_on_the_freeze_host`.
+  freeze, in a worktree at C with this bundle copied in before its first commit (4deac82), in the bytes that
+  commit holds; that run reproduced 73/13 and 13/2, and its result files are in dispatch 000330's hub
+  artifacts, not in this bundle. Every one of the 15 is listed with its result on each CI leg at C in
+  `results/ci-at-C.json`, `tests_skipped_on_the_freeze_host`, whose note's "at C's tree" refers to that same
+  re-run.
 - **CI at C is not all green.** `results/ci-at-C.json`: the push run of the CI workflow at C (run
   49719450523) concluded failure. ubuntu-pwsh failed one test, `tests/PowerShellLsp.ArgumentBoundary.Tests.ps1`
   line 311, "data root that ends in a directory separator, with a space" ("Expected a value, because the
@@ -325,5 +328,5 @@ same command with `-RawOut` on that folder and `-Samples .\results\t3-load-sampl
 - **T3's further disposition and its spread basis are not settled here.** The owner ruled the disposition
   for this release: "T3: measure at freeze, disclose" (`results/rel6-summary.json`, `rulings`), and, on
   2026-12-16, T3 at v1.36.0 recorded as MISSED with every sample disclosed (dispatch 000330, ruling
-  REL6E-R1). Re-ratifying T3's spread basis (ruling R12 of 2026-09-05) is the owner's and is not decided by
-  this bundle.
+  REL6E-R1). Re-ratifying T3's spread basis (ruling R12 of 2026-09-05, recorded in
+  `docs/roadmap-ii/SLO-BASELINES.md` at C) is the owner's and is not decided by this bundle.
