@@ -711,10 +711,13 @@ exists because the v1.36.0 release freeze's measurement lives in `evidence/v1.36
 `PROGRAM.md`'s R2-06 row, and a reader of this document should not have to find it there.
 
 **5 of 6 MET at v1.36.0. T3 MISSED.** Measured by the v1.36.0 release freeze on 2026-12-16 at commit
-`51724d7`, on a **compliant quiet host**: the T3 measurement of record, the freeze's 10:54 sample under
-PowerShell 7, met the quiescence bar at CPU median 17.5%, p95 29%, with zero agent processes and
-283-305 in total over 9.0 minutes. **1 of 15 sessions** returned two NOT-checked edits against a target
-of at most one. Evidence: `evidence/v1.36.0/results/t3-quiet-rerun.json` and the bundle's `README.md`.
+C = `51724d7`; the standing carries to the tagged commit only through the C-to-C' proof (verify-cprime)
+run after this lands, which checks that the tagged commit's runtime files are byte-identical to C's. The
+T3 measurement of record,
+the freeze's 10:54 sample under PowerShell 7, was taken on a **compliant quiet host**: CPU median 17.5%,
+p95 29%, with zero agent processes and 283-305 in total over 9.0 minutes. **1 of 15 sessions** returned
+two NOT-checked edits against a target of at most one. The first complete sample, 10:38, reads the same
+1 of 15. Evidence: `evidence/v1.36.0/results/t3-quiet-rerun.json` and the bundle's `README.md`.
 
 **What is missed is the count clause alone**, as at v1.33.0. In the session over the bound, edits 1
 and 2 were answered NOT checked and edit 3 was checked: the extra edit was itself a cold-start edit, so
@@ -739,22 +742,32 @@ NOT-checked edit was the second edit of the cold start.
 220 warm edits within the 5000 ms cap (worst round trip 2118 ms); T2, worst per-edit wall 6708 ms, with
 the 1 s aspiration still not met; T4, the p100 runtime file (485,868 bytes) converged in 5 of 5
 sessions; T5, median 336.1 MB, peak 344.7 MB; T6, wall -1% and `analysisMs` -0.3% from the first
-quartile to the last, working set drift 11.7 MB over 120 edits.
+quartile to the last, working set drift 11.7 MB over 120 edits. They come from the run-quant blocks,
+which have block-boundary load readings only (CPU median 0-11%, 286-305 processes): the freeze's
+whole-run sampler did not start (`results/rel6-summary.json` `freeze_quiescence`: 0 samples, COMPLIANT
+false; the bundle's `README.md` says why).
 
 **Section 9 ratified T3 with spread zero**, and says in as many words that a T3 miss is to be read
 as a behavioural regression rather than measurement noise. This block does not soften that reading.
+Section 9 also makes a missed adopted target "a release-blocking fact to be surfaced"; this block is
+that surfacing, and the owner's rulings below dispose of it for this release.
 
 **The disposition for this release is Mike Andersen's, recorded here as a fact.** On 2026-12-07 he
 ruled "T3: measure at freeze, disclose"; on 2026-12-16 he ruled that T3 at v1.36.0 is recorded as
 MISSED with all three PowerShell 7 samples and the Windows PowerShell 5.1 figure disclosed (dispatch
-000330, ruling REL6E-R1).
+000330, ruling REL6E-R1). These rulings cover v1.36.0 only. They do not close the item the v1.33.0
+block left PENDING-MIKE -- documented-and-accepted versus a corrective release, listed as "T3
+post-release miss" in `PROGRAM.md` -- which stays open for him.
 
-**Ruling R12, as a fact only.** R12 of 2026-09-05 defers re-ratifying T3's spread basis at N=45 rather
-than N=15 until quiet-host re-runs have been run. The freeze now gives 45 PowerShell 7 sessions at one
-commit: the 10:54 and 10:38 samples each with a continuous quiescence record that met the bar, and the
-run-quant sample with block-boundary load readings only (the freeze's whole-run sampler did not start;
-the bundle's `README.md` says why). Re-ratifying the spread basis stays Mike Andersen's, and nothing in
-this block decides it.
+**Ruling R12, as a fact only.** The v1.33.0 block above gives R12's precondition as the quiet-host
+re-runs the `T3-REGRESSION-SURVEY.md` P1 proposal describes: the m2 block re-run "on a genuinely quiet
+host (no agent sessions, no browser), at least 3 x 10 sessions", on a host its foreign-load probe passes.
+In those terms the freeze gives three PowerShell 7 m2 blocks of 10 at `51724d7`, 2 of 30 sessions over
+one, plus 15 m4b sessions, 0 over one. Two of the m2 blocks (10:54 and 10:38) have continuous load
+records that met `t3-quiet-rerun.ps1`'s bar, whose sampler counts claude and node processes only (each
+run's preflight also found no claude, node or codex process); the third has block-boundary readings
+only; no browser check or foreign-load probe is recorded. Whether that meets R12 is Mike Andersen's, as
+is re-ratifying the spread basis; nothing in this block decides either.
 
 ## 10. What these baselines do not establish
 

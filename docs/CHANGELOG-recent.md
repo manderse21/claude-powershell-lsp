@@ -80,11 +80,12 @@ error, never as an empty answer; a cache hit returns the analysis it cached with
 
 SLO T3 -- at most one edit per session answered "NOT checked", and only during cold start -- is MISSED at this
 release: the release freeze measured `51724d7` on a quiet host on 2026-12-16, and 2 of 45 PowerShell 7 sessions, in
-three samples of 15 (1, 1 and 0), answered a second cold-start edit "NOT checked" (the cold-start clause holds); under
-Windows PowerShell 5.1, 10 of 15 did. T3 was also missed at v1.33.0 and on a loaded host by dispatch 000323; the other
-five targets are met, and the record is in `docs/roadmap-ii/SLO-BASELINES.md` and `evidence/v1.36.0/`. No
-`userConfig` knob or diagnostics status token is added, removed or renamed, and the CI legs are those of 1.35.0; the
-notes this release adds to `CONTRACT.md` each record a change outside its frozen Tier 1 surface.
+three samples of 15 (1 of 15 in the measurement of record, 1 and 0 in the other two), answered a second cold-start edit
+"NOT checked" (the cold-start clause holds); under Windows PowerShell 5.1, 10 of 15 did. T3 was also missed at v1.33.0
+and on a loaded host by dispatch 000323; the other five targets are met, and the record is in
+`docs/roadmap-ii/SLO-BASELINES.md` and `evidence/v1.36.0/`. No `userConfig` knob or diagnostics status token is added,
+removed or renamed, and the CI legs are those of 1.35.0; the notes this release adds to `CONTRACT.md` each record a
+change outside its frozen Tier 1 surface.
 
 Several entries below are condensed; each change's pull request holds its full record.
 
