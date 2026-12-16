@@ -136,16 +136,17 @@ Describe 'Nobody builds the pipe name any other way (routed debt 2(c))' {
         @($offenders).Count | Should -Be 0 -Because ('these still build the name by hand: ' + $names)
     }
 
-    It 'IN-BAND CONTROL: the same scanner still finds the four frozen evidence sites' {
+    It 'IN-BAND CONTROL: the same scanner still finds the seven frozen evidence sites' {
         # Hub Rule 30 clause (b). Without this arm the zero above is equally consistent with a
         # scanner that matches nothing at all -- a broken needle, a wrong root, a filter that
-        # excluded every file. These four are deliberately NOT routed (changing them destroys
+        # excluded every file. These seven are deliberately NOT routed (changing them destroys
         # the byte-anchored release evidence they exist to be), so they are the control that
         # proves the instrument can see what it is looking for.
         $ev = @(Get-InlinePipeNameSite -Root (Join-Path $script:RepoRoot 'evidence'))
-        @($ev).Count | Should -Be 4
+        @($ev).Count | Should -Be 7
         @($ev | Where-Object { $_.File -match 'v1\.32\.0' }).Count | Should -Be 1
         @($ev | Where-Object { $_.File -match 'v1\.33\.0' }).Count | Should -Be 3
+        @($ev | Where-Object { $_.File -match 'v1\.36\.0' }).Count | Should -Be 3
     }
 
     It 'IN-BAND CONTROL: the scanner FIRES on a synthetic file that reintroduces the pattern' {
