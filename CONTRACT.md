@@ -443,7 +443,7 @@ cold. None is a contract change; each is banked here deliberately.
   exactly the repository file's accepted entries -- behavior changes recorded in the CHANGELOG, as is the
   owner's Q03 ruling that `POWERSHELL_LSP_POLICY_MODE` never makes a scan managed. Additive and outside the
   frozen surface: one managed-scan reason code (`policy-settings-rejected`), two fields on the daemon's
-  application evidence in the still-unreleased receipt schema version 2 (`settings.validation`,
+  application evidence in the receipt schema version 2 (`settings.validation`,
   `settings.validationDetail`), two RequiredRules states (`settings-rejected`, `settings-unresolved`) and
   one `doctor -Json` `orgPolicy.enforcement.reason` value (`settings-unresolved`). The `orgPolicy` keys
   keep their names, order and types. **No knob, no status token and no CLI flag is added**; exit codes are
@@ -455,7 +455,7 @@ cold. None is a contract change; each is banked here deliberately.
   the CHANGELOG, as are the owner's correction-round-1 rulings that a managed scan refuses a required rule
   the merged settings cannot run and a tree holding a settings file below the scan root. Additive and
   outside the frozen surface: two managed-scan reason codes (`policy-required-rule-cannot-run`,
-  `policy-settings-nested`), one optional field on the daemon's application evidence in the still-unreleased
+  `policy-settings-nested`), one optional field on the daemon's application evidence in the
   receipt schema version 2 (`requiredRules.cannotRun`) and one stderr warning line from `lsp-scan.ps1`.
   **No knob, no status token and no CLI flag is added**; exit codes are unchanged, and `doctor -Json`'s
   `orgPolicy` keys keep their names, order and types. Recorded here as a **note, not an amendment**.
@@ -465,7 +465,7 @@ cold. None is a contract change; each is banked here deliberately.
   merge whose text holds a lone UTF-16 surrogate writes no merged file (`merge-write-failed`, which a managed scan
   refuses as before) -- behavior changes recorded in the CHANGELOG, by the owner's rulings RV-02 and D2. Additive
   and outside the frozen surface: one managed-scan reason code (`policy-settings-ansi-decoded`), one optional field
-  on the daemon's application evidence in the still-unreleased receipt schema version 2 (`settings.ansiDecoded`)
+  on the daemon's application evidence in the receipt schema version 2 (`settings.ansiDecoded`)
   and one stderr warning line from `lsp-scan.ps1`. **No knob, no status token and no CLI flag is added**; exit
   codes are unchanged, and `doctor -Json`'s `orgPolicy` keys keep their names, order and types. Recorded here as a
   **note, not an amendment**.
@@ -474,7 +474,7 @@ cold. None is a contract change; each is banked here deliberately.
   whose bytes are not valid UTF-8, and every scan warns -- a behavior change recorded in the CHANGELOG, by the
   owner's ruling B1e-RV-01. Windows PowerShell 5.1 is unchanged. Additive and outside the frozen surface: one
   managed-scan reason code (`policy-settings-not-utf8`), one optional field on the daemon's application evidence in
-  the still-unreleased receipt schema version 2 (`settings.notUtf8`) and one stderr warning line from
+  the receipt schema version 2 (`settings.notUtf8`) and one stderr warning line from
   `lsp-scan.ps1`. **No knob, no status token and no CLI flag is added**; exit codes are unchanged, and
   `doctor -Json`'s `orgPolicy` keys keep their names, order and types. Recorded here as a **note, not an
   amendment**.
@@ -484,7 +484,7 @@ cold. None is a contract change; each is banked here deliberately.
   a behavior change recorded in the CHANGELOG, by the owner's ruling B1f-REV-06; the PowerShell 7 warning of
   dispatch 000310 now names the same fix (review finding B1f-REV-08). Additive and outside the frozen surface: one
   managed-scan reason code (`policy-settings-bom-invalid`), one optional field on the daemon's application evidence
-  in the still-unreleased receipt schema version 2 (`settings.bomInvalid`) and one stderr warning line from
+  in the receipt schema version 2 (`settings.bomInvalid`) and one stderr warning line from
   `lsp-scan.ps1`. **No knob, no status token and no CLI flag is added**; exit codes are unchanged, and
   `doctor -Json`'s `orgPolicy` keys keep their names, order and types. Recorded here as a **note, not an
   amendment**.
