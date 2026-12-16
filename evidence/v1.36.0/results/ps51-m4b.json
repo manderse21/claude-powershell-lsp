@@ -1,0 +1,1143 @@
+{
+    "block":  "M4b large-file convergence (primary figure) + M4 large-file settle latency",
+    "commit":  "51724d7e652f0c525bd7c898fb97b7d837b21d8c",
+    "tree":  "rel6-freeze",
+    "host":  "powershell 5.1.26100.10248",
+    "fixture":  {
+                    "bytes":  485868,
+                    "lines":  7958
+                },
+    "fixture_source":  "scripts/lib/lsp-common.ps1 of the tree under test",
+    "sessions":  5,
+    "converged":  5,
+    "attempt_cap_each":  15,
+    "per_session":  [
+                        {
+                            "i":  1,
+                            "converged":  true,
+                            "convergeAtEdit":  2,
+                            "convergeMs":  18678,
+                            "bringupHookWallMs":  1946,
+                            "bringupPingMs":  3188,
+                            "attempts":  15,
+                            "unchecked":  1,
+                            "statsLines":  14,
+                            "daemonsLaunched":  1,
+                            "autoRelaunches":  0,
+                            "clientUnreachable":  0,
+                            "clientConnectFail":  0,
+                            "daemonSettledTrue":  14,
+                            "daemonNotSettle":  1,
+                            "cpuMedianBefore":  1,
+                            "keptWall":  [
+                                             6648,
+                                             5984,
+                                             5500,
+                                             5623,
+                                             5519,
+                                             5336,
+                                             5568,
+                                             5272,
+                                             5115,
+                                             4975,
+                                             4991,
+                                             4980,
+                                             4998,
+                                             5183
+                                         ],
+                            "keptTotal":  [
+                                              6007,
+                                              5359,
+                                              4967,
+                                              5060,
+                                              4971,
+                                              4797,
+                                              5030,
+                                              4716,
+                                              4572,
+                                              4452,
+                                              4481,
+                                              4460,
+                                              4485,
+                                              4600
+                                          ],
+                            "keptAnalysis":  [
+                                                 2101,
+                                                 1914,
+                                                 1898,
+                                                 1931,
+                                                 1881,
+                                                 1927,
+                                                 1899,
+                                                 1923,
+                                                 1825,
+                                                 1832,
+                                                 1841,
+                                                 1814,
+                                                 1854,
+                                                 1876
+                                             ],
+                            "keptCodeAction":  [
+                                                   67,
+                                                   7,
+                                                   5,
+                                                   5,
+                                                   5,
+                                                   6,
+                                                   5,
+                                                   10,
+                                                   8,
+                                                   6,
+                                                   6,
+                                                   6,
+                                                   8,
+                                                   11
+                                               ],
+                            "sid":  "m4b-rel6p5-1",
+                            "startedAt":  "2026-12-16T11:24:36.5189881-05:00",
+                            "editDetail":  [
+                                               {
+                                                   "wallMs":  8766,
+                                                   "exited":  true,
+                                                   "checked":  false,
+                                                   "notChecked":  true,
+                                                   "statsDelta":  0,
+                                                   "analysisMs":  0
+                                               },
+                                               {
+                                                   "wallMs":  6648,
+                                                   "exited":  true,
+                                                   "checked":  true,
+                                                   "notChecked":  false,
+                                                   "statsDelta":  1,
+                                                   "analysisMs":  2101
+                                               },
+                                               {
+                                                   "wallMs":  5984,
+                                                   "exited":  true,
+                                                   "checked":  true,
+                                                   "notChecked":  false,
+                                                   "statsDelta":  1,
+                                                   "analysisMs":  1914
+                                               },
+                                               {
+                                                   "wallMs":  5500,
+                                                   "exited":  true,
+                                                   "checked":  true,
+                                                   "notChecked":  false,
+                                                   "statsDelta":  1,
+                                                   "analysisMs":  1898
+                                               },
+                                               {
+                                                   "wallMs":  5623,
+                                                   "exited":  true,
+                                                   "checked":  true,
+                                                   "notChecked":  false,
+                                                   "statsDelta":  1,
+                                                   "analysisMs":  1931
+                                               },
+                                               {
+                                                   "wallMs":  5519,
+                                                   "exited":  true,
+                                                   "checked":  true,
+                                                   "notChecked":  false,
+                                                   "statsDelta":  1,
+                                                   "analysisMs":  1881
+                                               },
+                                               {
+                                                   "wallMs":  5336,
+                                                   "exited":  true,
+                                                   "checked":  true,
+                                                   "notChecked":  false,
+                                                   "statsDelta":  1,
+                                                   "analysisMs":  1927
+                                               },
+                                               {
+                                                   "wallMs":  5568,
+                                                   "exited":  true,
+                                                   "checked":  true,
+                                                   "notChecked":  false,
+                                                   "statsDelta":  1,
+                                                   "analysisMs":  1899
+                                               },
+                                               {
+                                                   "wallMs":  5272,
+                                                   "exited":  true,
+                                                   "checked":  true,
+                                                   "notChecked":  false,
+                                                   "statsDelta":  1,
+                                                   "analysisMs":  1923
+                                               },
+                                               {
+                                                   "wallMs":  5115,
+                                                   "exited":  true,
+                                                   "checked":  true,
+                                                   "notChecked":  false,
+                                                   "statsDelta":  1,
+                                                   "analysisMs":  1825
+                                               },
+                                               {
+                                                   "wallMs":  4975,
+                                                   "exited":  true,
+                                                   "checked":  true,
+                                                   "notChecked":  false,
+                                                   "statsDelta":  1,
+                                                   "analysisMs":  1832
+                                               },
+                                               {
+                                                   "wallMs":  4991,
+                                                   "exited":  true,
+                                                   "checked":  true,
+                                                   "notChecked":  false,
+                                                   "statsDelta":  1,
+                                                   "analysisMs":  1841
+                                               },
+                                               {
+                                                   "wallMs":  4980,
+                                                   "exited":  true,
+                                                   "checked":  true,
+                                                   "notChecked":  false,
+                                                   "statsDelta":  1,
+                                                   "analysisMs":  1814
+                                               },
+                                               {
+                                                   "wallMs":  4998,
+                                                   "exited":  true,
+                                                   "checked":  true,
+                                                   "notChecked":  false,
+                                                   "statsDelta":  1,
+                                                   "analysisMs":  1854
+                                               },
+                                               {
+                                                   "wallMs":  5183,
+                                                   "exited":  true,
+                                                   "checked":  true,
+                                                   "notChecked":  false,
+                                                   "statsDelta":  1,
+                                                   "analysisMs":  1876
+                                               }
+                                           ],
+                            "endedAt":  "2026-12-16T11:26:06.7122794-05:00"
+                        },
+                        {
+                            "i":  2,
+                            "converged":  true,
+                            "convergeAtEdit":  2,
+                            "convergeMs":  16338,
+                            "bringupHookWallMs":  1780,
+                            "bringupPingMs":  2822,
+                            "attempts":  15,
+                            "unchecked":  1,
+                            "statsLines":  14,
+                            "daemonsLaunched":  1,
+                            "autoRelaunches":  0,
+                            "clientUnreachable":  0,
+                            "clientConnectFail":  0,
+                            "daemonSettledTrue":  14,
+                            "daemonNotSettle":  1,
+                            "cpuMedianBefore":  3,
+                            "keptWall":  [
+                                             5450,
+                                             5096,
+                                             5124,
+                                             5023,
+                                             4969,
+                                             4888,
+                                             4987,
+                                             5022,
+                                             4959,
+                                             4980,
+                                             4989,
+                                             4989,
+                                             4938,
+                                             5053
+                                         ],
+                            "keptTotal":  [
+                                              4894,
+                                              4575,
+                                              4601,
+                                              4509,
+                                              4455,
+                                              4375,
+                                              4470,
+                                              4512,
+                                              4446,
+                                              4452,
+                                              4472,
+                                              4454,
+                                              4421,
+                                              4529
+                                          ],
+                            "keptAnalysis":  [
+                                                 1820,
+                                                 1822,
+                                                 1885,
+                                                 1862,
+                                                 1816,
+                                                 1751,
+                                                 1844,
+                                                 1890,
+                                                 1807,
+                                                 1826,
+                                                 1815,
+                                                 1806,
+                                                 1793,
+                                                 1874
+                                             ],
+                            "keptCodeAction":  [
+                                                   61,
+                                                   35,
+                                                   5,
+                                                   6,
+                                                   6,
+                                                   6,
+                                                   6,
+                                                   6,
+                                                   6,
+                                                   7,
+                                                   10,
+                                                   38,
+                                                   11,
+                                                   12
+                                               ],
+                            "sid":  "m4b-rel6p5-2",
+                            "startedAt":  "2026-12-16T11:26:09.8692119-05:00",
+                            "editDetail":  [
+                                               {
+                                                   "wallMs":  8034,
+                                                   "exited":  true,
+                                                   "checked":  false,
+                                                   "notChecked":  true,
+                                                   "statsDelta":  0,
+                                                   "analysisMs":  0
+                                               },
+                                               {
+                                                   "wallMs":  5450,
+                                                   "exited":  true,
+                                                   "checked":  true,
+                                                   "notChecked":  false,
+                                                   "statsDelta":  1,
+                                                   "analysisMs":  1820
+                                               },
+                                               {
+                                                   "wallMs":  5096,
+                                                   "exited":  true,
+                                                   "checked":  true,
+                                                   "notChecked":  false,
+                                                   "statsDelta":  1,
+                                                   "analysisMs":  1822
+                                               },
+                                               {
+                                                   "wallMs":  5124,
+                                                   "exited":  true,
+                                                   "checked":  true,
+                                                   "notChecked":  false,
+                                                   "statsDelta":  1,
+                                                   "analysisMs":  1885
+                                               },
+                                               {
+                                                   "wallMs":  5023,
+                                                   "exited":  true,
+                                                   "checked":  true,
+                                                   "notChecked":  false,
+                                                   "statsDelta":  1,
+                                                   "analysisMs":  1862
+                                               },
+                                               {
+                                                   "wallMs":  4969,
+                                                   "exited":  true,
+                                                   "checked":  true,
+                                                   "notChecked":  false,
+                                                   "statsDelta":  1,
+                                                   "analysisMs":  1816
+                                               },
+                                               {
+                                                   "wallMs":  4888,
+                                                   "exited":  true,
+                                                   "checked":  true,
+                                                   "notChecked":  false,
+                                                   "statsDelta":  1,
+                                                   "analysisMs":  1751
+                                               },
+                                               {
+                                                   "wallMs":  4987,
+                                                   "exited":  true,
+                                                   "checked":  true,
+                                                   "notChecked":  false,
+                                                   "statsDelta":  1,
+                                                   "analysisMs":  1844
+                                               },
+                                               {
+                                                   "wallMs":  5022,
+                                                   "exited":  true,
+                                                   "checked":  true,
+                                                   "notChecked":  false,
+                                                   "statsDelta":  1,
+                                                   "analysisMs":  1890
+                                               },
+                                               {
+                                                   "wallMs":  4959,
+                                                   "exited":  true,
+                                                   "checked":  true,
+                                                   "notChecked":  false,
+                                                   "statsDelta":  1,
+                                                   "analysisMs":  1807
+                                               },
+                                               {
+                                                   "wallMs":  4980,
+                                                   "exited":  true,
+                                                   "checked":  true,
+                                                   "notChecked":  false,
+                                                   "statsDelta":  1,
+                                                   "analysisMs":  1826
+                                               },
+                                               {
+                                                   "wallMs":  4989,
+                                                   "exited":  true,
+                                                   "checked":  true,
+                                                   "notChecked":  false,
+                                                   "statsDelta":  1,
+                                                   "analysisMs":  1815
+                                               },
+                                               {
+                                                   "wallMs":  4989,
+                                                   "exited":  true,
+                                                   "checked":  true,
+                                                   "notChecked":  false,
+                                                   "statsDelta":  1,
+                                                   "analysisMs":  1806
+                                               },
+                                               {
+                                                   "wallMs":  4938,
+                                                   "exited":  true,
+                                                   "checked":  true,
+                                                   "notChecked":  false,
+                                                   "statsDelta":  1,
+                                                   "analysisMs":  1793
+                                               },
+                                               {
+                                                   "wallMs":  5053,
+                                                   "exited":  true,
+                                                   "checked":  true,
+                                                   "notChecked":  false,
+                                                   "statsDelta":  1,
+                                                   "analysisMs":  1874
+                                               }
+                                           ],
+                            "endedAt":  "2026-12-16T11:27:33.6309600-05:00"
+                        },
+                        {
+                            "i":  3,
+                            "converged":  true,
+                            "convergeAtEdit":  2,
+                            "convergeMs":  16191,
+                            "bringupHookWallMs":  1684,
+                            "bringupPingMs":  2703,
+                            "attempts":  15,
+                            "unchecked":  1,
+                            "statsLines":  14,
+                            "daemonsLaunched":  1,
+                            "autoRelaunches":  0,
+                            "clientUnreachable":  0,
+                            "clientConnectFail":  0,
+                            "daemonSettledTrue":  14,
+                            "daemonNotSettle":  1,
+                            "cpuMedianBefore":  1,
+                            "keptWall":  [
+                                             5405,
+                                             5056,
+                                             5141,
+                                             4982,
+                                             4982,
+                                             5033,
+                                             5003,
+                                             4936,
+                                             5084,
+                                             4937,
+                                             4991,
+                                             4963,
+                                             4886,
+                                             5027
+                                         ],
+                            "keptTotal":  [
+                                              4813,
+                                              4538,
+                                              4606,
+                                              4468,
+                                              4463,
+                                              4518,
+                                              4479,
+                                              4430,
+                                              4568,
+                                              4419,
+                                              4459,
+                                              4450,
+                                              4383,
+                                              4518
+                                          ],
+                            "keptAnalysis":  [
+                                                 1788,
+                                                 1886,
+                                                 1911,
+                                                 1828,
+                                                 1800,
+                                                 1848,
+                                                 1811,
+                                                 1818,
+                                                 1899,
+                                                 1781,
+                                                 1828,
+                                                 1822,
+                                                 1762,
+                                                 1862
+                                             ],
+                            "keptCodeAction":  [
+                                                   60,
+                                                   7,
+                                                   6,
+                                                   6,
+                                                   6,
+                                                   5,
+                                                   7,
+                                                   6,
+                                                   12,
+                                                   10,
+                                                   4,
+                                                   6,
+                                                   6,
+                                                   11
+                                               ],
+                            "sid":  "m4b-rel6p5-3",
+                            "startedAt":  "2026-12-16T11:27:36.2538787-05:00",
+                            "editDetail":  [
+                                               {
+                                                   "wallMs":  8061,
+                                                   "exited":  true,
+                                                   "checked":  false,
+                                                   "notChecked":  true,
+                                                   "statsDelta":  0,
+                                                   "analysisMs":  0
+                                               },
+                                               {
+                                                   "wallMs":  5405,
+                                                   "exited":  true,
+                                                   "checked":  true,
+                                                   "notChecked":  false,
+                                                   "statsDelta":  1,
+                                                   "analysisMs":  1788
+                                               },
+                                               {
+                                                   "wallMs":  5056,
+                                                   "exited":  true,
+                                                   "checked":  true,
+                                                   "notChecked":  false,
+                                                   "statsDelta":  1,
+                                                   "analysisMs":  1886
+                                               },
+                                               {
+                                                   "wallMs":  5141,
+                                                   "exited":  true,
+                                                   "checked":  true,
+                                                   "notChecked":  false,
+                                                   "statsDelta":  1,
+                                                   "analysisMs":  1911
+                                               },
+                                               {
+                                                   "wallMs":  4982,
+                                                   "exited":  true,
+                                                   "checked":  true,
+                                                   "notChecked":  false,
+                                                   "statsDelta":  1,
+                                                   "analysisMs":  1828
+                                               },
+                                               {
+                                                   "wallMs":  4982,
+                                                   "exited":  true,
+                                                   "checked":  true,
+                                                   "notChecked":  false,
+                                                   "statsDelta":  1,
+                                                   "analysisMs":  1800
+                                               },
+                                               {
+                                                   "wallMs":  5033,
+                                                   "exited":  true,
+                                                   "checked":  true,
+                                                   "notChecked":  false,
+                                                   "statsDelta":  1,
+                                                   "analysisMs":  1848
+                                               },
+                                               {
+                                                   "wallMs":  5003,
+                                                   "exited":  true,
+                                                   "checked":  true,
+                                                   "notChecked":  false,
+                                                   "statsDelta":  1,
+                                                   "analysisMs":  1811
+                                               },
+                                               {
+                                                   "wallMs":  4936,
+                                                   "exited":  true,
+                                                   "checked":  true,
+                                                   "notChecked":  false,
+                                                   "statsDelta":  1,
+                                                   "analysisMs":  1818
+                                               },
+                                               {
+                                                   "wallMs":  5084,
+                                                   "exited":  true,
+                                                   "checked":  true,
+                                                   "notChecked":  false,
+                                                   "statsDelta":  1,
+                                                   "analysisMs":  1899
+                                               },
+                                               {
+                                                   "wallMs":  4937,
+                                                   "exited":  true,
+                                                   "checked":  true,
+                                                   "notChecked":  false,
+                                                   "statsDelta":  1,
+                                                   "analysisMs":  1781
+                                               },
+                                               {
+                                                   "wallMs":  4991,
+                                                   "exited":  true,
+                                                   "checked":  true,
+                                                   "notChecked":  false,
+                                                   "statsDelta":  1,
+                                                   "analysisMs":  1828
+                                               },
+                                               {
+                                                   "wallMs":  4963,
+                                                   "exited":  true,
+                                                   "checked":  true,
+                                                   "notChecked":  false,
+                                                   "statsDelta":  1,
+                                                   "analysisMs":  1822
+                                               },
+                                               {
+                                                   "wallMs":  4886,
+                                                   "exited":  true,
+                                                   "checked":  true,
+                                                   "notChecked":  false,
+                                                   "statsDelta":  1,
+                                                   "analysisMs":  1762
+                                               },
+                                               {
+                                                   "wallMs":  5027,
+                                                   "exited":  true,
+                                                   "checked":  true,
+                                                   "notChecked":  false,
+                                                   "statsDelta":  1,
+                                                   "analysisMs":  1862
+                                               }
+                                           ],
+                            "endedAt":  "2026-12-16T11:28:59.8675413-05:00"
+                        },
+                        {
+                            "i":  4,
+                            "converged":  true,
+                            "convergeAtEdit":  2,
+                            "convergeMs":  15958,
+                            "bringupHookWallMs":  1693,
+                            "bringupPingMs":  2696,
+                            "attempts":  15,
+                            "unchecked":  1,
+                            "statsLines":  14,
+                            "daemonsLaunched":  1,
+                            "autoRelaunches":  0,
+                            "clientUnreachable":  0,
+                            "clientConnectFail":  0,
+                            "daemonSettledTrue":  14,
+                            "daemonNotSettle":  1,
+                            "cpuMedianBefore":  9,
+                            "keptWall":  [
+                                             5303,
+                                             5034,
+                                             5043,
+                                             5055,
+                                             4965,
+                                             4962,
+                                             5003,
+                                             4972,
+                                             5014,
+                                             5069,
+                                             5017,
+                                             4916,
+                                             5022,
+                                             5068
+                                         ],
+                            "keptTotal":  [
+                                              4733,
+                                              4498,
+                                              4493,
+                                              4541,
+                                              4443,
+                                              4438,
+                                              4486,
+                                              4464,
+                                              4497,
+                                              4552,
+                                              4499,
+                                              4405,
+                                              4509,
+                                              4557
+                                          ],
+                            "keptAnalysis":  [
+                                                 1820,
+                                                 1851,
+                                                 1829,
+                                                 1876,
+                                                 1828,
+                                                 1812,
+                                                 1852,
+                                                 1860,
+                                                 1826,
+                                                 1876,
+                                                 1844,
+                                                 1776,
+                                                 1889,
+                                                 1877
+                                             ],
+                            "keptCodeAction":  [
+                                                   57,
+                                                   7,
+                                                   6,
+                                                   6,
+                                                   7,
+                                                   6,
+                                                   6,
+                                                   7,
+                                                   8,
+                                                   6,
+                                                   7,
+                                                   7,
+                                                   6,
+                                                   11
+                                               ],
+                            "sid":  "m4b-rel6p5-4",
+                            "startedAt":  "2026-12-16T11:29:02.9830858-05:00",
+                            "editDetail":  [
+                                               {
+                                                   "wallMs":  7935,
+                                                   "exited":  true,
+                                                   "checked":  false,
+                                                   "notChecked":  true,
+                                                   "statsDelta":  0,
+                                                   "analysisMs":  0
+                                               },
+                                               {
+                                                   "wallMs":  5303,
+                                                   "exited":  true,
+                                                   "checked":  true,
+                                                   "notChecked":  false,
+                                                   "statsDelta":  1,
+                                                   "analysisMs":  1820
+                                               },
+                                               {
+                                                   "wallMs":  5034,
+                                                   "exited":  true,
+                                                   "checked":  true,
+                                                   "notChecked":  false,
+                                                   "statsDelta":  1,
+                                                   "analysisMs":  1851
+                                               },
+                                               {
+                                                   "wallMs":  5043,
+                                                   "exited":  true,
+                                                   "checked":  true,
+                                                   "notChecked":  false,
+                                                   "statsDelta":  1,
+                                                   "analysisMs":  1829
+                                               },
+                                               {
+                                                   "wallMs":  5055,
+                                                   "exited":  true,
+                                                   "checked":  true,
+                                                   "notChecked":  false,
+                                                   "statsDelta":  1,
+                                                   "analysisMs":  1876
+                                               },
+                                               {
+                                                   "wallMs":  4965,
+                                                   "exited":  true,
+                                                   "checked":  true,
+                                                   "notChecked":  false,
+                                                   "statsDelta":  1,
+                                                   "analysisMs":  1828
+                                               },
+                                               {
+                                                   "wallMs":  4962,
+                                                   "exited":  true,
+                                                   "checked":  true,
+                                                   "notChecked":  false,
+                                                   "statsDelta":  1,
+                                                   "analysisMs":  1812
+                                               },
+                                               {
+                                                   "wallMs":  5003,
+                                                   "exited":  true,
+                                                   "checked":  true,
+                                                   "notChecked":  false,
+                                                   "statsDelta":  1,
+                                                   "analysisMs":  1852
+                                               },
+                                               {
+                                                   "wallMs":  4972,
+                                                   "exited":  true,
+                                                   "checked":  true,
+                                                   "notChecked":  false,
+                                                   "statsDelta":  1,
+                                                   "analysisMs":  1860
+                                               },
+                                               {
+                                                   "wallMs":  5014,
+                                                   "exited":  true,
+                                                   "checked":  true,
+                                                   "notChecked":  false,
+                                                   "statsDelta":  1,
+                                                   "analysisMs":  1826
+                                               },
+                                               {
+                                                   "wallMs":  5069,
+                                                   "exited":  true,
+                                                   "checked":  true,
+                                                   "notChecked":  false,
+                                                   "statsDelta":  1,
+                                                   "analysisMs":  1876
+                                               },
+                                               {
+                                                   "wallMs":  5017,
+                                                   "exited":  true,
+                                                   "checked":  true,
+                                                   "notChecked":  false,
+                                                   "statsDelta":  1,
+                                                   "analysisMs":  1844
+                                               },
+                                               {
+                                                   "wallMs":  4916,
+                                                   "exited":  true,
+                                                   "checked":  true,
+                                                   "notChecked":  false,
+                                                   "statsDelta":  1,
+                                                   "analysisMs":  1776
+                                               },
+                                               {
+                                                   "wallMs":  5022,
+                                                   "exited":  true,
+                                                   "checked":  true,
+                                                   "notChecked":  false,
+                                                   "statsDelta":  1,
+                                                   "analysisMs":  1889
+                                               },
+                                               {
+                                                   "wallMs":  5068,
+                                                   "exited":  true,
+                                                   "checked":  true,
+                                                   "notChecked":  false,
+                                                   "statsDelta":  1,
+                                                   "analysisMs":  1877
+                                               }
+                                           ],
+                            "endedAt":  "2026-12-16T11:30:26.4782434-05:00"
+                        },
+                        {
+                            "i":  5,
+                            "converged":  true,
+                            "convergeAtEdit":  2,
+                            "convergeMs":  16149,
+                            "bringupHookWallMs":  1757,
+                            "bringupPingMs":  2802,
+                            "attempts":  15,
+                            "unchecked":  1,
+                            "statsLines":  14,
+                            "daemonsLaunched":  1,
+                            "autoRelaunches":  0,
+                            "clientUnreachable":  0,
+                            "clientConnectFail":  0,
+                            "daemonSettledTrue":  14,
+                            "daemonNotSettle":  1,
+                            "cpuMedianBefore":  2,
+                            "keptWall":  [
+                                             5279,
+                                             4962,
+                                             5023,
+                                             4977,
+                                             5129,
+                                             5006,
+                                             4954,
+                                             5029,
+                                             5060,
+                                             4888,
+                                             5145,
+                                             5000,
+                                             4976,
+                                             5002
+                                         ],
+                            "keptTotal":  [
+                                              4691,
+                                              4450,
+                                              4500,
+                                              4458,
+                                              4600,
+                                              4497,
+                                              4442,
+                                              4511,
+                                              4533,
+                                              4377,
+                                              4603,
+                                              4489,
+                                              4467,
+                                              4473
+                                          ],
+                            "keptAnalysis":  [
+                                                 1763,
+                                                 1815,
+                                                 1848,
+                                                 1806,
+                                                 1902,
+                                                 1818,
+                                                 1824,
+                                                 1896,
+                                                 1858,
+                                                 1774,
+                                                 1865,
+                                                 1832,
+                                                 1839,
+                                                 1822
+                                             ],
+                            "keptCodeAction":  [
+                                                   62,
+                                                   8,
+                                                   5,
+                                                   6,
+                                                   6,
+                                                   6,
+                                                   4,
+                                                   5,
+                                                   6,
+                                                   6,
+                                                   11,
+                                                   33,
+                                                   8,
+                                                   12
+                                               ],
+                            "sid":  "m4b-rel6p5-5",
+                            "startedAt":  "2026-12-16T11:30:29.6209902-05:00",
+                            "editDetail":  [
+                                               {
+                                                   "wallMs":  8047,
+                                                   "exited":  true,
+                                                   "checked":  false,
+                                                   "notChecked":  true,
+                                                   "statsDelta":  0,
+                                                   "analysisMs":  0
+                                               },
+                                               {
+                                                   "wallMs":  5279,
+                                                   "exited":  true,
+                                                   "checked":  true,
+                                                   "notChecked":  false,
+                                                   "statsDelta":  1,
+                                                   "analysisMs":  1763
+                                               },
+                                               {
+                                                   "wallMs":  4962,
+                                                   "exited":  true,
+                                                   "checked":  true,
+                                                   "notChecked":  false,
+                                                   "statsDelta":  1,
+                                                   "analysisMs":  1815
+                                               },
+                                               {
+                                                   "wallMs":  5023,
+                                                   "exited":  true,
+                                                   "checked":  true,
+                                                   "notChecked":  false,
+                                                   "statsDelta":  1,
+                                                   "analysisMs":  1848
+                                               },
+                                               {
+                                                   "wallMs":  4977,
+                                                   "exited":  true,
+                                                   "checked":  true,
+                                                   "notChecked":  false,
+                                                   "statsDelta":  1,
+                                                   "analysisMs":  1806
+                                               },
+                                               {
+                                                   "wallMs":  5129,
+                                                   "exited":  true,
+                                                   "checked":  true,
+                                                   "notChecked":  false,
+                                                   "statsDelta":  1,
+                                                   "analysisMs":  1902
+                                               },
+                                               {
+                                                   "wallMs":  5006,
+                                                   "exited":  true,
+                                                   "checked":  true,
+                                                   "notChecked":  false,
+                                                   "statsDelta":  1,
+                                                   "analysisMs":  1818
+                                               },
+                                               {
+                                                   "wallMs":  4954,
+                                                   "exited":  true,
+                                                   "checked":  true,
+                                                   "notChecked":  false,
+                                                   "statsDelta":  1,
+                                                   "analysisMs":  1824
+                                               },
+                                               {
+                                                   "wallMs":  5029,
+                                                   "exited":  true,
+                                                   "checked":  true,
+                                                   "notChecked":  false,
+                                                   "statsDelta":  1,
+                                                   "analysisMs":  1896
+                                               },
+                                               {
+                                                   "wallMs":  5060,
+                                                   "exited":  true,
+                                                   "checked":  true,
+                                                   "notChecked":  false,
+                                                   "statsDelta":  1,
+                                                   "analysisMs":  1858
+                                               },
+                                               {
+                                                   "wallMs":  4888,
+                                                   "exited":  true,
+                                                   "checked":  true,
+                                                   "notChecked":  false,
+                                                   "statsDelta":  1,
+                                                   "analysisMs":  1774
+                                               },
+                                               {
+                                                   "wallMs":  5145,
+                                                   "exited":  true,
+                                                   "checked":  true,
+                                                   "notChecked":  false,
+                                                   "statsDelta":  1,
+                                                   "analysisMs":  1865
+                                               },
+                                               {
+                                                   "wallMs":  5000,
+                                                   "exited":  true,
+                                                   "checked":  true,
+                                                   "notChecked":  false,
+                                                   "statsDelta":  1,
+                                                   "analysisMs":  1832
+                                               },
+                                               {
+                                                   "wallMs":  4976,
+                                                   "exited":  true,
+                                                   "checked":  true,
+                                                   "notChecked":  false,
+                                                   "statsDelta":  1,
+                                                   "analysisMs":  1839
+                                               },
+                                               {
+                                                   "wallMs":  5002,
+                                                   "exited":  true,
+                                                   "checked":  true,
+                                                   "notChecked":  false,
+                                                   "statsDelta":  1,
+                                                   "analysisMs":  1822
+                                               }
+                                           ],
+                            "endedAt":  "2026-12-16T11:31:53.3204260-05:00"
+                        }
+                    ],
+    "daemons_per_session":  {
+                                "metric":  "daemons_launched_per_session",
+                                "n":  5,
+                                "median":  1,
+                                "p95":  1,
+                                "min":  1,
+                                "max":  1,
+                                "spread":  0
+                            },
+    "relaunch_per_session":  {
+                                 "metric":  "auto_relaunches_per_session",
+                                 "n":  5,
+                                 "median":  0,
+                                 "p95":  0,
+                                 "min":  0,
+                                 "max":  0,
+                                 "spread":  0
+                             },
+    "m4_conditional_summaries":  [
+                                     {
+                                         "metric":  "end_to_end_wall_ms",
+                                         "n":  70,
+                                         "median":  5019.5,
+                                         "p95":  5568,
+                                         "min":  4886,
+                                         "max":  6648,
+                                         "spread":  1762
+                                     },
+                                     {
+                                         "metric":  "client_totalMs",
+                                         "n":  70,
+                                         "median":  4497.5,
+                                         "p95":  5030,
+                                         "min":  4375,
+                                         "max":  6007,
+                                         "spread":  1632
+                                     },
+                                     {
+                                         "metric":  "daemon_analysisMs",
+                                         "n":  70,
+                                         "median":  1835.5,
+                                         "p95":  1923,
+                                         "min":  1751,
+                                         "max":  2101,
+                                         "spread":  350
+                                     },
+                                     {
+                                         "metric":  "daemon_codeActionMs",
+                                         "n":  70,
+                                         "median":  6,
+                                         "p95":  60,
+                                         "min":  4,
+                                         "max":  67,
+                                         "spread":  63
+                                     }
+                                 ],
+    "load_before":  {
+                        "cpu_samples":  [
+                                            5,
+                                            5,
+                                            0,
+                                            2,
+                                            1
+                                        ],
+                        "cpu_median":  2,
+                        "processes":  283
+                    },
+    "load_after":  {
+                       "cpu_samples":  [
+                                           4,
+                                           2,
+                                           4,
+                                           4,
+                                           2
+                                       ],
+                       "cpu_median":  4,
+                       "processes":  281
+                   },
+    "head_before":  {
+                        "tree":  "rel6-freeze",
+                        "commit":  "51724d7e652f0c525bd7c898fb97b7d837b21d8c",
+                        "staged_client_sha256":  "236997e43564d7d55a57c2ee0c7790175ec06773d0c531affe79579b9dba840f",
+                        "staged_daemon_sha256":  "fecbf0e0ef2d5ebef56119e447414f49696515682cc4bcdf574beec3a7913b15",
+                        "at":  "2026-12-16T11:24:33.8470551-05:00"
+                    },
+    "head_after":  {
+                       "tree":  "rel6-freeze",
+                       "commit":  "51724d7e652f0c525bd7c898fb97b7d837b21d8c",
+                       "staged_client_sha256":  "236997e43564d7d55a57c2ee0c7790175ec06773d0c531affe79579b9dba840f",
+                       "staged_daemon_sha256":  "fecbf0e0ef2d5ebef56119e447414f49696515682cc4bcdf574beec3a7913b15",
+                       "at":  "2026-12-16T11:31:57.6647055-05:00"
+                   }
+}

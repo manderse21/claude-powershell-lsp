@@ -1,0 +1,1143 @@
+{
+  "block": "M4b large-file convergence (primary figure) + M4 large-file settle latency",
+  "commit": "51724d7e652f0c525bd7c898fb97b7d837b21d8c",
+  "tree": "rel6-freeze",
+  "host": "pwsh 7.6.11",
+  "fixture": {
+    "bytes": 485868,
+    "lines": 7958
+  },
+  "fixture_source": "scripts/lib/lsp-common.ps1 of the tree under test",
+  "sessions": 5,
+  "converged": 5,
+  "attempt_cap_each": 15,
+  "per_session": [
+    {
+      "i": 1,
+      "converged": true,
+      "convergeAtEdit": 2,
+      "convergeMs": 16097,
+      "bringupHookWallMs": 1927,
+      "bringupPingMs": 2816,
+      "attempts": 15,
+      "unchecked": 1,
+      "statsLines": 14,
+      "daemonsLaunched": 1,
+      "autoRelaunches": 0,
+      "clientUnreachable": 0,
+      "clientConnectFail": 0,
+      "daemonSettledTrue": 14,
+      "daemonNotSettle": 1,
+      "cpuMedianBefore": 4.0,
+      "keptWall": [
+        5387.0,
+        4822.0,
+        4846.0,
+        5050.0,
+        4908.0,
+        4801.0,
+        4887.0,
+        4553.0,
+        4784.0,
+        4825.0,
+        4614.0,
+        5390.0,
+        4722.0,
+        4671.0
+      ],
+      "keptTotal": [
+        4634.0,
+        4136.0,
+        4187.0,
+        4119.0,
+        4293.0,
+        4177.0,
+        4258.0,
+        3926.0,
+        4178.0,
+        4209.0,
+        4002.0,
+        4470.0,
+        4115.0,
+        4051.0
+      ],
+      "keptAnalysis": [
+        1864.0,
+        1771.0,
+        1831.0,
+        1783.0,
+        1820.0,
+        1859.0,
+        1856.0,
+        1771.0,
+        1754.0,
+        1924.0,
+        1765.0,
+        1821.0,
+        1828.0,
+        1849.0
+      ],
+      "keptCodeAction": [
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0
+      ],
+      "sid": "m4b-rel6-1",
+      "startedAt": "2026-12-16T10:57:30.7020656-05:00",
+      "editDetail": [
+        {
+          "wallMs": 7815,
+          "exited": true,
+          "checked": false,
+          "notChecked": true,
+          "statsDelta": 0,
+          "analysisMs": 0.0
+        },
+        {
+          "wallMs": 5387,
+          "exited": true,
+          "checked": true,
+          "notChecked": false,
+          "statsDelta": 1,
+          "analysisMs": 1864.0
+        },
+        {
+          "wallMs": 4822,
+          "exited": true,
+          "checked": true,
+          "notChecked": false,
+          "statsDelta": 1,
+          "analysisMs": 1771.0
+        },
+        {
+          "wallMs": 4846,
+          "exited": true,
+          "checked": true,
+          "notChecked": false,
+          "statsDelta": 1,
+          "analysisMs": 1831.0
+        },
+        {
+          "wallMs": 5050,
+          "exited": true,
+          "checked": true,
+          "notChecked": false,
+          "statsDelta": 1,
+          "analysisMs": 1783.0
+        },
+        {
+          "wallMs": 4908,
+          "exited": true,
+          "checked": true,
+          "notChecked": false,
+          "statsDelta": 1,
+          "analysisMs": 1820.0
+        },
+        {
+          "wallMs": 4801,
+          "exited": true,
+          "checked": true,
+          "notChecked": false,
+          "statsDelta": 1,
+          "analysisMs": 1859.0
+        },
+        {
+          "wallMs": 4887,
+          "exited": true,
+          "checked": true,
+          "notChecked": false,
+          "statsDelta": 1,
+          "analysisMs": 1856.0
+        },
+        {
+          "wallMs": 4553,
+          "exited": true,
+          "checked": true,
+          "notChecked": false,
+          "statsDelta": 1,
+          "analysisMs": 1771.0
+        },
+        {
+          "wallMs": 4784,
+          "exited": true,
+          "checked": true,
+          "notChecked": false,
+          "statsDelta": 1,
+          "analysisMs": 1754.0
+        },
+        {
+          "wallMs": 4825,
+          "exited": true,
+          "checked": true,
+          "notChecked": false,
+          "statsDelta": 1,
+          "analysisMs": 1924.0
+        },
+        {
+          "wallMs": 4614,
+          "exited": true,
+          "checked": true,
+          "notChecked": false,
+          "statsDelta": 1,
+          "analysisMs": 1765.0
+        },
+        {
+          "wallMs": 5390,
+          "exited": true,
+          "checked": true,
+          "notChecked": false,
+          "statsDelta": 1,
+          "analysisMs": 1821.0
+        },
+        {
+          "wallMs": 4722,
+          "exited": true,
+          "checked": true,
+          "notChecked": false,
+          "statsDelta": 1,
+          "analysisMs": 1828.0
+        },
+        {
+          "wallMs": 4671,
+          "exited": true,
+          "checked": true,
+          "notChecked": false,
+          "statsDelta": 1,
+          "analysisMs": 1849.0
+        }
+      ],
+      "endedAt": "2026-12-16T10:58:52.3264310-05:00"
+    },
+    {
+      "i": 2,
+      "converged": true,
+      "convergeAtEdit": 2,
+      "convergeMs": 15959,
+      "bringupHookWallMs": 1858,
+      "bringupPingMs": 2719,
+      "attempts": 15,
+      "unchecked": 1,
+      "statsLines": 14,
+      "daemonsLaunched": 1,
+      "autoRelaunches": 0,
+      "clientUnreachable": 0,
+      "clientConnectFail": 0,
+      "daemonSettledTrue": 14,
+      "daemonNotSettle": 1,
+      "cpuMedianBefore": 3.0,
+      "keptWall": [
+        5422.0,
+        4794.0,
+        4795.0,
+        4658.0,
+        4522.0,
+        4746.0,
+        4769.0,
+        4655.0,
+        4808.0,
+        4734.0,
+        4737.0,
+        4615.0,
+        4585.0,
+        4788.0
+      ],
+      "keptTotal": [
+        4757.0,
+        4134.0,
+        4132.0,
+        4041.0,
+        3904.0,
+        4121.0,
+        4143.0,
+        4034.0,
+        4200.0,
+        4107.0,
+        4114.0,
+        4005.0,
+        3976.0,
+        4133.0
+      ],
+      "keptAnalysis": [
+        1858.0,
+        1741.0,
+        1774.0,
+        1839.0,
+        1707.0,
+        1852.0,
+        1809.0,
+        1820.0,
+        1770.0,
+        1808.0,
+        1788.0,
+        1804.0,
+        1793.0,
+        1804.0
+      ],
+      "keptCodeAction": [
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0
+      ],
+      "sid": "m4b-rel6-2",
+      "startedAt": "2026-12-16T10:58:54.9008343-05:00",
+      "editDetail": [
+        {
+          "wallMs": 7785,
+          "exited": true,
+          "checked": false,
+          "notChecked": true,
+          "statsDelta": 0,
+          "analysisMs": 0.0
+        },
+        {
+          "wallMs": 5422,
+          "exited": true,
+          "checked": true,
+          "notChecked": false,
+          "statsDelta": 1,
+          "analysisMs": 1858.0
+        },
+        {
+          "wallMs": 4794,
+          "exited": true,
+          "checked": true,
+          "notChecked": false,
+          "statsDelta": 1,
+          "analysisMs": 1741.0
+        },
+        {
+          "wallMs": 4795,
+          "exited": true,
+          "checked": true,
+          "notChecked": false,
+          "statsDelta": 1,
+          "analysisMs": 1774.0
+        },
+        {
+          "wallMs": 4658,
+          "exited": true,
+          "checked": true,
+          "notChecked": false,
+          "statsDelta": 1,
+          "analysisMs": 1839.0
+        },
+        {
+          "wallMs": 4522,
+          "exited": true,
+          "checked": true,
+          "notChecked": false,
+          "statsDelta": 1,
+          "analysisMs": 1707.0
+        },
+        {
+          "wallMs": 4746,
+          "exited": true,
+          "checked": true,
+          "notChecked": false,
+          "statsDelta": 1,
+          "analysisMs": 1852.0
+        },
+        {
+          "wallMs": 4769,
+          "exited": true,
+          "checked": true,
+          "notChecked": false,
+          "statsDelta": 1,
+          "analysisMs": 1809.0
+        },
+        {
+          "wallMs": 4655,
+          "exited": true,
+          "checked": true,
+          "notChecked": false,
+          "statsDelta": 1,
+          "analysisMs": 1820.0
+        },
+        {
+          "wallMs": 4808,
+          "exited": true,
+          "checked": true,
+          "notChecked": false,
+          "statsDelta": 1,
+          "analysisMs": 1770.0
+        },
+        {
+          "wallMs": 4734,
+          "exited": true,
+          "checked": true,
+          "notChecked": false,
+          "statsDelta": 1,
+          "analysisMs": 1808.0
+        },
+        {
+          "wallMs": 4737,
+          "exited": true,
+          "checked": true,
+          "notChecked": false,
+          "statsDelta": 1,
+          "analysisMs": 1788.0
+        },
+        {
+          "wallMs": 4615,
+          "exited": true,
+          "checked": true,
+          "notChecked": false,
+          "statsDelta": 1,
+          "analysisMs": 1804.0
+        },
+        {
+          "wallMs": 4585,
+          "exited": true,
+          "checked": true,
+          "notChecked": false,
+          "statsDelta": 1,
+          "analysisMs": 1793.0
+        },
+        {
+          "wallMs": 4788,
+          "exited": true,
+          "checked": true,
+          "notChecked": false,
+          "statsDelta": 1,
+          "analysisMs": 1804.0
+        }
+      ],
+      "endedAt": "2026-12-16T11:00:14.6352102-05:00"
+    },
+    {
+      "i": 3,
+      "converged": true,
+      "convergeAtEdit": 2,
+      "convergeMs": 16265,
+      "bringupHookWallMs": 1891,
+      "bringupPingMs": 2727,
+      "attempts": 15,
+      "unchecked": 1,
+      "statsLines": 14,
+      "daemonsLaunched": 1,
+      "autoRelaunches": 0,
+      "clientUnreachable": 0,
+      "clientConnectFail": 0,
+      "daemonSettledTrue": 14,
+      "daemonNotSettle": 1,
+      "cpuMedianBefore": 1.0,
+      "keptWall": [
+        5794.0,
+        4756.0,
+        4749.0,
+        4787.0,
+        4704.0,
+        4767.0,
+        4744.0,
+        4866.0,
+        4748.0,
+        4693.0,
+        4905.0,
+        4712.0,
+        4713.0,
+        4719.0
+      ],
+      "keptTotal": [
+        4998.0,
+        4094.0,
+        4137.0,
+        4158.0,
+        4108.0,
+        4140.0,
+        4145.0,
+        4237.0,
+        4143.0,
+        4078.0,
+        4277.0,
+        4091.0,
+        4089.0,
+        4101.0
+      ],
+      "keptAnalysis": [
+        1880.0,
+        1780.0,
+        1869.0,
+        1876.0,
+        1847.0,
+        1812.0,
+        1737.0,
+        1785.0,
+        1759.0,
+        1833.0,
+        1834.0,
+        1781.0,
+        1774.0,
+        1835.0
+      ],
+      "keptCodeAction": [
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0
+      ],
+      "sid": "m4b-rel6-3",
+      "startedAt": "2026-12-16T11:00:17.2100530-05:00",
+      "editDetail": [
+        {
+          "wallMs": 7712,
+          "exited": true,
+          "checked": false,
+          "notChecked": true,
+          "statsDelta": 0,
+          "analysisMs": 0.0
+        },
+        {
+          "wallMs": 5794,
+          "exited": true,
+          "checked": true,
+          "notChecked": false,
+          "statsDelta": 1,
+          "analysisMs": 1880.0
+        },
+        {
+          "wallMs": 4756,
+          "exited": true,
+          "checked": true,
+          "notChecked": false,
+          "statsDelta": 1,
+          "analysisMs": 1780.0
+        },
+        {
+          "wallMs": 4749,
+          "exited": true,
+          "checked": true,
+          "notChecked": false,
+          "statsDelta": 1,
+          "analysisMs": 1869.0
+        },
+        {
+          "wallMs": 4787,
+          "exited": true,
+          "checked": true,
+          "notChecked": false,
+          "statsDelta": 1,
+          "analysisMs": 1876.0
+        },
+        {
+          "wallMs": 4704,
+          "exited": true,
+          "checked": true,
+          "notChecked": false,
+          "statsDelta": 1,
+          "analysisMs": 1847.0
+        },
+        {
+          "wallMs": 4767,
+          "exited": true,
+          "checked": true,
+          "notChecked": false,
+          "statsDelta": 1,
+          "analysisMs": 1812.0
+        },
+        {
+          "wallMs": 4744,
+          "exited": true,
+          "checked": true,
+          "notChecked": false,
+          "statsDelta": 1,
+          "analysisMs": 1737.0
+        },
+        {
+          "wallMs": 4866,
+          "exited": true,
+          "checked": true,
+          "notChecked": false,
+          "statsDelta": 1,
+          "analysisMs": 1785.0
+        },
+        {
+          "wallMs": 4748,
+          "exited": true,
+          "checked": true,
+          "notChecked": false,
+          "statsDelta": 1,
+          "analysisMs": 1759.0
+        },
+        {
+          "wallMs": 4693,
+          "exited": true,
+          "checked": true,
+          "notChecked": false,
+          "statsDelta": 1,
+          "analysisMs": 1833.0
+        },
+        {
+          "wallMs": 4905,
+          "exited": true,
+          "checked": true,
+          "notChecked": false,
+          "statsDelta": 1,
+          "analysisMs": 1834.0
+        },
+        {
+          "wallMs": 4712,
+          "exited": true,
+          "checked": true,
+          "notChecked": false,
+          "statsDelta": 1,
+          "analysisMs": 1781.0
+        },
+        {
+          "wallMs": 4713,
+          "exited": true,
+          "checked": true,
+          "notChecked": false,
+          "statsDelta": 1,
+          "analysisMs": 1774.0
+        },
+        {
+          "wallMs": 4719,
+          "exited": true,
+          "checked": true,
+          "notChecked": false,
+          "statsDelta": 1,
+          "analysisMs": 1835.0
+        }
+      ],
+      "endedAt": "2026-12-16T11:01:37.8214065-05:00"
+    },
+    {
+      "i": 4,
+      "converged": true,
+      "convergeAtEdit": 2,
+      "convergeMs": 16822,
+      "bringupHookWallMs": 1937,
+      "bringupPingMs": 2760,
+      "attempts": 15,
+      "unchecked": 1,
+      "statsLines": 14,
+      "daemonsLaunched": 1,
+      "autoRelaunches": 0,
+      "clientUnreachable": 0,
+      "clientConnectFail": 0,
+      "daemonSettledTrue": 14,
+      "daemonNotSettle": 1,
+      "cpuMedianBefore": 8.0,
+      "keptWall": [
+        5746.0,
+        4729.0,
+        4811.0,
+        4781.0,
+        4731.0,
+        4799.0,
+        4837.0,
+        4674.0,
+        4756.0,
+        4659.0,
+        4838.0,
+        4914.0,
+        4944.0,
+        4715.0
+      ],
+      "keptTotal": [
+        4954.0,
+        4036.0,
+        4156.0,
+        4163.0,
+        4127.0,
+        4174.0,
+        4224.0,
+        4045.0,
+        4151.0,
+        4040.0,
+        4208.0,
+        4296.0,
+        4306.0,
+        4071.0
+      ],
+      "keptAnalysis": [
+        1941.0,
+        1792.0,
+        1838.0,
+        1763.0,
+        1801.0,
+        1769.0,
+        1749.0,
+        1786.0,
+        1830.0,
+        1844.0,
+        1885.0,
+        1837.0,
+        1886.0,
+        1848.0
+      ],
+      "keptCodeAction": [
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0
+      ],
+      "sid": "m4b-rel6-4",
+      "startedAt": "2026-12-16T11:01:40.3531406-05:00",
+      "editDetail": [
+        {
+          "wallMs": 8288,
+          "exited": true,
+          "checked": false,
+          "notChecked": true,
+          "statsDelta": 0,
+          "analysisMs": 0.0
+        },
+        {
+          "wallMs": 5746,
+          "exited": true,
+          "checked": true,
+          "notChecked": false,
+          "statsDelta": 1,
+          "analysisMs": 1941.0
+        },
+        {
+          "wallMs": 4729,
+          "exited": true,
+          "checked": true,
+          "notChecked": false,
+          "statsDelta": 1,
+          "analysisMs": 1792.0
+        },
+        {
+          "wallMs": 4811,
+          "exited": true,
+          "checked": true,
+          "notChecked": false,
+          "statsDelta": 1,
+          "analysisMs": 1838.0
+        },
+        {
+          "wallMs": 4781,
+          "exited": true,
+          "checked": true,
+          "notChecked": false,
+          "statsDelta": 1,
+          "analysisMs": 1763.0
+        },
+        {
+          "wallMs": 4731,
+          "exited": true,
+          "checked": true,
+          "notChecked": false,
+          "statsDelta": 1,
+          "analysisMs": 1801.0
+        },
+        {
+          "wallMs": 4799,
+          "exited": true,
+          "checked": true,
+          "notChecked": false,
+          "statsDelta": 1,
+          "analysisMs": 1769.0
+        },
+        {
+          "wallMs": 4837,
+          "exited": true,
+          "checked": true,
+          "notChecked": false,
+          "statsDelta": 1,
+          "analysisMs": 1749.0
+        },
+        {
+          "wallMs": 4674,
+          "exited": true,
+          "checked": true,
+          "notChecked": false,
+          "statsDelta": 1,
+          "analysisMs": 1786.0
+        },
+        {
+          "wallMs": 4756,
+          "exited": true,
+          "checked": true,
+          "notChecked": false,
+          "statsDelta": 1,
+          "analysisMs": 1830.0
+        },
+        {
+          "wallMs": 4659,
+          "exited": true,
+          "checked": true,
+          "notChecked": false,
+          "statsDelta": 1,
+          "analysisMs": 1844.0
+        },
+        {
+          "wallMs": 4838,
+          "exited": true,
+          "checked": true,
+          "notChecked": false,
+          "statsDelta": 1,
+          "analysisMs": 1885.0
+        },
+        {
+          "wallMs": 4914,
+          "exited": true,
+          "checked": true,
+          "notChecked": false,
+          "statsDelta": 1,
+          "analysisMs": 1837.0
+        },
+        {
+          "wallMs": 4944,
+          "exited": true,
+          "checked": true,
+          "notChecked": false,
+          "statsDelta": 1,
+          "analysisMs": 1886.0
+        },
+        {
+          "wallMs": 4715,
+          "exited": true,
+          "checked": true,
+          "notChecked": false,
+          "statsDelta": 1,
+          "analysisMs": 1848.0
+        }
+      ],
+      "endedAt": "2026-12-16T11:03:01.9028184-05:00"
+    },
+    {
+      "i": 5,
+      "converged": true,
+      "convergeAtEdit": 2,
+      "convergeMs": 16464,
+      "bringupHookWallMs": 1860,
+      "bringupPingMs": 2692,
+      "attempts": 15,
+      "unchecked": 1,
+      "statsLines": 14,
+      "daemonsLaunched": 1,
+      "autoRelaunches": 0,
+      "clientUnreachable": 0,
+      "clientConnectFail": 0,
+      "daemonSettledTrue": 14,
+      "daemonNotSettle": 1,
+      "cpuMedianBefore": 9.0,
+      "keptWall": [
+        5699.0,
+        4666.0,
+        4927.0,
+        4657.0,
+        4858.0,
+        4815.0,
+        4851.0,
+        4762.0,
+        5053.0,
+        5414.0,
+        4932.0,
+        4744.0,
+        4810.0,
+        4714.0
+      ],
+      "keptTotal": [
+        4932.0,
+        3990.0,
+        4286.0,
+        4038.0,
+        4227.0,
+        4188.0,
+        4205.0,
+        4124.0,
+        4400.0,
+        4636.0,
+        4258.0,
+        4126.0,
+        4193.0,
+        4055.0
+      ],
+      "keptAnalysis": [
+        1868.0,
+        1751.0,
+        1804.0,
+        1787.0,
+        1766.0,
+        1761.0,
+        1813.0,
+        1803.0,
+        1975.0,
+        1794.0,
+        1856.0,
+        1812.0,
+        1916.0,
+        1785.0
+      ],
+      "keptCodeAction": [
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0
+      ],
+      "sid": "m4b-rel6-5",
+      "startedAt": "2026-12-16T11:03:04.4615494-05:00",
+      "editDetail": [
+        {
+          "wallMs": 8040,
+          "exited": true,
+          "checked": false,
+          "notChecked": true,
+          "statsDelta": 0,
+          "analysisMs": 0.0
+        },
+        {
+          "wallMs": 5699,
+          "exited": true,
+          "checked": true,
+          "notChecked": false,
+          "statsDelta": 1,
+          "analysisMs": 1868.0
+        },
+        {
+          "wallMs": 4666,
+          "exited": true,
+          "checked": true,
+          "notChecked": false,
+          "statsDelta": 1,
+          "analysisMs": 1751.0
+        },
+        {
+          "wallMs": 4927,
+          "exited": true,
+          "checked": true,
+          "notChecked": false,
+          "statsDelta": 1,
+          "analysisMs": 1804.0
+        },
+        {
+          "wallMs": 4657,
+          "exited": true,
+          "checked": true,
+          "notChecked": false,
+          "statsDelta": 1,
+          "analysisMs": 1787.0
+        },
+        {
+          "wallMs": 4858,
+          "exited": true,
+          "checked": true,
+          "notChecked": false,
+          "statsDelta": 1,
+          "analysisMs": 1766.0
+        },
+        {
+          "wallMs": 4815,
+          "exited": true,
+          "checked": true,
+          "notChecked": false,
+          "statsDelta": 1,
+          "analysisMs": 1761.0
+        },
+        {
+          "wallMs": 4851,
+          "exited": true,
+          "checked": true,
+          "notChecked": false,
+          "statsDelta": 1,
+          "analysisMs": 1813.0
+        },
+        {
+          "wallMs": 4762,
+          "exited": true,
+          "checked": true,
+          "notChecked": false,
+          "statsDelta": 1,
+          "analysisMs": 1803.0
+        },
+        {
+          "wallMs": 5053,
+          "exited": true,
+          "checked": true,
+          "notChecked": false,
+          "statsDelta": 1,
+          "analysisMs": 1975.0
+        },
+        {
+          "wallMs": 5414,
+          "exited": true,
+          "checked": true,
+          "notChecked": false,
+          "statsDelta": 1,
+          "analysisMs": 1794.0
+        },
+        {
+          "wallMs": 4932,
+          "exited": true,
+          "checked": true,
+          "notChecked": false,
+          "statsDelta": 1,
+          "analysisMs": 1856.0
+        },
+        {
+          "wallMs": 4744,
+          "exited": true,
+          "checked": true,
+          "notChecked": false,
+          "statsDelta": 1,
+          "analysisMs": 1812.0
+        },
+        {
+          "wallMs": 4810,
+          "exited": true,
+          "checked": true,
+          "notChecked": false,
+          "statsDelta": 1,
+          "analysisMs": 1916.0
+        },
+        {
+          "wallMs": 4714,
+          "exited": true,
+          "checked": true,
+          "notChecked": false,
+          "statsDelta": 1,
+          "analysisMs": 1785.0
+        }
+      ],
+      "endedAt": "2026-12-16T11:04:26.5229438-05:00"
+    }
+  ],
+  "daemons_per_session": {
+    "metric": "daemons_launched_per_session",
+    "n": 5,
+    "median": 1.0,
+    "p95": 1.0,
+    "min": 1.0,
+    "max": 1.0,
+    "spread": 0.0
+  },
+  "relaunch_per_session": {
+    "metric": "auto_relaunches_per_session",
+    "n": 5,
+    "median": 0.0,
+    "p95": 0.0,
+    "min": 0.0,
+    "max": 0.0,
+    "spread": 0.0
+  },
+  "m4_conditional_summaries": [
+    {
+      "metric": "end_to_end_wall_ms",
+      "n": 70,
+      "median": 4782.5,
+      "p95": 5422.0,
+      "min": 4522.0,
+      "max": 5794.0,
+      "spread": 1272.0
+    },
+    {
+      "metric": "client_totalMs",
+      "n": 70,
+      "median": 4141.5,
+      "p95": 4757.0,
+      "min": 3904.0,
+      "max": 4998.0,
+      "spread": 1094.0
+    },
+    {
+      "metric": "daemon_analysisMs",
+      "n": 70,
+      "median": 1810.5,
+      "p95": 1916.0,
+      "min": 1707.0,
+      "max": 1975.0,
+      "spread": 268.0
+    },
+    {
+      "metric": "daemon_codeActionMs",
+      "n": 0,
+      "median": null,
+      "p95": null,
+      "min": null,
+      "max": null,
+      "spread": null
+    }
+  ],
+  "load_before": {
+    "cpu_samples": [
+      0.0,
+      1.0,
+      0.0,
+      1.0,
+      4.0
+    ],
+    "cpu_median": 1.0,
+    "processes": 284
+  },
+  "load_after": {
+    "cpu_samples": [
+      7.0,
+      13.0,
+      11.0,
+      8.0,
+      11.0
+    ],
+    "cpu_median": 11.0,
+    "processes": 286
+  },
+  "head_before": {
+    "tree": "rel6-freeze",
+    "commit": "51724d7e652f0c525bd7c898fb97b7d837b21d8c",
+    "staged_client_sha256": "236997e43564d7d55a57c2ee0c7790175ec06773d0c531affe79579b9dba840f",
+    "staged_daemon_sha256": "fecbf0e0ef2d5ebef56119e447414f49696515682cc4bcdf574beec3a7913b15",
+    "at": "2026-12-16T10:57:28.0434064-05:00"
+  },
+  "head_after": {
+    "tree": "rel6-freeze",
+    "commit": "51724d7e652f0c525bd7c898fb97b7d837b21d8c",
+    "staged_client_sha256": "236997e43564d7d55a57c2ee0c7790175ec06773d0c531affe79579b9dba840f",
+    "staged_daemon_sha256": "fecbf0e0ef2d5ebef56119e447414f49696515682cc4bcdf574beec3a7913b15",
+    "at": "2026-12-16T11:04:28.9402742-05:00"
+  }
+}

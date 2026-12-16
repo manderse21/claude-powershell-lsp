@@ -1,0 +1,358 @@
+{
+    "release":  "powershell-lsp v1.36.0",
+    "c":  "51724d7e652f0c525bd7c898fb97b7d837b21d8c",
+    "measured_from":  "2026-12-16T11:06:14.8533268-05:00",
+    "measured_to":  "2026-12-16T11:39:07.5973823-05:00",
+    "rulings":  [
+                    "T3: measure at freeze, disclose (Mike Andersen, 2026-12-07)",
+                    "Freeze main at C; T3 judged on the PowerShell 7 host, Windows PowerShell 5.1 disclosed; evidence written by hub dispatch REL6E (Mike Andersen, 2026-12-16)"
+                ],
+    "host":  {
+                 "os":  "Microsoft Windows 11 Pro 10.0.26300",
+                 "cpu":  "AMD Ryzen AI 7 PRO 350 w/ Radeon 860M           ",
+                 "ram_gib":  31.1,
+                 "last_boot":  "2026-12-16T10:02:37.5000000-05:00",
+                 "uptime_hours_at_start":  1.1,
+                 "powershell_7":  "7.6.11",
+                 "windows_powershell":  "5.1.26100.10248",
+                 "pses_pin":  "v4.6.0",
+                 "pssa_pin":  "1.25.0",
+                 "live_markers":  [
+                                      "pses-v4.6.0.ok",
+                                      ".pssa-1.25.0.ok"
+                                  ]
+             },
+    "t3_of_record":  {
+                         "source":  "results/t3-quiet-rerun.json (PowerShell 7 daemon host, as ratified)",
+                         "verdict":  "FAIL",
+                         "standing":  "MISSED",
+                         "sessions":  15,
+                         "sessions_over_one":  1,
+                         "max_unchecked":  2.0,
+                         "quiescence_compliant":  true,
+                         "rendered_by":  "t3-render-result.ps1 from the run\u0027s raw outputs (t3-quiet-rerun.ps1 crashed after measuring; known defect, see harness-provenance.json)"
+                     },
+    "t3_second_sample":  "run-quant m2 and m4b (results/m2.json, m4b.json) are a second 15-session PowerShell 7 sample on the same quiet host; slo-regression.json judges T3 on it. Both are disclosed; the verdict of record is t3-quiet-rerun, as at v1.33.0.",
+    "t3_ps51_disclosure":  {
+                               "role":  "DISCLOSURE ONLY (ruling 2026-12-16): T3 is judged on the PowerShell 7 host as ratified; this is the same 15-session measurement under Windows PowerShell 5.1",
+                               "host":  "powershell.exe 5.1.26100.10248",
+                               "total_sessions":  15,
+                               "sessions_over_one":  10,
+                               "max_unchecked_per_session":  2,
+                               "per_session":  [
+                                                   {
+                                                       "fixture":  "small",
+                                                       "i":  1,
+                                                       "unchecked":  2
+                                                   },
+                                                   {
+                                                       "fixture":  "small",
+                                                       "i":  2,
+                                                       "unchecked":  2
+                                                   },
+                                                   {
+                                                       "fixture":  "small",
+                                                       "i":  3,
+                                                       "unchecked":  2
+                                                   },
+                                                   {
+                                                       "fixture":  "small",
+                                                       "i":  4,
+                                                       "unchecked":  2
+                                                   },
+                                                   {
+                                                       "fixture":  "small",
+                                                       "i":  5,
+                                                       "unchecked":  2
+                                                   },
+                                                   {
+                                                       "fixture":  "small",
+                                                       "i":  6,
+                                                       "unchecked":  2
+                                                   },
+                                                   {
+                                                       "fixture":  "small",
+                                                       "i":  7,
+                                                       "unchecked":  2
+                                                   },
+                                                   {
+                                                       "fixture":  "small",
+                                                       "i":  8,
+                                                       "unchecked":  2
+                                                   },
+                                                   {
+                                                       "fixture":  "small",
+                                                       "i":  9,
+                                                       "unchecked":  2
+                                                   },
+                                                   {
+                                                       "fixture":  "small",
+                                                       "i":  10,
+                                                       "unchecked":  2
+                                                   },
+                                                   {
+                                                       "fixture":  "large",
+                                                       "i":  1,
+                                                       "unchecked":  1
+                                                   },
+                                                   {
+                                                       "fixture":  "large",
+                                                       "i":  2,
+                                                       "unchecked":  1
+                                                   },
+                                                   {
+                                                       "fixture":  "large",
+                                                       "i":  3,
+                                                       "unchecked":  1
+                                                   },
+                                                   {
+                                                       "fixture":  "large",
+                                                       "i":  4,
+                                                       "unchecked":  1
+                                                   },
+                                                   {
+                                                       "fixture":  "large",
+                                                       "i":  5,
+                                                       "unchecked":  1
+                                                   }
+                                               ],
+                               "verdict_if_it_were_judged":  "FAIL"
+                           },
+    "slo_table":  [
+                      {
+                          "id":  "T1",
+                          "verdict":  "PASS",
+                          "measured":  "100% of 220 warm edits within 5000 ms; worst observed round trip 2118 ms"
+                      },
+                      {
+                          "id":  "T2",
+                          "verdict":  "PASS",
+                          "measured":  "worst per-edit wall 6708 ms across all warm blocks; 1 s aspiration met = False"
+                      },
+                      {
+                          "id":  "T3",
+                          "verdict":  "PASS",
+                          "measured":  "max 1 per session; 0 of 15 sessions returned more than one"
+                      },
+                      {
+                          "id":  "T4",
+                          "verdict":  "PASS",
+                          "measured":  "p100 runtime file (485868 bytes) converged in 5 of 5 sessions, cap 15"
+                      },
+                      {
+                          "id":  "T5",
+                          "verdict":  "PASS",
+                          "measured":  "median 336.1 MB, peak 344.7 MB"
+                      },
+                      {
+                          "id":  "T6",
+                          "verdict":  "PASS",
+                          "measured":  "wall Q1-\u003eQ4 -1%, analysisMs Q1-\u003eQ4 -0.3%, daemon+PSES WS drift 11.7 MB over 120 edits / 299.9 s, 0 excluded"
+                      }
+                  ],
+    "security_gate_verdict":  "PASS",
+    "gates":  [
+                  "worktree HEAD confirmed at C: 51724d7e652f0c525bd7c898fb97b7d837b21d8c",
+                  "",
+                  "=== corpus :: corpus recompute (0-of-N known-good, N-of-N known-bad, expected-rule coverage) ===",
+                  "passed=256 failed=0 skipped=0",
+                  "  -\u003e passed=256 failed=0 skipped=0 in 323.2s",
+                  "",
+                  "=== release :: release workflow + SBOM + provenance CONFIGURATION ===",
+                  "Gate 4 harness: bash=C:\\Program Files\\Git\\bin\\bash.exe jq= skip=no jq on PATH; Gate 4 pipes through jq itself, so it cannot run without it (the container image has none)",
+                  "published-parity guard -- tree=1.18.1 (C:\\Users\\mande\\AppData\\Local\\Temp\\e29f775c-2738-4bb0-ae66-59d6467d916c\\plugin-1.18.1.json)  published=1.18.1 (manifest C:\\Users\\mande\\AppData\\Local\\Temp\\e29f775c-2738-4bb0-ae66-59d6467d916c\\plugin-1.18.1.json)",
+                  "OK: published (1.18.1) is in parity with or ahead of tree (1.18.1) -- no divergence.",
+                  "published-parity guard -- tree=1.18.1 (C:\\Users\\mande\\AppData\\Local\\Temp\\e29f775c-2738-4bb0-ae66-59d6467d916c\\plugin-1.18.1.json)  published=1.19.0 (manifest C:\\Users\\mande\\AppData\\Local\\Temp\\e29f775c-2738-4bb0-ae66-59d6467d916c\\plugin-1.19.0.json)",
+                  "OK: published (1.19.0) is in parity with or ahead of tree (1.18.1) -- no divergence.",
+                  "published-parity guard -- tree=1.18.1 (C:\\Users\\mande\\AppData\\Local\\Temp\\e29f775c-2738-4bb0-ae66-59d6467d916c\\plugin-1.18.1.json)  published=1.3.0 (manifest C:\\Users\\mande\\AppData\\Local\\Temp\\e29f775c-2738-4bb0-ae66-59d6467d916c\\plugin-1.3.0.json)",
+                  "published-parity guard -- tree=1.18.1 (C:\\Users\\mande\\AppData\\Local\\Temp\\e29f775c-2738-4bb0-ae66-59d6467d916c\\plugin-1.18.1.json)  published=1.18.1 (explicit (1.18.1))",
+                  "OK: published (1.18.1) is in parity with or ahead of tree (1.18.1) -- no divergence.",
+                  "published-parity guard -- tree=1.18.1 (C:\\Users\\mande\\AppData\\Local\\Temp\\e29f775c-2738-4bb0-ae66-59d6467d916c\\plugin-1.18.1.json)  published=1.3.0 (explicit (1.3.0))",
+                  "published-parity guard -- tree=1.36.0 (C:\\Users\\mande\\projects\\work\\nortam\\claude-powershell-lsp\\worktrees\\rel6-freeze\\.claude-plugin\\plugin.json)  published=1.36.0 (manifest C:\\Users\\mande\\projects\\work\\nortam\\claude-powershell-lsp\\worktrees\\rel6-freeze\\.claude-plugin\\plugin.json)",
+                  "OK: published (1.36.0) is in parity with or ahead of tree (1.36.0) -- no divergence.",
+                  "passed=73 failed=0 skipped=13",
+                  "  -\u003e passed=73 failed=0 skipped=13 in 13s",
+                  "",
+                  "=== signplugin :: signing (Authenticode org-signing path) ===",
+                  "passed=13 failed=0 skipped=2",
+                  "  -\u003e passed=13 failed=0 skipped=2 in 13.9s",
+                  "",
+                  "=== pinning :: supply chain: GitHub Actions pinned by 40-char SHA ===",
+                  "  [external] .github/workflows/attest-evidence.yml:55  uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1",
+                  "  [external] .github/workflows/attest-evidence.yml:150  uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2",
+                  "  [external] .github/workflows/powershell-lsp-ci.yml:49  uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1",
+                  "  [external] .github/workflows/powershell-lsp-ci.yml:65  uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0",
+                  "  [external] .github/workflows/powershell-lsp-ci.yml:130  uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2",
+                  "  [external] .github/workflows/powershell-lsp-ci.yml:138  uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2",
+                  "  [external] .github/workflows/powershell-lsp-ci.yml:146  uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2",
+                  "  [external] .github/workflows/powershell-lsp-ci.yml:161  uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2",
+                  "  [external] .github/workflows/powershell-lsp-ci.yml:205  uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1",
+                  "  [external] .github/workflows/powershell-lsp-ci.yml:281  uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2",
+                  "  [external] .github/workflows/powershell-lsp-ci.yml:289  uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2",
+                  "  [external] .github/workflows/powershell-lsp-ci.yml:334  uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1",
+                  "  [external] .github/workflows/powershell-lsp-ci.yml:337  uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v5.0.0",
+                  "  [external] .github/workflows/powershell-lsp-ci.yml:368  uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2",
+                  "  [external] .github/workflows/powershell-lsp-code-scanning.yml:60  uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1",
+                  "  [external] .github/workflows/powershell-lsp-code-scanning.yml:71  uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0",
+                  "  [external] .github/workflows/powershell-lsp-code-scanning.yml:133  uses: github/codeql-action/upload-sarif@915412ff23e8b7659517e607487dbeae018f2934 # v4.39.5",
+                  "  [external] .github/workflows/powershell-lsp-code-scanning.yml:140  uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2",
+                  "  [external] .github/workflows/powershell-lsp-release.yml:80  uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1",
+                  "  [external] .github/workflows/powershell-lsp-release.yml:473  uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2",
+                  "  [external] .github/workflows/powershell-lsp-scorecard.yml:63  uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1",
+                  "  [external] .github/workflows/powershell-lsp-scorecard.yml:68  uses: ossf/scorecard-action@23f22cd43608bae7a1f1fa2603d7314dee9538a5 # v2.6.0",
+                  "  [external] .github/workflows/powershell-lsp-scorecard.yml:76  uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2",
+                  "  [external] .github/workflows/powershell-lsp-scorecard.yml:83  uses: github/codeql-action/upload-sarif@915412ff23e8b7659517e607487dbeae018f2934 # v4.39.5",
+                  "passed=16 failed=0 skipped=0",
+                  "  -\u003e passed=16 failed=0 skipped=0 in 2.8s",
+                  "",
+                  "=== airgap :: offline / air-gapped bootstrap CONTRACT suite (PR #176) ===",
+                  "passed=45 failed=0 skipped=0",
+                  "  -\u003e passed=45 failed=0 skipped=0 in 3.7s",
+                  "",
+                  "PASS  corpus  256 passed / 0 failed",
+                  "PASS  release  73 passed / 0 failed",
+                  "PASS  signplugin  13 passed / 0 failed",
+                  "PASS  pinning  16 passed / 0 failed",
+                  "PASS  airgap  45 passed / 0 failed",
+                  "REPO GATES: ALL PASS",
+                  {
+                      "gate":  "repo gates (corpus + trust/signing/provenance config suites)",
+                      "script":  "repo-gates.ps1",
+                      "exit":  0,
+                      "seconds":  357.2
+                  },
+                  "=== LICENSE / continuity gate at 51724d7e652f (version 1.36.0) ===",
+                  "  PASS LICENSE is the Apache-2.0 text  [chars=11358]",
+                  "  PASS plugin.json license == Apache-2.0  [license=Apache-2.0]",
+                  "  PASS plugin.json version is stamped  [version=1.36.0]",
+                  "  PASS NOTICE names Apache-2.0",
+                  "  PASS README.md: no moving-edge relicense deixis  [next-release=False current-release=False]",
+                  "  PASS CONTINUITY.md: no moving-edge relicense deixis  [next-release=False current-release=False]",
+                  "  PASS TRUST.md: no moving-edge relicense deixis  [next-release=False current-release=False]",
+                  "  PASS docs/CONTINUITY.md: no moving-edge relicense deixis  [next-release=False current-release=False]",
+                  "  PASS README.md: names the Apache-2.0 start version and the fixed GPL band  [names-v1.32.0=True names-band=True]",
+                  "  PASS CONTINUITY.md: names the Apache-2.0 start version and the fixed GPL band  [names-v1.32.0=True names-band=True]",
+                  "  PASS TRUST.md: names the Apache-2.0 start version and the fixed GPL band  [names-v1.32.0=True names-band=True]",
+                  "  PASS docs/CONTINUITY.md: names the Apache-2.0 start version and the fixed GPL band  [names-v1.32.0=True names-band=True]",
+                  "  PASS CHANGELOG states the relicense takes effect at this release",
+                  "",
+                  "LICENSE / CONTINUITY GATE: PASS",
+                  {
+                      "gate":  "LICENSE is Apache-2.0 and CONTINUITY matches",
+                      "script":  "license-gate.ps1",
+                      "exit":  0,
+                      "seconds":  1.0
+                  },
+                  "--- step 1: build the airgap bundle with release/New-AirgapBundle.ps1 ---",
+                  "verified PowerShellEditorServices-v4.6.0.zip against the PowerShellEditorServices pin (v4.6.0)",
+                  "verified PSScriptAnalyzer-1.25.0.nupkg against the PSScriptAnalyzer pin (1.25.0)",
+                  "wrote C:\\Users\\mande\\AppData\\Local\\Temp\\psl-273\\airgap\\powershell-lsp-airgap.zip",
+                  "bundle staged: MANIFEST.txt, PowerShellEditorServices-v4.6.0.zip, PSScriptAnalyzer-1.25.0.nupkg",
+                  "--- step 2: RED control (network blocked, no bundle configured) ---",
+                  "RED control: pses_installed=False wall=26547ms",
+                  "RED stderr: ",
+                  "--- step 3: GREEN (network blocked, bundle configured) ---",
+                  "GREEN: pses_installed=True pses_layer=bundle pssa_installed=True pssa_layer=bundle wall=5564ms",
+                  "",
+                  "AIRGAP GATE: PASS (red_control_valid=True green_bootstrapped=True layers_bundle=True)",
+                  {
+                      "gate":  "offline / air-gapped bootstrap",
+                      "script":  "airgap-gate.ps1",
+                      "exit":  0,
+                      "seconds":  43.3
+                  },
+                  "--- step 1: clean install via the real SessionStart hook, cold data root ---",
+                  "install: exit=0 wall=13700ms pses=True pssa=True",
+                  "--- step 2: corroborate the analyzer with a known-bad specimen ---",
+                  "specimen: PSUseApprovedVerbs surfaced=True after 3 edit(s)",
+                  "--- step 3: doctor walkthrough ---",
+                  "doctor: exit=0 PASS lines=14 UNKNOWN lines=3 FAIL lines=2",
+                  "",
+                  "CLEAN-INSTALL + DOCTOR GATE: PASS",
+                  {
+                      "gate":  "clean install + doctor",
+                      "script":  "cleaninstall-doctor-gate.ps1",
+                      "exit":  0,
+                      "seconds":  24.3
+                  }
+              ],
+    "freeze_quiescence":  {
+                              "bar":  "CPU median \u003c= 35%, agent (claude/node/codex) processes 0, sampled every 5 s across the whole freeze",
+                              "samples":  0,
+                              "cpu_median":  null,
+                              "cpu_p95_nearest_rank":  null,
+                              "agent_procs_max":  null,
+                              "total_procs_min":  null,
+                              "total_procs_max":  null,
+                              "COMPLIANT":  false
+                          },
+    "steps":  [
+                  {
+                      "step":  "A2. render T3 from the run\u0027s raw outputs (t3-render-result.ps1; never measures)",
+                      "exit":  0,
+                      "seconds":  0.6,
+                      "at":  "2026-12-16T11:06:22.7047390-05:00"
+                  },
+                  {
+                      "step":  "B1. stage C (stage-c.ps1)",
+                      "exit":  0,
+                      "seconds":  1.3,
+                      "at":  "2026-12-16T11:06:24.0772894-05:00"
+                  },
+                  {
+                      "step":  "B2. quantitative suite (run-quant.ps1: m1, m2, m35, m4b)",
+                      "exit":  0,
+                      "seconds":  955.4,
+                      "at":  "2026-12-16T11:22:19.4660512-05:00"
+                  },
+                  {
+                      "step":  "C. slo-report",
+                      "exit":  0,
+                      "seconds":  0,
+                      "at":  "2026-12-16T11:22:20.0771426-05:00"
+                  },
+                  {
+                      "step":  "D. security gate (security-gate.ps1)",
+                      "exit":  0,
+                      "seconds":  10.1,
+                      "at":  "2026-12-16T11:22:30.2144199-05:00"
+                  },
+                  {
+                      "step":  "E1. stage C for the 5.1 arm",
+                      "exit":  0,
+                      "seconds":  1.3,
+                      "at":  "2026-12-16T11:22:31.5591447-05:00"
+                  },
+                  {
+                      "step":  "E2. equality proof before (5.1 arm)",
+                      "exit":  0,
+                      "seconds":  0.9,
+                      "at":  "2026-12-16T11:22:32.4218530-05:00"
+                  },
+                  {
+                      "step":  "E3. block m2 under Windows PowerShell 5.1 (-HostExe powershell)",
+                      "exit":  0,
+                      "seconds":  118.4,
+                      "at":  "2026-12-16T11:24:30.8522466-05:00"
+                  },
+                  {
+                      "step":  "E3. block m4b under Windows PowerShell 5.1 (-HostExe powershell)",
+                      "exit":  0,
+                      "seconds":  446.9,
+                      "at":  "2026-12-16T11:31:57.7801183-05:00"
+                  },
+                  {
+                      "step":  "E4. equality proof after (5.1 arm)",
+                      "exit":  0,
+                      "seconds":  0.9,
+                      "at":  "2026-12-16T11:31:58.6457088-05:00"
+                  },
+                  {
+                      "step":  "F. release gates (run-gates.ps1)",
+                      "exit":  0,
+                      "seconds":  428.6,
+                      "at":  "2026-12-16T11:39:07.3088556-05:00"
+                  }
+              ],
+    "next":  "REL6E (documents-only hub dispatch): copy this bundle into evidence/v1.36.0 with a README, add the Standing at v1.36.0 block to SLO-BASELINES.md, and state T3 MET or MISSED in the 1.36.0 CHANGELOG summary; then verify-cprime on its merge."
+}

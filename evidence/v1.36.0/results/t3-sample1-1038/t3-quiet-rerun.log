@@ -1,0 +1,59 @@
+
+==================================================================
+ T3 QUIET-HOST RE-RUN -- powershell-lsp v1.36.0 at C = 51724d7
+==================================================================
+started: 2026-12-16T10:38:29.0551583-05:00
+worktree HEAD    : 51724d7e652f0c525bd7c898fb97b7d837b21d8c  (the evidence branch tip -- expected)
+C is an ancestor : yes  -- staging will `git archive 51724d7e652f`
+
+--- quiescence pre-flight (60s) ---
+    bar: CPU median <= 35%, agent/node processes <= 0
+    basis: the v1.32.0 run that RATIFIED T1-T6 measured 13-32% CPU with ~385 processes.
+
+    CPU median            : 9%
+    CPU max               : 25%
+    agent/node procs (max): 0
+    total processes       : 293
+    QUIESCENCE GATE: MET.
+load sampler started (pid 26448), sampling every 5s for the whole run
+
+--- staging C into an isolated scratch plugin cache ---
+    staging commit 51724d7e652f0c525bd7c898fb97b7d837b21d8c
+    data root markers: pses-v4.6.0.ok
+    pssa marker: .pssa-1.25.0.ok
+    staged files under root: 647
+    CLAUDE_PLUGIN_ROOT = C:\Users\mande\AppData\Local\Temp\psl-t3\root
+    CLAUDE_PLUGIN_DATA = C:\Users\mande\AppData\Local\Temp\psl-t3\data
+
+--- equality proof: the measured build IS C (before) ---
+    [before-t3] tracked_at_C=647 tracked_observed=647 missing=0 differing=0 ignored_byproducts=0 unexplained_extra=0 data_inside_root=False manifest_sha256=787602c214e93d0d8c749140023be60b5e8dadac886858694f897e9d2a8ebe82 EQUAL=True
+    PASS: staged CLAUDE_PLUGIN_ROOT tracked tree is byte-identical to 51724d7e652f0c525bd7c898fb97b7d837b21d8c
+
+=========== BLOCK m2 : M2 cold start -- 10 sessions, small fixture (~4-6 min) ===========
+      M2 session 1/10: segA=4909 cold=12115 edits=3 unchecked=2
+      M2 session 2/10: segA=3370 cold=8613 edits=2 unchecked=1
+      M2 session 3/10: segA=3248 cold=8990 edits=2 unchecked=1
+      M2 session 4/10: segA=3322 cold=8346 edits=2 unchecked=1
+      M2 session 5/10: segA=3059 cold=8050 edits=2 unchecked=1
+      M2 session 6/10: segA=3055 cold=8179 edits=2 unchecked=1
+      M2 session 7/10: segA=3048 cold=8081 edits=2 unchecked=1
+      M2 session 8/10: segA=2971 cold=8053 edits=2 unchecked=1
+      M2 session 9/10: segA=3081 cold=8239 edits=2 unchecked=1
+      M2 session 10/10: segA=3132 cold=8223 edits=2 unchecked=1
+    wrote C:\Users\mande\AppData\Local\Temp\psl-t3\out\m2.json
+    BLOCK m2 DONE
+    block m2 exit=0 elapsed=116.6s
+
+=========== BLOCK m4b : M4b large-file convergence -- 5 sessions, p100 file (~10-15 min) ===========
+      M4b session 1/5: converged=True atEdit=2 ms=17587 unchecked=1/15 daemons=1 relaunch=0
+      M4b session 2/5: converged=True atEdit=2 ms=16815 unchecked=1/15 daemons=1 relaunch=0
+      M4b session 3/5: converged=True atEdit=2 ms=17574 unchecked=1/15 daemons=1 relaunch=0
+      M4b session 4/5: converged=True atEdit=2 ms=17858 unchecked=1/15 daemons=1 relaunch=0
+      M4b session 5/5: converged=True atEdit=2 ms=17473 unchecked=1/15 daemons=1 relaunch=0
+    wrote C:\Users\mande\AppData\Local\Temp\psl-t3\out\m4b.json
+    BLOCK m4b DONE
+    block m4b exit=0 elapsed=471.1s
+
+--- equality proof: the measured build WAS STILL C (after) ---
+    [after-t3] tracked_at_C=647 tracked_observed=647 missing=0 differing=0 ignored_byproducts=0 unexplained_extra=0 data_inside_root=False manifest_sha256=787602c214e93d0d8c749140023be60b5e8dadac886858694f897e9d2a8ebe82 EQUAL=True
+    PASS: staged CLAUDE_PLUGIN_ROOT tracked tree is byte-identical to 51724d7e652f0c525bd7c898fb97b7d837b21d8c

@@ -1,0 +1,274 @@
+{
+    "note":  "The v1.36.0 freeze harness: the v1.33.0 freeze harness as committed at C, plus dispatch 000323\u0027s measure-t3.ps1 as measure.ps1. Only literal identifiers were changed, each with an expected count; nothing that decides how an edit is answered, classified or summarised was edited.",
+    "c":  "51724d7e652f0c525bd7c898fb97b7d837b21d8c",
+    "files":  [
+                  {
+                      "file":  "stage-c.ps1",
+                      "source":  {
+                                     "repository":  "claude-powershell-lsp",
+                                     "ref":  "51724d7e652f0c525bd7c898fb97b7d837b21d8c",
+                                     "path":  "evidence/v1.33.0/harness/stage-c.ps1",
+                                     "blob":  "45d0d49a9de0a8d050d32837c22fb010d77fe8ae"
+                                 },
+                      "sha256_source":  "e8a656b9ff72bb8f7f7b11f74cfbeb0abf5a5d9001b3dacedc9d8f6fc85018e1",
+                      "sha256_as_run":  "1344ca8210df4760e7131e725dfddbb7c58ea96c6c6e82054135a2f39b53c267",
+                      "replacements":  [
+                                           {
+                                               "old":  "6ab2d24bf254787520ad9449c4e6c17f74ee708d",
+                                               "new":  "51724d7e652f0c525bd7c898fb97b7d837b21d8c",
+                                               "count":  1
+                                           },
+                                           {
+                                               "old":  "C:\\Users\\mande\\projects\\work\\nortam\\claude-powershell-lsp\\worktrees\\s000273-freeze",
+                                               "new":  "C:\\Users\\mande\\projects\\work\\nortam\\claude-powershell-lsp\\worktrees\\rel6-freeze",
+                                               "count":  1
+                                           }
+                                       ]
+                  },
+                  {
+                      "file":  "prove-equals-c.ps1",
+                      "source":  {
+                                     "repository":  "claude-powershell-lsp",
+                                     "ref":  "51724d7e652f0c525bd7c898fb97b7d837b21d8c",
+                                     "path":  "evidence/v1.33.0/harness/prove-equals-c.ps1",
+                                     "blob":  "6a0b7eb0ea8574814201484f41ea415a8bfc196a"
+                                 },
+                      "sha256_source":  "2ce17e625c25a4ce15e9019de8f49e976624fc1d8c9bf61455ec95f8a07fa01b",
+                      "sha256_as_run":  "16744c869efdc72356d6560bd8a67c626464de83687790433755a17edb8714e8",
+                      "replacements":  [
+                                           {
+                                               "old":  "6ab2d24bf254787520ad9449c4e6c17f74ee708d",
+                                               "new":  "51724d7e652f0c525bd7c898fb97b7d837b21d8c",
+                                               "count":  1
+                                           },
+                                           {
+                                               "old":  "C:\\Users\\mande\\projects\\work\\nortam\\claude-powershell-lsp\\worktrees\\s000273-freeze",
+                                               "new":  "C:\\Users\\mande\\projects\\work\\nortam\\claude-powershell-lsp\\worktrees\\rel6-freeze",
+                                               "count":  1
+                                           }
+                                       ]
+                  },
+                  {
+                      "file":  "run-quant.ps1",
+                      "source":  {
+                                     "repository":  "claude-powershell-lsp",
+                                     "ref":  "51724d7e652f0c525bd7c898fb97b7d837b21d8c",
+                                     "path":  "evidence/v1.33.0/harness/run-quant.ps1",
+                                     "blob":  "ca67392711e4834503dc2290f799da72d97e09cc"
+                                 },
+                      "sha256_source":  "3c5e87d13ac35a96a216526d7d11cc59553848053329011831c4082740d151b3",
+                      "sha256_as_run":  "3c5e87d13ac35a96a216526d7d11cc59553848053329011831c4082740d151b3",
+                      "replacements":  [
+
+                                       ]
+                  },
+                  {
+                      "file":  "run-gates.ps1",
+                      "source":  {
+                                     "repository":  "claude-powershell-lsp",
+                                     "ref":  "51724d7e652f0c525bd7c898fb97b7d837b21d8c",
+                                     "path":  "evidence/v1.33.0/harness/run-gates.ps1",
+                                     "blob":  "2c361f57e0625de0718ae50260cc2ed019ec4900"
+                                 },
+                      "sha256_source":  "c7a667cd73c561886fe4f5ba35cb9a67d8ebee6010d464f4db0e4ca6e1218767",
+                      "sha256_as_run":  "c7a667cd73c561886fe4f5ba35cb9a67d8ebee6010d464f4db0e4ca6e1218767",
+                      "replacements":  [
+
+                                       ]
+                  },
+                  {
+                      "file":  "t3-quiet-rerun.ps1",
+                      "source":  {
+                                     "repository":  "claude-powershell-lsp",
+                                     "ref":  "51724d7e652f0c525bd7c898fb97b7d837b21d8c",
+                                     "path":  "evidence/v1.33.0/harness/t3-quiet-rerun.ps1",
+                                     "blob":  "17e1705eaab366fb6ba3756dd24fd964396b87ac"
+                                 },
+                      "sha256_source":  "1377d91851567f95229feb6f3ab31f49b184cb3856973836ca50001aaacbd73a",
+                      "sha256_as_run":  "23abd17989b3ddb53e75177456e26276ead51da080b795f9650f8e38a17c97c7",
+                      "replacements":  [
+                                           {
+                                               "old":  "C:\\Users\\mande\\projects\\work\\nortam\\claude-powershell-lsp\\worktrees\\s000273-freeze",
+                                               "new":  "C:\\Users\\mande\\projects\\work\\nortam\\claude-powershell-lsp\\worktrees\\rel6-freeze",
+                                               "count":  1
+                                           },
+                                           {
+                                               "old":  "6ab2d24bf254787520ad9449c4e6c17f74ee708d",
+                                               "new":  "51724d7e652f0c525bd7c898fb97b7d837b21d8c",
+                                               "count":  1
+                                           },
+                                           {
+                                               "old":  "version = \u00271.33.0\u0027",
+                                               "new":  "version = \u00271.36.0\u0027",
+                                               "count":  1
+                                           },
+                                           {
+                                               "old":  " T3 QUIET-HOST RE-RUN -- powershell-lsp v1.33.0 at C = 6ab2d24",
+                                               "new":  " T3 QUIET-HOST RE-RUN -- powershell-lsp v1.36.0 at C = 51724d7",
+                                               "count":  1
+                                           },
+                                           {
+                                               "old":  "evidence/v1.33.0",
+                                               "new":  "evidence/v1.36.0",
+                                               "count":  3
+                                           },
+                                           {
+                                               "old":  "evidence(v1.33.0)",
+                                               "new":  "evidence(v1.36.0)",
+                                               "count":  1
+                                           }
+                                       ]
+                  },
+                  {
+                      "file":  "slo-report.ps1",
+                      "source":  {
+                                     "repository":  "claude-powershell-lsp",
+                                     "ref":  "51724d7e652f0c525bd7c898fb97b7d837b21d8c",
+                                     "path":  "evidence/v1.33.0/harness/slo-report.ps1",
+                                     "blob":  "fa3d02da11e36115d148fa84ec03ecd71a8dc61c"
+                                 },
+                      "sha256_source":  "12c5910b836649b391574666b768ca6eef2bc7cc056a893aef4aa327b11315a4",
+                      "sha256_as_run":  "20361b7930ac5d3744ea630c68ec0d177db894806361c2664bdff26955b1d973",
+                      "replacements":  [
+                                           {
+                                               "old":  "6ab2d24bf254787520ad9449c4e6c17f74ee708d",
+                                               "new":  "51724d7e652f0c525bd7c898fb97b7d837b21d8c",
+                                               "count":  1
+                                           },
+                                           {
+                                               "old":  "version = \u00271.33.0\u0027",
+                                               "new":  "version = \u00271.36.0\u0027",
+                                               "count":  1
+                                           }
+                                       ]
+                  },
+                  {
+                      "file":  "security-gate.ps1",
+                      "source":  {
+                                     "repository":  "claude-powershell-lsp",
+                                     "ref":  "51724d7e652f0c525bd7c898fb97b7d837b21d8c",
+                                     "path":  "evidence/v1.33.0/harness/security-gate.ps1",
+                                     "blob":  "e0fba7fed7901802a1c246f9b470a09d9ba7c025"
+                                 },
+                      "sha256_source":  "d79184baa0083f507e31418f2af0e076097221eceb71fffefbcee51a327bf141",
+                      "sha256_as_run":  "4a54c144cfa3df8c4bd484020032944eb7ce9cb6038c9cf93ec4b60a0622f05e",
+                      "replacements":  [
+                                           {
+                                               "old":  "6ab2d24bf254787520ad9449c4e6c17f74ee708d",
+                                               "new":  "51724d7e652f0c525bd7c898fb97b7d837b21d8c",
+                                               "count":  1
+                                           }
+                                       ]
+                  },
+                  {
+                      "file":  "license-gate.ps1",
+                      "source":  {
+                                     "repository":  "claude-powershell-lsp",
+                                     "ref":  "51724d7e652f0c525bd7c898fb97b7d837b21d8c",
+                                     "path":  "evidence/v1.33.0/harness/license-gate.ps1",
+                                     "blob":  "cd9cb5e9c8a012b595b8b85c3725036782728208"
+                                 },
+                      "sha256_source":  "308a5270790b6baed27869a16c2348525584f89935e817a374ab0582853f19ad",
+                      "sha256_as_run":  "c45abedac96f3bc14432a001cbfe65d0db5cdd84c6454ea0f693434438aff2ce",
+                      "replacements":  [
+                                           {
+                                               "old":  "6ab2d24bf254787520ad9449c4e6c17f74ee708d",
+                                               "new":  "51724d7e652f0c525bd7c898fb97b7d837b21d8c",
+                                               "count":  1
+                                           }
+                                       ]
+                  },
+                  {
+                      "file":  "repo-gates.ps1",
+                      "source":  {
+                                     "repository":  "claude-powershell-lsp",
+                                     "ref":  "51724d7e652f0c525bd7c898fb97b7d837b21d8c",
+                                     "path":  "evidence/v1.33.0/harness/repo-gates.ps1",
+                                     "blob":  "8c26c8a4810026d12703fa148fa172cecb969219"
+                                 },
+                      "sha256_source":  "462ba5251bb5890d56269d6dbeb5137c35e7c0419729a00c15bfb7ab58f72aa1",
+                      "sha256_as_run":  "f475eba02d33ef6e5368fe425ba2353207dfa06a3c8ef7303de84b13ced09835",
+                      "replacements":  [
+                                           {
+                                               "old":  "C:\\Users\\mande\\projects\\work\\nortam\\claude-powershell-lsp\\worktrees\\s000273-freeze",
+                                               "new":  "C:\\Users\\mande\\projects\\work\\nortam\\claude-powershell-lsp\\worktrees\\rel6-freeze",
+                                               "count":  1
+                                           },
+                                           {
+                                               "old":  "6ab2d24bf254787520ad9449c4e6c17f74ee708d",
+                                               "new":  "51724d7e652f0c525bd7c898fb97b7d837b21d8c",
+                                               "count":  1
+                                           }
+                                       ]
+                  },
+                  {
+                      "file":  "airgap-gate.ps1",
+                      "source":  {
+                                     "repository":  "claude-powershell-lsp",
+                                     "ref":  "51724d7e652f0c525bd7c898fb97b7d837b21d8c",
+                                     "path":  "evidence/v1.33.0/harness/airgap-gate.ps1",
+                                     "blob":  "313adfb97f9d4d32c93c28c85eb5b19f9e4d3a65"
+                                 },
+                      "sha256_source":  "efac4d196f5a03fb6b39b88d976f8a30e6058678935feda45eb1627ba8429881",
+                      "sha256_as_run":  "30353bd83ecd09801a65f39b5f230705857569d5a4b4536eeb9f8a5a98550088",
+                      "replacements":  [
+                                           {
+                                               "old":  "6ab2d24bf254787520ad9449c4e6c17f74ee708d",
+                                               "new":  "51724d7e652f0c525bd7c898fb97b7d837b21d8c",
+                                               "count":  1
+                                           }
+                                       ]
+                  },
+                  {
+                      "file":  "cleaninstall-doctor-gate.ps1",
+                      "source":  {
+                                     "repository":  "claude-powershell-lsp",
+                                     "ref":  "51724d7e652f0c525bd7c898fb97b7d837b21d8c",
+                                     "path":  "evidence/v1.33.0/harness/cleaninstall-doctor-gate.ps1",
+                                     "blob":  "63e1636b9089e6afd27807808d538096c9ce327a"
+                                 },
+                      "sha256_source":  "589a33d83ff666b8677aae51a710bd56edaaa2aa5c96564fa08ca6d64dff0632",
+                      "sha256_as_run":  "4989e0162d03c1b51d02345624414036ce787701101d2694838270562a0f0981",
+                      "replacements":  [
+                                           {
+                                               "old":  "6ab2d24bf254787520ad9449c4e6c17f74ee708d",
+                                               "new":  "51724d7e652f0c525bd7c898fb97b7d837b21d8c",
+                                               "count":  1
+                                           }
+                                       ]
+                  },
+                  {
+                      "file":  "measure.ps1",
+                      "source":  {
+                                     "repository":  "strategic-dispatch (hub)",
+                                     "ref":  "origin/main 68c56570b9513ee601828e53689bfaba7e6d73e2",
+                                     "path":  "projects/powershell-lsp/outbox/000323-artifacts/probes/measure-t3.ps1",
+                                     "blob":  "7d63fee24fcbff6940bf7cce24e4d4eacf64ebb9"
+                                 },
+                      "sha256_source":  "3962079b30b41ee79ca66f42e35b7fc7dfeb250f1abdc88063a6f2da47949556",
+                      "sha256_as_run":  "de451445cbf0ef5614e15f702ee13c7050b08a0798a53e82627d05fac677fcc9",
+                      "replacements":  [
+                                           {
+                                               "old":  "[string] $Commit = \u0027\u0027,",
+                                               "new":  "[string] $Commit = \u002751724d7e652f0c525bd7c898fb97b7d837b21d8c\u0027,",
+                                               "count":  1
+                                           },
+                                           {
+                                               "old":  "[string] $Tree = \u0027\u0027,",
+                                               "new":  "[string] $Tree = \u0027rel6-freeze\u0027,",
+                                               "count":  1
+                                           },
+                                           {
+                                               "old":  "[string] $RunTag = \u0027267\u0027,",
+                                               "new":  "[string] $RunTag = \u0027rel6\u0027,",
+                                               "count":  1
+                                           },
+                                           {
+                                               "old":  "commit = \u00276ab2d24bf254787520ad9449c4e6c17f74ee708d\u0027",
+                                               "new":  "commit = $Commit",
+                                               "count":  2
+                                           }
+                                       ]
+                  }
+              ]
+}

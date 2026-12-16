@@ -1,0 +1,170 @@
+{
+  "gate": "T3 quiet-host re-run -- the compliant measurement the freeze deferred",
+  "commit": "51724d7e652f0c525bd7c898fb97b7d837b21d8c",
+  "version": "1.36.0",
+  "rendered_at": "2026-12-16T11:06:22.5619907-05:00",
+  "rendered_from": "the completed run's RAW outputs; NOT re-measured (a second run would be a different sample)",
+  "run_window": {
+    "first_sample": "2026-12-16T10:55:31.8126190-05:00",
+    "last_sample": "2026-12-16T11:04:28.8919247-05:00",
+    "span_minutes": 9.0
+  },
+  "blocks_rerun": [
+    "m2",
+    "m4b"
+  ],
+  "blocks_not_rerun": {
+    "m1": "warm per-edit latency -- produces no per-session unchecked count, cannot move T3",
+    "m35": "one 120-edit session -- not a per-session sample, cannot move T3"
+  },
+  "quiescence": {
+    "bar_cpu_median_pct": 35,
+    "bar_agent_procs": 0,
+    "bar_basis": "the v1.32.0 run that RATIFIED T1-T6 measured 13-32% CPU median with ~385 processes",
+    "samples": 102,
+    "sampled_continuously_every_5s": true,
+    "cpu_median": 17.5,
+    "cpu_p95_nearest_rank": 29.0,
+    "cpu_max": 52.0,
+    "samples_over_bar": 2,
+    "agent_procs_max": 0.0,
+    "total_procs_min": 283.0,
+    "total_procs_max": 305.0,
+    "block_boundary_load": {
+      "m2_before": 4.0,
+      "m2_after": 11.0,
+      "m4b_before": 1.0,
+      "m4b_after": 11.0
+    },
+    "excursion_note": "The bar is a MEDIAN bar because the ratification figures are block-boundary medians. Spikes are expected and reported, not hidden: the daemon and PSES doing the work ARE load. The evidence of a QUIET HOST is ZERO competing agent processes and a total process count in the ratification run's range.",
+    "COMPLIANT": true
+  },
+  "equality_proofs": [
+    {
+      "label": "before-t3",
+      "equal": true,
+      "tracked": 647,
+      "digest": "787602c214e93d0d8c749140023be60b5e8dadac886858694f897e9d2a8ebe82"
+    },
+    {
+      "label": "after-t3",
+      "equal": true,
+      "tracked": 647,
+      "digest": "787602c214e93d0d8c749140023be60b5e8dadac886858694f897e9d2a8ebe82"
+    }
+  ],
+  "tracked_tree_digest": "787602c214e93d0d8c749140023be60b5e8dadac886858694f897e9d2a8ebe82",
+  "t3": {
+    "target": "At most ONE edit per session returns \"NOT checked\", and only during cold start",
+    "target_source": "docs/roadmap-ii/SLO-BASELINES.md section 9 (ratified by Mike 2026-08-21; the file is a frozen regression bar)",
+    "total_sessions": 15,
+    "max_unchecked_per_session": 2.0,
+    "sessions_over_one": 1,
+    "offending_sessions": [
+      {
+        "fixture": "small",
+        "i": 5,
+        "unchecked": 2
+      }
+    ],
+    "cold_start_clause_holds": true,
+    "per_session": [
+      {
+        "fixture": "small",
+        "i": 1,
+        "unchecked": 1
+      },
+      {
+        "fixture": "small",
+        "i": 2,
+        "unchecked": 1
+      },
+      {
+        "fixture": "small",
+        "i": 3,
+        "unchecked": 1
+      },
+      {
+        "fixture": "small",
+        "i": 4,
+        "unchecked": 1
+      },
+      {
+        "fixture": "small",
+        "i": 5,
+        "unchecked": 2
+      },
+      {
+        "fixture": "small",
+        "i": 6,
+        "unchecked": 1
+      },
+      {
+        "fixture": "small",
+        "i": 7,
+        "unchecked": 1
+      },
+      {
+        "fixture": "small",
+        "i": 8,
+        "unchecked": 1
+      },
+      {
+        "fixture": "small",
+        "i": 9,
+        "unchecked": 1
+      },
+      {
+        "fixture": "small",
+        "i": 10,
+        "unchecked": 1
+      },
+      {
+        "fixture": "large",
+        "i": 1,
+        "unchecked": 1
+      },
+      {
+        "fixture": "large",
+        "i": 2,
+        "unchecked": 1
+      },
+      {
+        "fixture": "large",
+        "i": 3,
+        "unchecked": 1
+      },
+      {
+        "fixture": "large",
+        "i": 4,
+        "unchecked": 1
+      },
+      {
+        "fixture": "large",
+        "i": 5,
+        "unchecked": 1
+      }
+    ],
+    "verdict": "FAIL",
+    "how_to_read_a_miss": "SLO-BASELINES section 9: T3 was ratified with SPREAD ZERO, so its evidence is categorical rather than statistical -- \"a T3 or T4 miss is therefore a BEHAVIOURAL regression and should be read as one, not as measurement noise.\""
+  },
+  "comparison_to_the_v1_33_0_loaded_freeze_run": {
+    "loaded_cpu_median_by_block": "84-95%",
+    "loaded_total_processes": "619-677",
+    "loaded_sessions_over_one": 6,
+    "compliant_cpu_median": 17.5,
+    "compliant_total_processes": "283-305",
+    "compliant_sessions_over_one": 1,
+    "reading": "The loaded_* figures are the v1.33.0 freeze's loaded first reading at 6ab2d24; the compliant_* figures are this v1.36.0 run at C. Kept for comparison only: T3 at v1.36.0 is judged on this run alone."
+  },
+  "also_observed": {
+    "note": "same blocks, recorded because they came free -- NOT a re-litigation of the frozen bar",
+    "t4_convergence": {
+      "converged": 5,
+      "sessions": 5,
+      "fixture_bytes": 485868,
+      "attempt_cap": 15,
+      "verdict": "PASS"
+    }
+  }
+}

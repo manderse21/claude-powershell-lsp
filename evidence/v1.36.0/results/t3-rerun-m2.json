@@ -1,0 +1,412 @@
+{
+  "block": "M2 cold start to first-analysis-ready",
+  "commit": "51724d7e652f0c525bd7c898fb97b7d837b21d8c",
+  "tree": "rel6-freeze",
+  "host": "pwsh 7.6.11",
+  "attempted": 10,
+  "converged": 10,
+  "summaries": [
+    {
+      "metric": "sessionstart_hook_wall_ms",
+      "n": 10,
+      "median": 2133.5,
+      "p95": 2365.0,
+      "min": 1870.0,
+      "max": 2365.0,
+      "spread": 495.0
+    },
+    {
+      "metric": "segment_A_pipe_answers_ping_ms",
+      "n": 10,
+      "median": 3141.0,
+      "p95": 3413.0,
+      "min": 2694.0,
+      "max": 3413.0,
+      "spread": 719.0
+    },
+    {
+      "metric": "cold_start_to_first_settled_ms",
+      "n": 10,
+      "median": 8259.0,
+      "p95": 8996.0,
+      "min": 7544.0,
+      "max": 8996.0,
+      "spread": 1452.0
+    },
+    {
+      "metric": "edits_until_first_settled",
+      "n": 10,
+      "median": 2.0,
+      "p95": 3.0,
+      "min": 2.0,
+      "max": 3.0,
+      "spread": 1.0
+    },
+    {
+      "metric": "edits_returned_not_checked",
+      "n": 10,
+      "median": 1.0,
+      "p95": 2.0,
+      "min": 1.0,
+      "max": 2.0,
+      "spread": 1.0
+    }
+  ],
+  "sessions": [
+    {
+      "i": 1,
+      "hookWallMs": 2108,
+      "segAMs": 3114,
+      "coldMs": 8044,
+      "edits": 2,
+      "unchecked": 1,
+      "sid": "m2-rel6-1",
+      "startedAt": "2026-12-16T10:55:36.5745556-05:00",
+      "endedAt": "2026-12-16T10:55:46.9007353-05:00",
+      "editDetail": [
+        {
+          "n": 1,
+          "wallMs": 1095,
+          "exited": true,
+          "checked": false,
+          "notChecked": true,
+          "statsDelta": 1,
+          "analysisMs": 0.0
+        },
+        {
+          "n": 2,
+          "wallMs": 3786,
+          "exited": true,
+          "checked": true,
+          "notChecked": false,
+          "statsDelta": 1,
+          "analysisMs": 1405.0
+        }
+      ]
+    },
+    {
+      "i": 2,
+      "hookWallMs": 1915,
+      "segAMs": 2742,
+      "coldMs": 7544,
+      "edits": 2,
+      "unchecked": 1,
+      "sid": "m2-rel6-2",
+      "startedAt": "2026-12-16T10:55:46.9739599-05:00",
+      "endedAt": "2026-12-16T10:55:56.7142830-05:00",
+      "editDetail": [
+        {
+          "n": 1,
+          "wallMs": 1051,
+          "exited": true,
+          "checked": false,
+          "notChecked": true,
+          "statsDelta": 1,
+          "analysisMs": 0.0
+        },
+        {
+          "n": 2,
+          "wallMs": 3734,
+          "exited": true,
+          "checked": true,
+          "notChecked": false,
+          "statsDelta": 1,
+          "analysisMs": 1414.0
+        }
+      ]
+    },
+    {
+      "i": 3,
+      "hookWallMs": 1916,
+      "segAMs": 2767,
+      "coldMs": 7732,
+      "edits": 2,
+      "unchecked": 1,
+      "sid": "m2-rel6-3",
+      "startedAt": "2026-12-16T10:55:56.7794280-05:00",
+      "endedAt": "2026-12-16T10:56:06.8355051-05:00",
+      "editDetail": [
+        {
+          "n": 1,
+          "wallMs": 1061,
+          "exited": true,
+          "checked": false,
+          "notChecked": true,
+          "statsDelta": 1,
+          "analysisMs": 0.0
+        },
+        {
+          "n": 2,
+          "wallMs": 3896,
+          "exited": true,
+          "checked": true,
+          "notChecked": false,
+          "statsDelta": 1,
+          "analysisMs": 1427.0
+        }
+      ]
+    },
+    {
+      "i": 4,
+      "hookWallMs": 2365,
+      "segAMs": 3413,
+      "coldMs": 8729,
+      "edits": 2,
+      "unchecked": 1,
+      "sid": "m2-rel6-4",
+      "startedAt": "2026-12-16T10:56:06.9247771-05:00",
+      "endedAt": "2026-12-16T10:56:18.0335772-05:00",
+      "editDetail": [
+        {
+          "n": 1,
+          "wallMs": 1335,
+          "exited": true,
+          "checked": false,
+          "notChecked": true,
+          "statsDelta": 1,
+          "analysisMs": 0.0
+        },
+        {
+          "n": 2,
+          "wallMs": 3972,
+          "exited": true,
+          "checked": true,
+          "notChecked": false,
+          "statsDelta": 1,
+          "analysisMs": 1428.0
+        }
+      ]
+    },
+    {
+      "i": 5,
+      "hookWallMs": 2301,
+      "segAMs": 3309,
+      "coldMs": 8996,
+      "edits": 3,
+      "unchecked": 2,
+      "sid": "m2-rel6-5",
+      "startedAt": "2026-12-16T10:56:18.1122546-05:00",
+      "endedAt": "2026-12-16T10:56:29.4249846-05:00",
+      "editDetail": [
+        {
+          "n": 1,
+          "wallMs": 1248,
+          "exited": true,
+          "checked": false,
+          "notChecked": true,
+          "statsDelta": 1,
+          "analysisMs": 0.0
+        },
+        {
+          "n": 2,
+          "wallMs": 1161,
+          "exited": true,
+          "checked": false,
+          "notChecked": true,
+          "statsDelta": 1,
+          "analysisMs": 0.0
+        },
+        {
+          "n": 3,
+          "wallMs": 3266,
+          "exited": true,
+          "checked": true,
+          "notChecked": false,
+          "statsDelta": 1,
+          "analysisMs": 1434.0
+        }
+      ]
+    },
+    {
+      "i": 6,
+      "hookWallMs": 2159,
+      "segAMs": 3168,
+      "coldMs": 8676,
+      "edits": 2,
+      "unchecked": 1,
+      "sid": "m2-rel6-6",
+      "startedAt": "2026-12-16T10:56:29.4977728-05:00",
+      "endedAt": "2026-12-16T10:56:40.4686075-05:00",
+      "editDetail": [
+        {
+          "n": 1,
+          "wallMs": 1276,
+          "exited": true,
+          "checked": false,
+          "notChecked": true,
+          "statsDelta": 1,
+          "analysisMs": 0.0
+        },
+        {
+          "n": 2,
+          "wallMs": 4224,
+          "exited": true,
+          "checked": true,
+          "notChecked": false,
+          "statsDelta": 1,
+          "analysisMs": 1412.0
+        }
+      ]
+    },
+    {
+      "i": 7,
+      "hookWallMs": 2099,
+      "segAMs": 3054,
+      "coldMs": 8157,
+      "edits": 2,
+      "unchecked": 1,
+      "sid": "m2-rel6-7",
+      "startedAt": "2026-12-16T10:56:40.5383720-05:00",
+      "endedAt": "2026-12-16T10:56:50.9835121-05:00",
+      "editDetail": [
+        {
+          "n": 1,
+          "wallMs": 1258,
+          "exited": true,
+          "checked": false,
+          "notChecked": true,
+          "statsDelta": 1,
+          "analysisMs": 0.0
+        },
+        {
+          "n": 2,
+          "wallMs": 3819,
+          "exited": true,
+          "checked": true,
+          "notChecked": false,
+          "statsDelta": 1,
+          "analysisMs": 1404.0
+        }
+      ]
+    },
+    {
+      "i": 8,
+      "hookWallMs": 2190,
+      "segAMs": 3174,
+      "coldMs": 8361,
+      "edits": 2,
+      "unchecked": 1,
+      "sid": "m2-rel6-8",
+      "startedAt": "2026-12-16T10:56:51.0559461-05:00",
+      "endedAt": "2026-12-16T10:57:01.7632032-05:00",
+      "editDetail": [
+        {
+          "n": 1,
+          "wallMs": 1255,
+          "exited": true,
+          "checked": false,
+          "notChecked": true,
+          "statsDelta": 1,
+          "analysisMs": 0.0
+        },
+        {
+          "n": 2,
+          "wallMs": 3924,
+          "exited": true,
+          "checked": true,
+          "notChecked": false,
+          "statsDelta": 1,
+          "analysisMs": 1404.0
+        }
+      ]
+    },
+    {
+      "i": 9,
+      "hookWallMs": 2281,
+      "segAMs": 3277,
+      "coldMs": 8448,
+      "edits": 2,
+      "unchecked": 1,
+      "sid": "m2-rel6-9",
+      "startedAt": "2026-12-16T10:57:01.8375915-05:00",
+      "endedAt": "2026-12-16T10:57:12.6637714-05:00",
+      "editDetail": [
+        {
+          "n": 1,
+          "wallMs": 1298,
+          "exited": true,
+          "checked": false,
+          "notChecked": true,
+          "statsDelta": 1,
+          "analysisMs": 0.0
+        },
+        {
+          "n": 2,
+          "wallMs": 3867,
+          "exited": true,
+          "checked": true,
+          "notChecked": false,
+          "statsDelta": 1,
+          "analysisMs": 1419.0
+        }
+      ]
+    },
+    {
+      "i": 10,
+      "hookWallMs": 1870,
+      "segAMs": 2694,
+      "coldMs": 7570,
+      "edits": 2,
+      "unchecked": 1,
+      "sid": "m2-rel6-10",
+      "startedAt": "2026-12-16T10:57:12.7380393-05:00",
+      "endedAt": "2026-12-16T10:57:22.5194195-05:00",
+      "editDetail": [
+        {
+          "n": 1,
+          "wallMs": 1089,
+          "exited": true,
+          "checked": false,
+          "notChecked": true,
+          "statsDelta": 1,
+          "analysisMs": 0.0
+        },
+        {
+          "n": 2,
+          "wallMs": 3780,
+          "exited": true,
+          "checked": true,
+          "notChecked": false,
+          "statsDelta": 1,
+          "analysisMs": 1446.0
+        }
+      ]
+    }
+  ],
+  "load_before": {
+    "cpu_samples": [
+      4.0,
+      6.0,
+      3.0,
+      0.0,
+      5.0
+    ],
+    "cpu_median": 4.0,
+    "processes": 289
+  },
+  "load_after": {
+    "cpu_samples": [
+      11.0,
+      6.0,
+      12.0,
+      8.0,
+      11.0
+    ],
+    "cpu_median": 11.0,
+    "processes": 284
+  },
+  "head_before": {
+    "tree": "rel6-freeze",
+    "commit": "51724d7e652f0c525bd7c898fb97b7d837b21d8c",
+    "staged_client_sha256": "236997e43564d7d55a57c2ee0c7790175ec06773d0c531affe79579b9dba840f",
+    "staged_daemon_sha256": "fecbf0e0ef2d5ebef56119e447414f49696515682cc4bcdf574beec3a7913b15",
+    "at": "2026-12-16T10:55:36.4653160-05:00"
+  },
+  "head_after": {
+    "tree": "rel6-freeze",
+    "commit": "51724d7e652f0c525bd7c898fb97b7d837b21d8c",
+    "staged_client_sha256": "236997e43564d7d55a57c2ee0c7790175ec06773d0c531affe79579b9dba840f",
+    "staged_daemon_sha256": "fecbf0e0ef2d5ebef56119e447414f49696515682cc4bcdf574beec3a7913b15",
+    "at": "2026-12-16T10:57:25.0083264-05:00"
+  }
+}
