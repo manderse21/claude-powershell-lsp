@@ -20,10 +20,10 @@ restated. Nothing in this file is asserted from memory.
 > block of its own. This block re-derives the release record and nothing else: sections 1 to 14
 > below keep their own derivation dates and were not re-derived. Every figure in it was taken live
 > on 2026-12-17 (the evening of 2026-12-16, US Eastern) by the command named beside it -- between
-> 02:40Z and 02:53Z, and those a review asked for (C's record, the signer pin, v1.31.0, the printed
-> 437 output and the OEM default) between 03:52Z and 03:57Z; dispatch 000331's record gives each
-> command's time. The owner's release receipt was read for orientation, and no figure is copied
-> from it.
+> 02:40Z and 02:53Z, and those a review asked for (C's record, the signer pin, v1.31.0, the 437
+> output written to a pipe, the OEM default, the receipt's bytes) between 03:52Z and 04:15Z;
+> dispatch 000331's record gives each command's time. The owner's release receipt was read for
+> orientation, and no figure about the release is copied from it.
 >
 > **Tag.** `git ls-remote origin refs/tags/v1.36.0 'refs/tags/v1.36.0^{}'` returns the annotated
 > tag object `0d5e85fb9bf101fee6fd250bfb6b4f5ab39fbf37` and its peel
@@ -123,15 +123,16 @@ restated. Nothing in this file is asserted from memory.
 > receipt also shows. The sweep reads each body with `gh release view <tag> --json body -q .body`,
 > whose UTF-8 output PowerShell decodes with `[Console]::OutputEncoding`; at 437 each of the three
 > em dashes in v1.35.0's body becomes the three characters U+0393 U+00C7 U+00F6, while the
-> CHANGELOG side keeps them. Printed to a 437 console, the CHANGELOG side's em dashes come out as
-> `-` and the body's as the bytes E2 80 94, so the output reads like an ASCII-versus-typographic
-> divergence that neither text contains; 437 is the deriving host's OEM default (`OEMCP` in
-> `HKLM:\SYSTEM\CurrentControlSet\Control\Nls\CodePage`). The texts agree: what `gh api
-> repos/manderse21/claude-powershell-lsp/releases/tags/v1.35.0 --jq .body` prints is, byte for
-> byte, what `release/Get-ChangelogEntry.ps1 -Version 1.35.0 -OutFile` writes from `CHANGELOG.md`
-> -- the same bytes at v1.35.0 and at `a80b821` -- plus one newline, em dashes included; and
-> `git log -S` over `CHANGELOG.md` finds one commit that changed its em-dash count, `ecaa185`
-> (2026-09-10), which added these three before v1.35.0 was cut.
+> CHANGELOG side keeps them. Written to a pipe or a file at code page 437, the CHANGELOG side's em
+> dashes come out as `-` and the body's as the bytes E2 80 94 -- the owner's receipt holds `-`
+> against U+0393 U+00C7 U+00F6 there, that capture decoded at 437 once more -- so captured output
+> reads like an ASCII-versus-typographic divergence that neither text contains; 437 is the deriving
+> host's OEM default (`OEMCP` in `HKLM:\SYSTEM\CurrentControlSet\Control\Nls\CodePage`). The texts
+> agree: what `gh api repos/manderse21/claude-powershell-lsp/releases/tags/v1.35.0 --jq .body`
+> prints is, byte for byte, what `release/Get-ChangelogEntry.ps1 -Version 1.35.0 -OutFile` writes
+> from `CHANGELOG.md` -- the same bytes at v1.35.0 and at `a80b821` -- plus one newline, em dashes
+> included; and `git log -S` over `CHANGELOG.md` finds one commit that changed its em-dash count,
+> `ecaa185` (2026-09-10), which added these three before v1.35.0 was cut.
 >
 > **Tag signature: `gitsign verify-tag` passes, and the tag's transparency-log entry was checked.**
 > gitsign v0.16.1 is installed on the deriving host (outside its PATH). Run in a fresh normal clone
