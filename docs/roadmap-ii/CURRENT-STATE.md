@@ -112,12 +112,12 @@ restated. Nothing in this file is asserted from memory.
 > receipt also shows. The sweep reads each body with `gh release view <tag> --json body -q .body`,
 > whose UTF-8 output PowerShell decodes with `[Console]::OutputEncoding`; at 437 each of the three
 > em dashes in v1.35.0's body becomes the three characters U+0393 U+00C7 U+00F6, while the
-> CHANGELOG side keeps them. The texts agree: the v1.35.0 body read from the Releases API (`gh api
-> repos/manderse21/claude-powershell-lsp/releases/tags/v1.35.0 --jq .body`) is the 1.35.0 entry
-> `release/Get-ChangelogEntry.ps1 -Version 1.35.0` extracts from `CHANGELOG.md` -- the same bytes
-> at v1.35.0 and at `a80b821` -- plus one trailing newline, em dashes included; and `git log -S`
-> over `CHANGELOG.md` finds one commit that changed its em-dash count, `ecaa185` (2026-09-10),
-> which added these three before v1.35.0 was cut.
+> CHANGELOG side keeps them. The texts agree: what `gh api
+> repos/manderse21/claude-powershell-lsp/releases/tags/v1.35.0 --jq .body` prints is, byte for
+> byte, what `release/Get-ChangelogEntry.ps1 -Version 1.35.0 -OutFile` writes from `CHANGELOG.md`
+> -- the same bytes at v1.35.0 and at `a80b821` -- plus one newline, em dashes included; and
+> `git log -S` over `CHANGELOG.md` finds one commit that changed its em-dash count, `ecaa185`
+> (2026-09-10), which added these three before v1.35.0 was cut.
 >
 > **Tag signature: `gitsign verify-tag` passes, and the tag's transparency-log entry was checked.**
 > gitsign v0.16.1 is installed on the deriving host (outside its PATH). Run in a fresh normal clone
