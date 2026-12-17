@@ -12,6 +12,126 @@ restated. Nothing in this file is asserted from memory.
 **Derivation moment.** This document was first derived 2026-08-12 (dispatch 000221, R2-01) at
 `origin/main` = `7f34277`, plugin version `1.31.0`.
 
+> ### SUCCESSOR RE-DERIVATION: 2026-12-17, dispatch 000331, at v1.36.0
+>
+> **Lineage: 000221 (v1.31.0, `7f34277`) -> 000269 (v1.32.0, main `78ddcee`) -> 000276 (v1.33.0,
+> main `6a6a371`) -> 000284 (v1.34.0, main `69f2a4e4`) -> 000331 (v1.36.0, main `a80b821`).**
+> v1.35.0, published 2026-09-14T14:56:49Z (`gh release list --json tagName,publishedAt`), has no
+> block of its own. This block re-derives the release record and nothing else: sections 1 to 14
+> below keep their own derivation dates and were not re-derived. Every figure in it was taken live
+> between 02:40Z and 02:53Z on 2026-12-17 (the evening of 2026-12-16, US Eastern) by the command
+> named beside it; the owner's release receipt was read for orientation, and no figure is copied
+> from it.
+>
+> **Tag.** `git ls-remote origin refs/tags/v1.36.0 'refs/tags/v1.36.0^{}'` returns the annotated
+> tag object `0d5e85fb9bf101fee6fd250bfb6b4f5ab39fbf37` and its peel
+> `a80b821ac22e4d9a225921c274bfc3f20fcae68f` (`git cat-file -t v1.36.0` reads `tag`);
+> `git for-each-ref refs/tags/v1.36.0` gives tagger `github-actions[bot]`, tagger date
+> `2026-12-17T01:39:51Z` and subject `powershell-lsp v1.36.0`. The peeled commit is the merge of
+> PR #291: `git log -1 --format='%P %s'` gives the parents `51724d7` and `d8bb053` and the subject
+> `Merge pull request #291 from ...`. At derivation it was also `origin/main`'s tip --
+> `git rev-list --count 'v1.36.0^{}..origin/main'` read **0**, which stops being true when the
+> next change merges -- and `git merge-base --is-ancestor 'v1.36.0^{}' origin/main` exits 0, the
+> durable half.
+>
+> **The freeze measured C = `51724d7`; the tag is C' = `a80b821`; zero runtime paths changed.**
+> Derived again by git (verify-cprime): `git merge-base --is-ancestor 51724d7 a80b821` exits 0 and
+> `git rev-parse 'a80b821^1'` is `51724d7e652f0c525bd7c898fb97b7d837b21d8c`;
+> `git rev-list --count 51724d7..a80b821` is **9**; `git diff --name-status 51724d7 a80b821` lists
+> **78** paths, 73 added under `evidence/v1.36.0/` and 5 modified (`CHANGELOG.md`,
+> `docs/CHANGELOG-recent.md`, `docs/roadmap-ii/PROGRAM.md`, `docs/roadmap-ii/SLO-BASELINES.md`,
+> `tests/PowerShellLsp.DaemonPipeName.Tests.ps1`). `git diff --name-only 51724d7 a80b821 -- scripts
+> rulesets lib hooks commands release .claude-plugin` prints **nothing**, and comparing
+> `git ls-tree -r` at the two commits finds the 43 tracked paths under `scripts/` and `rulesets/`
+> and the 13 under `release/`, `hooks/`, `.claude-plugin/` and `commands/` with the same blob at
+> each. So the figures the freeze measured at C stand for the tagged tree: its runtime did not move.
+>
+> **Version and lockstep.** `.claude-plugin/plugin.json` read at the tag (`git show
+> 'v1.36.0^{}:.claude-plugin/plugin.json'`) has version **1.36.0** and license `Apache-2.0`;
+> `.claude-plugin/marketplace.json` at the tag has `.metadata.version` **1.36.0** (its plugin entry
+> carries no version of its own). Both files are the same blobs at `origin/main` (`git rev-parse`
+> gives `b3377f90` and `cc16b89b` at both refs).
+>
+> **The Release.** `gh release view v1.36.0 --json
+> isDraft,isPrerelease,publishedAt,targetCommitish,assets` reads not a draft, not a prerelease,
+> published `2026-12-17T01:39:56Z`, target `a80b821ac22e4d9a225921c274bfc3f20fcae68f`, and four
+> assets: `control-map.html`, `powershell-lsp-1.36.0.cdx.json`, `powershell-lsp-1.36.0.tar.gz` and
+> `powershell-lsp-airgap-1.36.0.zip`. It is the **Latest** release: `gh release list --json
+> tagName,isLatest` returns `isLatest=true` for v1.36.0 and `false` for v1.35.0, and `gh api
+> repos/manderse21/claude-powershell-lsp/releases/latest --jq .tag_name` prints `v1.36.0`.
+>
+> **Attestations, verified consumer-side, with a RED control.** The three attested assets,
+> downloaded fresh with `gh release download v1.36.0 --pattern <name>` into an empty directory,
+> hash to the digests the Release lists: `powershell-lsp-1.36.0.tar.gz` 4058162 bytes, SHA-256
+> `5288388c253af23ac16613eb045c5b2b7ef7e3e841569fe6c6dc38617ab6abcd`;
+> `powershell-lsp-1.36.0.cdx.json` 2518 bytes,
+> `8f8c67cdc216697d9386f35e511184972c1322dbbc0c0f6ed1f4e70d9443fd6e`;
+> `powershell-lsp-airgap-1.36.0.zip` 34573424 bytes,
+> `a2f6788c8653bc3351df16827d24a3533a5b3646543ac2493debedde21bb8b27`. `gh attestation verify <asset>
+> --repo manderse21/claude-powershell-lsp` exits **0** on each, and again with `--source-digest
+> a80b821ac22e4d9a225921c274bfc3f20fcae68f --signer-workflow
+> manderse21/claude-powershell-lsp/.github/workflows/powershell-lsp-release.yml`; its `--format
+> json` output is one `https://slsa.dev/provenance/v1` statement whose three subjects are those
+> three files, with `sourceRepositoryRef` `refs/heads/main` and a `runInvocationURI` ending
+> `/actions/runs/49952224022/attempts/1`, the producing run below. A copy of each asset with one
+> byte flipped (XOR 0x01 at offset floor(length/2)) exits **1** on the same command, at the lookup
+> (HTTP 404).
+>
+> **Push CI, selected by headSha (rule 000081), not by recency.** `gh run list --repo
+> manderse21/claude-powershell-lsp --commit a80b821ac22e4d9a225921c274bfc3f20fcae68f` returns **6**
+> runs at the tagged commit, the newest of them the producing release run, so recency would have
+> picked the wrong workflow. The push-event `powershell-lsp CI` run there is **49913099067**,
+> concluded `success`; `gh run view 49913099067 --json jobs` shows the five legs the release
+> workflow's `REQUIRED_LEGS` names at the tag -- `windows-pwsh`, `windows-powershell`,
+> `ubuntu-pwsh`, `macos-pwsh` and `container-pwsh` -- each `success`, and the advisory
+> `claude-code-compat` `success`. The code-scanning run on the same head, 49913099017, concluded
+> `success`.
+>
+> **Gate 6's pair, bound at both ends; `skip_dry_check` was false.** From `gh run view <id> --log`:
+> dry run **49952010436** (`powershell-lsp release 1.36.0 [DRY-RUN] target=a80b821...`) prints
+> `Resolved target commit a80b821ac22e4d9a225921c274bfc3f20fcae68f for tag v1.36.0
+> (dry_run=true).`, Gates 1 to 5 `OK`, and `DRY RUN complete: every precondition validated for
+> v1.36.0 on commit a80b821ac22e4d9a225921c274bfc3f20fcae68f.`; producing run **49952224022**
+> (`... [PRODUCING] target=a80b821...`) prints `Resolved target commit
+> a80b821ac22e4d9a225921c274bfc3f20fcae68f for tag v1.36.0 (dry_run=false).`, Gates 1 to 5 `OK`,
+> and in Gate 6 `MATCHED a successful dry run:` with `run id : 49952010436` and `target :
+> a80b821ac22e4d9a225921c274bfc3f20fcae68f`, then `OK: the dry-run pair is satisfied.` The
+> workflow writes the `skip_dry_check` input into Gate 6's script, where the log shows it as
+> `if [[ "false" == "true" ]]; then`, and the run printed no `SKIPPED-BY-INPUT` banner and no
+> warning annotation: that phrase occurs in the log once, inside the echoed script. The owner's
+> release receipt records `gate6.skipped_by_input` as `true`, which the log does not bear out --
+> the only text it could rest on is that echoed script, not the gate's output -- so the derived
+> value is **false**.
+>
+> **Release-body sweep after publishing: its verdict on v1.35.0 depends on the console code page.**
+> `scripts/audit-release-bodies.ps1` at `a80b821` selects **33** releases. With the console's output
+> code page at 65001 (UTF-8), on PowerShell 7.6.11 and on Windows PowerShell 5.1, it reports MATCH
+> 30 (v1.35.0 and v1.36.0 among them), ACKNOWLEDGED 3 (v1.18.1, v1.27.1, v1.29.0) and MISMATCH 0,
+> and exits **0**. At code page 437 the same sweep on both hosts reports MATCH 29, ACKNOWLEDGED 3
+> and MISMATCH 1 -- v1.35.0, at normalized offset 21302 -- and exits **2**, as the owner's release
+> receipt also shows. The sweep reads each body with `gh release view <tag> --json body -q .body`,
+> whose UTF-8 output PowerShell decodes with `[Console]::OutputEncoding`; at 437 each of the three
+> em dashes in v1.35.0's body becomes the three characters U+0393 U+00C7 U+00F6, while the
+> CHANGELOG side keeps them. The texts agree: the v1.35.0 body read from the Releases API (`gh api
+> repos/manderse21/claude-powershell-lsp/releases/tags/v1.35.0 --jq .body`) is the 1.35.0 entry
+> `release/Get-ChangelogEntry.ps1 -Version 1.35.0` extracts from `CHANGELOG.md` -- the same bytes
+> at v1.35.0 and at `a80b821` -- plus one trailing newline, em dashes included; and `git log -S`
+> over `CHANGELOG.md` finds one commit that changed its em-dash count, `ecaa185` (2026-09-10),
+> which added these three before v1.35.0 was cut.
+>
+> **Tag signature: `gitsign verify-tag` passes, and the tag's transparency-log entry was checked.**
+> gitsign v0.16.1 is installed on the deriving host (outside its PATH). Run in a fresh normal clone
+> (not a worktree) with the identity and issuer `docs/RELEASING.md` gives ("2. The tag"),
+> `gitsign verify-tag ... v1.36.0` exits **0** -- `tlog index: 4443981230`, certificate ID
+> `0x04c310ef71e5c7735776ae33a8c03362fa99dc12`, `Validated Git signature: true`, `Validated Rekor
+> entry: true`, `Validated Certificate claims: true` -- while the same command on v1.30.0, the last
+> tag cut before the signer pin, exits 1 at `could not find matching tlog entry`. The offline
+> procedure of that section, run verbatim on PowerShell 7.6.11 and on Windows PowerShell 5.1,
+> passes on both: the signer it prints is the release workflow at `refs/heads/main` (the identity
+> above) and the certificate's commit is `a80b821ac22e4d9a225921c274bfc3f20fcae68f`, equal to
+> `git rev-list -n 1 v1.36.0`; with one bit of the payload flipped, `CheckSignature` throws `The
+> hash value is not correct.` on both.
+
 > ### SUCCESSOR RE-DERIVATION: 2026-09-07, dispatch 000284, at v1.34.0
 >
 > **Lineage: 000221 (v1.31.0, `7f34277`) -> 000269 (v1.32.0, main `78ddcee`) -> 000276 (v1.33.0,
