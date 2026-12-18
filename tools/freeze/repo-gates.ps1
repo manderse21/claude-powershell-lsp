@@ -12,7 +12,8 @@
 # selected nothing is a FAILED gate, not a green one.
 
 param(
-    [string] $Worktree = 'C:\Users\mande\projects\work\nortam\claude-powershell-lsp\worktrees\rel6-freeze',
+    [Parameter(Mandatory = $true)][string] $Worktree,
+    [Parameter(Mandatory = $true)][string] $Commit,
     [string] $Out = 'C:\Users\mande\AppData\Local\Temp\psl-273\out',
     [string[]] $Only = @()
 )
@@ -23,7 +24,7 @@ New-Item -ItemType Directory -Path $Out -Force | Out-Null
 
 # Guard: the worktree must actually be at C.
 $head = (& git -C $Worktree rev-parse HEAD).Trim()
-$C = '51724d7e652f0c525bd7c898fb97b7d837b21d8c'
+$C = $Commit
 if ($head -cne $C) { throw ('worktree HEAD is ' + $head + ', not C (' + $C + ')') }
 Write-Host ('worktree HEAD confirmed at C: ' + $head)
 

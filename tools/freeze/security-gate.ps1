@@ -34,7 +34,7 @@
 
 param(
     [string] $Base    = 'C:\Users\mande\AppData\Local\Temp\psl-273',
-    [string] $Commit  = '51724d7e652f0c525bd7c898fb97b7d837b21d8c',
+    [Parameter(Mandatory = $true)][string] $Commit,
     [string] $JsonOut = 'C:\Users\mande\AppData\Local\Temp\psl-273\out\security-gate.json'
 )
 

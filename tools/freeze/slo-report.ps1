@@ -12,7 +12,8 @@
 
 param(
     [string] $Out    = 'C:\Users\mande\AppData\Local\Temp\psl-273\out',
-    [string] $Commit = '51724d7e652f0c525bd7c898fb97b7d837b21d8c'
+    [Parameter(Mandatory = $true)][string] $Commit,
+    [Parameter(Mandatory = $true)][string] $Version
 )
 
 Set-StrictMode -Version Latest
@@ -157,7 +158,7 @@ $rows = @(
 
 $report = [ordered]@{
     commit = $Commit
-    version = '1.36.0'
+    version = $Version
     generated = (Get-Date).ToString('o')
     note = 'SLO-BASELINES.md section 9 is a FROZEN regression bar. Targets are read as constants; a FAIL is reported as measured and is not renegotiated here.'
     slo_table = $rows

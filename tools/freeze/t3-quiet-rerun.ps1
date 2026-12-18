@@ -35,8 +35,11 @@
 
 [CmdletBinding()]
 param(
-    [string] $Worktree = 'C:\Users\mande\projects\work\nortam\claude-powershell-lsp\worktrees\rel6-freeze',
-    [string] $Commit   = '51724d7e652f0c525bd7c898fb97b7d837b21d8c',
+    [Parameter(Mandatory = $true)][string] $Worktree,
+    [Parameter(Mandatory = $true)][string] $Commit,
+    [Parameter(Mandatory = $true)][string] $Version,
+    [Parameter(Mandatory = $true)][string] $Tree,
+    [Parameter(Mandatory = $true)][string] $RunTag,
     [string] $Base     = 'C:\Users\mande\AppData\Local\Temp\psl-t3',
     [string] $LiveData = 'C:\Users\mande\.claude\plugins\data\powershell-lsp-claude-powershell-lsp',
 
@@ -97,7 +100,7 @@ if (Test-Path -LiteralPath $LogFile) { Remove-Item -LiteralPath $LogFile -Force 
 
 Write-Both ''
 Write-Both '=================================================================='
-Write-Both ' T3 QUIET-HOST RE-RUN -- powershell-lsp v1.36.0 at C = 51724d7'
+Write-Both (' T3 QUIET-HOST RE-RUN -- powershell-lsp v' + $Version + ' at C = ' + $Commit.Substring(0, 7))
 Write-Both '=================================================================='
 Write-Both ("started: " + (Get-Date).ToString('o'))
 
@@ -258,7 +261,7 @@ try {
         Write-Both ('=========== BLOCK ' + $b.name + ' : ' + $b.label + ' (~' + $b.minutes + ' min) ===========')
         $sw = [System.Diagnostics.Stopwatch]::StartNew()
         & pwsh -NoLogo -NoProfile -ExecutionPolicy Bypass -File (Join-Path $Harness 'measure.ps1') `
-            -Block $b.name -Base $Base 2>&1 | ForEach-Object { Write-Both ('    ' + $_) }
+            -Block $b.name -Base $Base -Commit $Commit -Tree $Tree -RunTag $RunTag 2>&1 | ForEach-Object { Write-Both ('    ' + $_) }
         $rc = $LASTEXITCODE
         $sw.Stop()
         Write-Both ('    block ' + $b.name + ' exit=' + $rc + ' elapsed=' + [math]::Round($sw.Elapsed.TotalSeconds, 1) + 's')
@@ -386,7 +389,7 @@ foreach ($b in $blocks) {
 $result = [ordered]@{
     gate = 'T3 quiet-host re-run (the compliant measurement the freeze deferred)'
     commit = $Commit
-    version = '1.36.0'
+    version = $Version
     measured_at = (Get-Date).ToString('o')
     blocks_rerun = @('m2', 'm4b')
     blocks_not_rerun = @{
@@ -515,8 +518,8 @@ if ($failure -or $t3Verdict -eq 'INCONCLUSIVE') {
     Write-Both ''
     Write-Both ('    cd ' + $Worktree)
     Write-Both '    git status --short'
-    Write-Both '    git add evidence/v1.36.0'
-    Write-Both ('    git commit -m "evidence(v1.36.0): T3 quiet-host re-run at C -- T3 ' + $t3Verdict + '" -- evidence/v1.36.0')
+    Write-Both ('    git add evidence/v' + $Version)
+    Write-Both ('    git commit -m "evidence(v' + $Version + '): T3 quiet-host re-run at C -- T3 ' + $t3Verdict + '" -- evidence/v' + $Version)
     Write-Both '    git push'
     Write-Both ''
     Write-Both '    (SHA256SUMS.txt has already been regenerated over the whole bundle,'
@@ -526,7 +529,7 @@ if ($failure -or $t3Verdict -eq 'INCONCLUSIVE') {
     Write-Both ''
     Write-Both '  OPTION B -- hand it to Claude next session. Say:'
     Write-Both ''
-    Write-Both '    "the T3 quiet re-run is done, result is in evidence/v1.36.0/results/'
+    Write-Both ('    "the T3 quiet re-run is done, result is in evidence/v' + $Version + '/results/')
     Write-Both ('     t3-quiet-rerun.json, T3 came out ' + $t3Verdict + '"')
     Write-Both ''
     Write-Both '    Claude then updates the outbox (T3 moves off PENDING), refreshes the'

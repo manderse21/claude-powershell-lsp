@@ -19,7 +19,8 @@
 # proves nothing.
 
 param(
-    [string] $Base = 'C:\Users\mande\AppData\Local\Temp\psl-273'
+    [string] $Base = 'C:\Users\mande\AppData\Local\Temp\psl-273',
+    [Parameter(Mandatory = $true)][string] $Commit
 )
 
 Set-StrictMode -Version Latest
@@ -107,7 +108,7 @@ function Get-BootstrapState([string] $DataRoot) {
 
 $result = [ordered]@{
     gate = 'offline / air-gapped bootstrap at C'
-    commit = '51724d7e652f0c525bd7c898fb97b7d837b21d8c'
+    commit = $Commit
     prescribed_by_176 = 'tests/PowerShellLsp.AirgapBootstrap.Tests.ps1 (resolver/wiring/doctor contract suite) and the operator procedure release/New-AirgapBundle.ps1 + POWERSHELL_LSP_ARTIFACT_BUNDLE_DIR'
     end_to_end_test_origin = 'CONSTRUCTED by dispatch 000273 -- #176 prescribes no end-to-end no-network bootstrap run'
     block_mechanism = ('HTTP_PROXY/HTTPS_PROXY/ALL_PROXY -> ' + $BlockProxy + ' on the bootstrap process only')

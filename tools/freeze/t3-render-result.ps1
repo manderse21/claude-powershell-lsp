@@ -21,8 +21,9 @@
 param(
     [string] $RawOut   = 'C:\Users\mande\AppData\Local\Temp\psl-t3\out',
     [string] $Samples  = 'C:\Users\mande\AppData\Local\Temp\psl-t3\load-samples.txt',
-    [string] $Bundle   = 'C:\Users\mande\projects\work\nortam\claude-powershell-lsp\worktrees\rel6-freeze\evidence\v1.36.0',
-    [string] $Commit   = '51724d7e652f0c525bd7c898fb97b7d837b21d8c',
+    [Parameter(Mandatory = $true)][string] $Bundle,
+    [Parameter(Mandatory = $true)][string] $Commit,
+    [Parameter(Mandatory = $true)][string] $Version,
     [int]    $MaxCpuMedian = 35,
     [int]    $MaxAgentProcs = 0
 )
@@ -126,7 +127,7 @@ $convSessions = @($m4b.per_session).Count
 $result = [ordered]@{
     gate = 'T3 quiet-host re-run -- the compliant measurement the freeze deferred'
     commit = $Commit
-    version = '1.36.0'
+    version = $Version
     rendered_at = (Get-Date).ToString('o')
     rendered_from = 'the completed run''s RAW outputs; NOT re-measured (a second run would be a different sample)'
     run_window = [ordered]@{ first_sample = $stamps[0]; last_sample = $stamps[-1]; span_minutes = $spanMin }
@@ -176,7 +177,7 @@ $result = [ordered]@{
         compliant_cpu_median = $cpuMedian
         compliant_total_processes = ('' + $procMin + '-' + $procMax)
         compliant_sessions_over_one = $over.Count
-        reading = 'The loaded_* figures are the v1.33.0 freeze''s loaded first reading at 6ab2d24; the compliant_* figures are this v1.36.0 run at C. Kept for comparison only: T3 at v1.36.0 is judged on this run alone.'
+        reading = ('The loaded_* figures are the v1.33.0 freeze''s loaded first reading at 6ab2d24; the compliant_* figures are this v' + $Version + ' run at C. Kept for comparison only: T3 at v' + $Version + ' is judged on this run alone.')
     }
     also_observed = [ordered]@{
         note = 'same blocks, recorded because they came free -- NOT a re-litigation of the frozen bar'

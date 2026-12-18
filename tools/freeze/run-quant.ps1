@@ -4,7 +4,13 @@
 # is asserted immediately before and immediately after every block rather than
 # once at the start. ASCII only.
 
-param([string] $Base = 'C:\Users\mande\AppData\Local\Temp\psl-273')
+param(
+    [string] $Base = 'C:\Users\mande\AppData\Local\Temp\psl-273',
+    [Parameter(Mandatory = $true)][string] $Commit,
+    [Parameter(Mandatory = $true)][string] $Repo,
+    [Parameter(Mandatory = $true)][string] $Tree,
+    [Parameter(Mandatory = $true)][string] $RunTag
+)
 
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
@@ -15,7 +21,7 @@ $out = Join-Path $Base 'out'
 function Assert-EqualsC([string] $label, [string] $tag) {
     Write-Host ('--- equality proof: ' + $label + ' ---')
     & pwsh -NoLogo -NoProfile -ExecutionPolicy Bypass -File (Join-Path $bin 'prove-equals-c.ps1') `
-        -Label $label -JsonOut (Join-Path $out ('equality-' + $tag + '.json'))
+        -Commit $Commit -Repo $Repo -Label $label -JsonOut (Join-Path $out ('equality-' + $tag + '.json'))
     if ($LASTEXITCODE -ne 0) { throw ('EQUALITY PROOF FAILED at ' + $label) }
 }
 
@@ -44,7 +50,7 @@ foreach ($b in $blocks) {
     Write-Host ('================ BLOCK ' + $b.name + ' : ' + $b.label + ' ================')
     Assert-EqualsC ('before ' + $b.name) ('before-' + $b.name)
     $sw = [System.Diagnostics.Stopwatch]::StartNew()
-    & pwsh -NoLogo -NoProfile -ExecutionPolicy Bypass -File (Join-Path $bin 'measure.ps1') -Block $b.name
+    & pwsh -NoLogo -NoProfile -ExecutionPolicy Bypass -File (Join-Path $bin 'measure.ps1') -Block $b.name -Commit $Commit -Tree $Tree -RunTag $RunTag
     $rc = $LASTEXITCODE
     $sw.Stop()
     Write-Host ('block ' + $b.name + ' exit=' + $rc + ' elapsed=' + [math]::Round($sw.Elapsed.TotalSeconds, 1) + 's')

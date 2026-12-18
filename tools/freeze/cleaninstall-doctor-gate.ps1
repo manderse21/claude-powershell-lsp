@@ -17,7 +17,10 @@
 # that violates a rule on the shipped default surface and requiring the finding
 # to come back.
 
-param([string] $Base = 'C:\Users\mande\AppData\Local\Temp\psl-273')
+param(
+    [string] $Base = 'C:\Users\mande\AppData\Local\Temp\psl-273',
+    [Parameter(Mandatory = $true)][string] $Commit
+)
 
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
@@ -69,7 +72,7 @@ function Invoke-P {
 
 $res = [ordered]@{
     gate = 'clean install + doctor at C'
-    commit = '51724d7e652f0c525bd7c898fb97b7d837b21d8c'
+    commit = $Commit
     plugin_root = $Root
     data_root = $Data
 }

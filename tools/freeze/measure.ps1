@@ -33,9 +33,9 @@ param(
     [string] $Base = 'C:\Users\mande\AppData\Local\Temp\psl-273',
     [int]    $N = 0,
     [string] $HostExe = 'pwsh',
-    [string] $Commit = '51724d7e652f0c525bd7c898fb97b7d837b21d8c',
-    [string] $Tree = 'rel6-freeze',
-    [string] $RunTag = 'rel6',
+    [Parameter(Mandatory = $true)][string] $Commit,
+    [Parameter(Mandatory = $true)][string] $Tree,
+    [Parameter(Mandatory = $true)][string] $RunTag,
     [string] $KeepLogs = ''
 )
 

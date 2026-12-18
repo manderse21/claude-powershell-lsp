@@ -12,7 +12,7 @@
 
 param(
     [string] $Root = 'C:\Users\mande\AppData\Local\Temp\psl-273\root',
-    [string] $Commit = '51724d7e652f0c525bd7c898fb97b7d837b21d8c',
+    [Parameter(Mandatory = $true)][string] $Commit,
     [string] $Out = 'C:\Users\mande\AppData\Local\Temp\psl-273\out',
     # THE APACHE-2.0 START VERSION IS A FIXED HISTORICAL FACT, NOT THE VERSION BEING
     # RELEASED. Dispatch 000273 found this gate asserting `from v<the version being

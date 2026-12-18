@@ -2,7 +2,11 @@
 # run-gates.ps1 -- the repo/CI and functional gates at C, after the load-sensitive
 # quantitative suite has finished. Dispatch 000273 (freeze 1B). ASCII only.
 
-param([string] $Base = 'C:\Users\mande\AppData\Local\Temp\psl-273')
+param(
+    [string] $Base = 'C:\Users\mande\AppData\Local\Temp\psl-273',
+    [Parameter(Mandatory = $true)][string] $Commit,
+    [Parameter(Mandatory = $true)][string] $Repo
+)
 
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Continue'   # run every gate; report each verdict
@@ -11,25 +15,25 @@ $bin = Join-Path $Base 'bin'
 $out = Join-Path $Base 'out'
 $results = @()
 
-function Invoke-Gate([string] $name, [string] $script) {
+function Invoke-Gate([string] $name, [string] $script, [string[]] $gateArgs) {
     Write-Host ''
     Write-Host ('################ GATE: ' + $name + ' ################')
     $sw = [System.Diagnostics.Stopwatch]::StartNew()
-    & pwsh -NoLogo -NoProfile -ExecutionPolicy Bypass -File (Join-Path $bin $script)
+    & pwsh -NoLogo -NoProfile -ExecutionPolicy Bypass -File (Join-Path $bin $script) @gateArgs
     $rc = $LASTEXITCODE
     $sw.Stop()
     Write-Host ('GATE ' + $name + ' exit=' + $rc + ' elapsed=' + [math]::Round($sw.Elapsed.TotalSeconds, 1) + 's')
     return [pscustomobject]@{ gate = $name; script = $script; exit = $rc; seconds = [math]::Round($sw.Elapsed.TotalSeconds, 1) }
 }
 
-$results += Invoke-Gate 'repo gates (corpus + trust/signing/provenance config suites)' 'repo-gates.ps1'
-$results += Invoke-Gate 'LICENSE is Apache-2.0 and CONTINUITY matches' 'license-gate.ps1'
-$results += Invoke-Gate 'offline / air-gapped bootstrap' 'airgap-gate.ps1'
-$results += Invoke-Gate 'clean install + doctor' 'cleaninstall-doctor-gate.ps1'
+$results += Invoke-Gate 'repo gates (corpus + trust/signing/provenance config suites)' 'repo-gates.ps1' @('-Worktree', $Repo, '-Commit', $Commit)
+$results += Invoke-Gate 'LICENSE is Apache-2.0 and CONTINUITY matches' 'license-gate.ps1' @('-Commit', $Commit)
+$results += Invoke-Gate 'offline / air-gapped bootstrap' 'airgap-gate.ps1' @('-Commit', $Commit)
+$results += Invoke-Gate 'clean install + doctor' 'cleaninstall-doctor-gate.ps1' @('-Commit', $Commit)
 
 # The frozen tree must still be C after every gate.
 & pwsh -NoLogo -NoProfile -ExecutionPolicy Bypass -File (Join-Path $bin 'prove-equals-c.ps1') `
-    -Label 'post-gates' -JsonOut (Join-Path $out 'equality-post-gates.json')
+    -Commit $Commit -Repo $Repo -Label 'post-gates' -JsonOut (Join-Path $out 'equality-post-gates.json')
 $eq = $LASTEXITCODE
 
 Write-Host ''

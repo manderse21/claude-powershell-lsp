@@ -12,13 +12,12 @@
     0. preflight: a plain console; PowerShell 7 and 5.1 present; no Claude Code, node or Codex process running;
        uptime (asks before continuing on a host up more than 4 h); mains power; memory; the live PSES v4.6.0 and
        PSScriptAnalyzer 1.25.0 bundles the harness links to; plugin origin/main still equals C (one narrow fetch).
-    1. makes (or re-checks) the detached worktree <plugin>\worktrees\rel6-freeze at C. Additive: it changes no
+    1. makes (or re-checks) the detached worktree <plugin>\worktrees\<-Tree> at C. Additive: it changes no
        branch and no other worktree.
-    2. assembles the harness in <worktree>\evidence\v1.36.0\harness from the v1.33.0 freeze harness AT C
-       (evidence/v1.33.0/harness) plus dispatch 000323's measure-t3.ps1 from hub origin/main as measure.ps1 (it is
-       measure.ps1 with -HostExe/-Commit/-Tree/-RunTag added; 000323 changed nothing in how an edit is answered or
-       classified). Only literal identifiers are changed (commit, worktree path, version labels); every change has
-       an expected count, a mismatch stops the run, and all of it is recorded in results\harness-provenance.json.
+    2. assembles the harness in <worktree>\evidence\v<-Version>\harness from the maintained freeze harness AT C
+       (tools/freeze), as committed: no literal is replaced, because every identifier of the freeze (commit,
+       version, worktree, run tag) is passed to each script as a required parameter. Each file's source blob and
+       SHA-256 are recorded in results\harness-provenance.json.
     3. after you type FREEZE, with a continuous load sampler running for the whole freeze:
          A. t3-quiet-rerun.ps1 -- SLO T3 of record (PowerShell 7 host), with its own quiescence gate: blocks m2 and
             m4b (10 small + 5 large sessions), equality proofs before and after.            [required]
@@ -33,17 +32,23 @@
        to Downloads\addtional PK\REL6-freeze-<time>\ and zips it with manifest.csv.
 
   It touches nothing on GitHub, commits nothing, deletes nothing: scratch folders it finds from an earlier run
-  (%TEMP%\psl-273, psl-t3, psl-p5, and an earlier evidence\v1.36.0 in the worktree) are RENAMED aside, never
+  (%TEMP%\psl-273, psl-t3, psl-p5, and an earlier evidence\v<-Version> in the worktree) are RENAMED aside, never
   removed. Processes it stops are only its own (command lines under those scratch folders).
 
   Run in a plain Windows PowerShell window with every Claude Code, Codex and editor window closed, on mains
   power, lid open, after a fresh reboot:
-    powershell -ExecutionPolicy Bypass -File C:\Users\mande\Downloads\Run-REL6-Freeze.ps1
+    powershell -ExecutionPolicy Bypass -File C:\Users\mande\Downloads\Run-REL6-Freeze.ps1 -Commit <C, 40 hex> -Version <x.y.z> -Tree <worktree name> -RunTag <tag>
+  -Commit, -Version, -Tree and -RunTag are required and have no default (the v1.36.0 freeze ran with 51724d7...,
+  1.36.0, rel6-freeze and rel6).
   Expect about 1.5 to 2.5 hours (inferred from the v1.33.0 logs). Leave the PC alone while it runs.
 
   ASCII-only. Windows PowerShell 5.1. Author: Strategic-Claude for Mike Andersen.
 #>
 param(
+    [Parameter(Mandatory = $true)][string] $Commit,
+    [Parameter(Mandatory = $true)][string] $Version,
+    [Parameter(Mandatory = $true)][string] $Tree,
+    [Parameter(Mandatory = $true)][string] $RunTag,
     [ValidateRange(30, 600)][int] $PreflightSeconds = 60,
     [switch] $SkipPs51Arm,
     [switch] $SkipGates
@@ -52,14 +57,11 @@ param(
 $ErrorActionPreference = 'Stop'
 
 # ----------------------------------------------------------------------------------------------- constants
-$C        = '51724d7e652f0c525bd7c898fb97b7d837b21d8c'
-$CShort   = '51724d7'
-$OldC     = '6ab2d24bf254787520ad9449c4e6c17f74ee708d'
+$C        = $Commit
+$CShort   = $Commit.Substring(0, 7)
 $Repo     = 'C:\Users\mande\projects\work\nortam\claude-powershell-lsp'
-$Hub      = 'C:\Users\mande\projects\work\nortam\strategic-dispatch'
-$Wt       = Join-Path $Repo 'worktrees\rel6-freeze'
-$OldWt    = 'C:\Users\mande\projects\work\nortam\claude-powershell-lsp\worktrees\s000273-freeze'
-$Bundle   = Join-Path $Wt 'evidence\v1.36.0'
+$Wt       = Join-Path $Repo ('worktrees\' + $Tree)
+$Bundle   = Join-Path $Wt ('evidence\v' + $Version)
 $Harness  = Join-Path $Bundle 'harness'
 $Results  = Join-Path $Bundle 'results'
 $Temp     = 'C:\Users\mande\AppData\Local\Temp'
@@ -69,7 +71,6 @@ $BaseP5   = Join-Path $Temp 'psl-p5'
 $LiveData = 'C:\Users\mande\.claude\plugins\data\powershell-lsp-claude-powershell-lsp'
 $PsesPin  = 'v4.6.0'
 $PssaPin  = '1.25.0'
-$MeasureSrc = 'projects/powershell-lsp/outbox/000323-artifacts/probes/measure-t3.ps1'
 $Stamp    = Get-Date -Format 'yyyyMMdd-HHmmss'
 $OutDir   = Join-Path (Join-Path $env:USERPROFILE 'Downloads\addtional PK') ('REL6-freeze-' + $Stamp)
 $LogFile  = Join-Path $OutDir 'rel6-run.log'
@@ -134,7 +135,7 @@ function Move-Aside([string] $p) {
 function Stop-OwnProcesses {
     # Only processes this freeze started: pwsh/powershell whose command line names one of its scratch folders.
     try {
-        $marks = @('\psl-273\', '\psl-t3\', '\psl-p5\', '\rel6-freeze\')
+        $marks = @('\psl-273\', '\psl-t3\', '\psl-p5\', ('\' + $Tree + '\'))
         Get-CimInstance Win32_Process -Filter "Name='pwsh.exe' OR Name='powershell.exe'" -ErrorAction Stop | ForEach-Object {
             $cl = [string]$_.CommandLine
             $mine = $false
@@ -175,7 +176,7 @@ function Get-SessionRecords($Block, [string] $Fixture) {
     return $recs
 }
 
-Log ('REL6 freeze for powershell-lsp v1.36.0 at C = ' + $C) 'STEP'
+Log ('REL6 freeze for powershell-lsp v' + $Version + ' at C = ' + $C) 'STEP'
 Log ('log: ' + $LogFile)
 
 # ----------------------------------------------------------------------------------------------- 0. preflight
@@ -257,47 +258,31 @@ Log '2. harness' 'STEP'
 $hx = Join-Path $Temp ('psl-rel6-src-' + $Stamp)   # scratch for the extracted sources, outside the upload folder
 [void](New-Item -ItemType Directory -Force -Path $hx)
 $zipH = Join-Path $hx 'h.zip'
-$a = Git-Out $Repo @('archive', '--format=zip', '-o', $zipH, $C, 'evidence/v1.33.0/harness')
-if ($a.Rc -ne 0) { Stop-Run ('git archive of evidence/v1.33.0/harness at C failed: ' + $a.Text) }
+$a = Git-Out $Repo @('archive', '--format=zip', '-o', $zipH, $C, 'tools/freeze')
+if ($a.Rc -ne 0) { Stop-Run ('git archive of tools/freeze at C failed: ' + $a.Text) }
 Expand-Archive -LiteralPath $zipH -DestinationPath (Join-Path $hx 'x')
-$srcDir = Join-Path $hx 'x\evidence\v1.33.0\harness'
-$hf = Git-Out $Hub @('rev-parse', 'origin/main')
-$zipM = Join-Path $hx 'm.zip'
-$a = Git-Out $Hub @('archive', '--format=zip', '-o', $zipM, 'origin/main', $MeasureSrc)
-if ($a.Rc -ne 0) { Stop-Run ('git archive of ' + $MeasureSrc + ' at hub origin/main failed: ' + $a.Text) }
-Expand-Archive -LiteralPath $zipM -DestinationPath (Join-Path $hx 'm')
-$measureFile = Join-Path $hx ('m\' + $MeasureSrc.Replace('/', '\'))
-$measureBlob = (Git-Out $Hub @('rev-parse', ('origin/main:' + $MeasureSrc))).Text
+$srcDir = Join-Path $hx 'x\tools\freeze'
 
-# file -> list of @(old, new, expectedCount)
+# file -> list of @(old, new, expectedCount). Empty for every file: each identifier of the freeze is passed to the
+# script that needs it as a required parameter, so nothing is replaced and each file runs as committed at C.
 $plan = [ordered]@{
-    'stage-c.ps1'                  = @(, @($OldC, $C, 1)) + @(, @($OldWt, $Wt, 1))
-    'prove-equals-c.ps1'           = @(, @($OldC, $C, 1)) + @(, @($OldWt, $Wt, 1))
+    'stage-c.ps1'                  = @()
+    'prove-equals-c.ps1'           = @()
     'run-quant.ps1'                = @()
     'run-gates.ps1'                = @()
-    't3-quiet-rerun.ps1'           = @(, @($OldWt, $Wt, 1)) + @(, @($OldC, $C, 1)) + @(, @("version = '1.33.0'", "version = '1.36.0'", 1)) +
-                                     @(, @(' T3 QUIET-HOST RE-RUN -- powershell-lsp v1.33.0 at C = 6ab2d24', (' T3 QUIET-HOST RE-RUN -- powershell-lsp v1.36.0 at C = ' + $CShort), 1)) +
-                                     @(, @('evidence/v1.33.0', 'evidence/v1.36.0', 3)) + @(, @('evidence(v1.33.0)', 'evidence(v1.36.0)', 1))
-    'slo-report.ps1'               = @(, @($OldC, $C, 1)) + @(, @("version = '1.33.0'", "version = '1.36.0'", 1))
-    'security-gate.ps1'            = @(, @($OldC, $C, 1))
-    'license-gate.ps1'             = @(, @($OldC, $C, 1))
-    'repo-gates.ps1'               = @(, @($OldWt, $Wt, 1)) + @(, @($OldC, $C, 1))
-    'airgap-gate.ps1'              = @(, @($OldC, $C, 1))
-    'cleaninstall-doctor-gate.ps1' = @(, @($OldC, $C, 1))
-    'measure.ps1'                  = @(, @("[string] `$Commit = '',", ("[string] `$Commit = '" + $C + "',"), 1)) +
-                                     @(, @("[string] `$Tree = '',", "[string] `$Tree = 'rel6-freeze',", 1)) +
-                                     @(, @("[string] `$RunTag = '267',", "[string] `$RunTag = 'rel6',", 1)) +
-                                     @(, @(("commit = '" + $OldC + "'"), 'commit = $Commit', 2))
+    't3-quiet-rerun.ps1'           = @()
+    'slo-report.ps1'               = @()
+    'security-gate.ps1'            = @()
+    'license-gate.ps1'             = @()
+    'repo-gates.ps1'               = @()
+    'airgap-gate.ps1'              = @()
+    'cleaninstall-doctor-gate.ps1' = @()
+    'measure.ps1'                  = @()
 }
 $prov = New-Object System.Collections.ArrayList
 foreach ($name in $plan.Keys) {
-    if ($name -eq 'measure.ps1') {
-        $src = $measureFile
-        $origin = [ordered]@{ repository = 'strategic-dispatch (hub)'; ref = ('origin/main ' + $hf.Text); path = $MeasureSrc; blob = $measureBlob }
-    } else {
-        $src = Join-Path $srcDir $name
-        $origin = [ordered]@{ repository = 'claude-powershell-lsp'; ref = $C; path = ('evidence/v1.33.0/harness/' + $name); blob = (Git-Out $Repo @('rev-parse', ($C + ':evidence/v1.33.0/harness/' + $name))).Text }
-    }
+    $src = Join-Path $srcDir $name
+    $origin = [ordered]@{ repository = 'claude-powershell-lsp'; ref = $C; path = ('tools/freeze/' + $name); blob = (Git-Out $Repo @('rev-parse', ($C + ':tools/freeze/' + $name))).Text }
     if (-not (Test-Path -LiteralPath $src)) { Stop-Run ('harness source missing: ' + $src) }
     $text = [System.IO.File]::ReadAllText($src, [System.Text.Encoding]::UTF8)
     $before = (Get-FileHash -LiteralPath $src -Algorithm SHA256).Hash.ToLower()
@@ -316,7 +301,7 @@ foreach ($name in $plan.Keys) {
     [void]$prov.Add([ordered]@{ file = $name; source = $origin; sha256_source = $before; sha256_as_run = $after; replacements = $applied })
 }
 $provDoc = [ordered]@{
-    note = 'The v1.36.0 freeze harness: the v1.33.0 freeze harness as committed at C, plus dispatch 000323''s measure-t3.ps1 as measure.ps1. Only literal identifiers were changed, each with an expected count; nothing that decides how an edit is answered, classified or summarised was edited.'
+    note = ('The v' + $Version + ' freeze harness: tools/freeze as committed at C, run as committed. No literal was replaced: the commit, the version, the worktree and the run tag are passed to each script as required parameters.')
     c = $C
     files = $prov
 }
@@ -363,7 +348,7 @@ Log ('load sampler started (pid ' + $script:Sampler.Id + '), every 5 s for the w
 $pf = @('-NoLogo', '-NoProfile', '-ExecutionPolicy', 'Bypass', '-File')
 
 # ----------------------------------------------------------------------------------------------- A. T3 of record
-$rcA = Invoke-Logged 'A. T3 of record (t3-quiet-rerun.ps1, PowerShell 7)' $Pwsh ($pf + @((Join-Path $Harness 't3-quiet-rerun.ps1'), '-PreflightSeconds', [string]$PreflightSeconds))
+$rcA = Invoke-Logged 'A. T3 of record (t3-quiet-rerun.ps1, PowerShell 7)' $Pwsh ($pf + @((Join-Path $Harness 't3-quiet-rerun.ps1'), '-PreflightSeconds', [string]$PreflightSeconds, '-Worktree', $Wt, '-Commit', $C, '-Version', $Version, '-Tree', $Tree, '-RunTag', $RunTag))
 foreach ($pair in @(@('equality-before-t3.json', 't3-equality-before.json'), @('equality-after-t3.json', 't3-equality-after.json'))) {
     $s = Join-Path $BaseT3 ('out\' + $pair[0])
     if (Test-Path -LiteralPath $s) { Copy-Item -LiteralPath $s -Destination (Join-Path $Results $pair[1]) -Force }
@@ -375,16 +360,16 @@ if ($rcA -ne 0 -or $null -eq $t3 -or [string]$t3.t3.verdict -eq 'INCONCLUSIVE') 
 Log ('T3 of record (PowerShell 7): ' + $t3.t3.verdict + ', ' + $t3.t3.sessions_over_one + ' of ' + $t3.t3.total_sessions + ' sessions over one, max ' + $t3.t3.max_unchecked_per_session + '; quiescence compliant ' + $t3.quiescence.COMPLIANT) 'OK'
 
 # ----------------------------------------------------------------------------------------------- B. run-quant
-$rcB1 = Invoke-Logged 'B1. stage C (stage-c.ps1)' $Pwsh ($pf + @((Join-Path $Harness 'stage-c.ps1')))
+$rcB1 = Invoke-Logged 'B1. stage C (stage-c.ps1)' $Pwsh ($pf + @((Join-Path $Harness 'stage-c.ps1'), '-Commit', $C, '-Repo', $Wt))
 if ($rcB1 -ne 0) { Stop-Run 'staging C for run-quant failed; paste this window to Strategic-Claude' }
-$rcB2 = Invoke-Logged 'B2. quantitative suite (run-quant.ps1: m1, m2, m35, m4b)' $Pwsh ($pf + @((Join-Path $Base273 'bin\run-quant.ps1')))
+$rcB2 = Invoke-Logged 'B2. quantitative suite (run-quant.ps1: m1, m2, m35, m4b)' $Pwsh ($pf + @((Join-Path $Base273 'bin\run-quant.ps1'), '-Commit', $C, '-Repo', $Wt, '-Tree', $Tree, '-RunTag', $RunTag))
 if ($rcB2 -ne 0) { Stop-Run 'run-quant failed; paste this window to Strategic-Claude' }
 
 # ----------------------------------------------------------------------------------------------- C. slo-report
 $sloOut = Join-Path $Results 'slo-regression.log'
 Log '--- C. slo-report.ps1 (T1-T6) ---' 'STEP'
 $ErrorActionPreference = 'Continue'
-$sloText = & $Pwsh @($pf + @((Join-Path $Harness 'slo-report.ps1'))) 2>&1 | ForEach-Object { [string]$_ }
+$sloText = & $Pwsh @($pf + @((Join-Path $Harness 'slo-report.ps1'), '-Commit', $C, '-Version', $Version)) 2>&1 | ForEach-Object { [string]$_ }
 $rcC = $LASTEXITCODE
 $ErrorActionPreference = 'Stop'
 [System.IO.File]::WriteAllText($sloOut, ((@($sloText) -join "`n") + "`n"), $Utf8)
@@ -393,17 +378,17 @@ foreach ($l in @($sloText)) { Log ('    ' + $l) }
 if ($rcC -ne 0) { Stop-Run 'slo-report failed; paste this window to Strategic-Claude' }
 
 # ----------------------------------------------------------------------------------------------- D. security gate
-$rcD = Invoke-Logged 'D. security gate (security-gate.ps1)' $Pwsh ($pf + @((Join-Path $Harness 'security-gate.ps1')))
+$rcD = Invoke-Logged 'D. security gate (security-gate.ps1)' $Pwsh ($pf + @((Join-Path $Harness 'security-gate.ps1'), '-Commit', $C))
 
 # ----------------------------------------------------------------------------------------------- E. 5.1 arm
 $p5 = $null
 if (-not $SkipPs51Arm) {
-    $rcE1 = Invoke-Logged 'E1. stage C for the 5.1 arm' $Pwsh ($pf + @((Join-Path $Harness 'stage-c.ps1'), '-Base', $BaseP5))
+    $rcE1 = Invoke-Logged 'E1. stage C for the 5.1 arm' $Pwsh ($pf + @((Join-Path $Harness 'stage-c.ps1'), '-Base', $BaseP5, '-Commit', $C, '-Repo', $Wt))
     if ($rcE1 -eq 0) {
-        $eqArgs = @('-Root', (Join-Path $BaseP5 'root'), '-Data', (Join-Path $BaseP5 'data'))
+        $eqArgs = @('-Root', (Join-Path $BaseP5 'root'), '-Data', (Join-Path $BaseP5 'data'), '-Commit', $C, '-Repo', $Wt)
         [void](Invoke-Logged 'E2. equality proof before (5.1 arm)' $Pwsh ($pf + @((Join-Path $Harness 'prove-equals-c.ps1')) + $eqArgs + @('-Label', 'ps51-before', '-JsonOut', (Join-Path $Results 'ps51-equality-before.json'))))
         foreach ($blk in @('m2', 'm4b')) {
-            [void](Invoke-Logged ('E3. block ' + $blk + ' under Windows PowerShell 5.1 (-HostExe powershell)') $Ps51 ($pf + @((Join-Path $Harness 'measure.ps1'), '-Block', $blk, '-Base', $BaseP5, '-HostExe', 'powershell', '-RunTag', 'rel6p5')))
+            [void](Invoke-Logged ('E3. block ' + $blk + ' under Windows PowerShell 5.1 (-HostExe powershell)') $Ps51 ($pf + @((Join-Path $Harness 'measure.ps1'), '-Block', $blk, '-Base', $BaseP5, '-HostExe', 'powershell', '-RunTag', ($RunTag + 'p5'), '-Commit', $C, '-Tree', $Tree)))
             $src = Join-Path $BaseP5 ('out\' + $blk + '.json')
             if (Test-Path -LiteralPath $src) { Copy-Item -LiteralPath $src -Destination (Join-Path $Results ('ps51-' + $blk + '.json')) -Force }
         }
@@ -428,7 +413,7 @@ if (-not $SkipPs51Arm) {
 
 # ----------------------------------------------------------------------------------------------- F. gates
 if (-not $SkipGates) {
-    [void](Invoke-Logged 'F. release gates (run-gates.ps1)' $Pwsh ($pf + @((Join-Path $Base273 'bin\run-gates.ps1'))))
+    [void](Invoke-Logged 'F. release gates (run-gates.ps1)' $Pwsh ($pf + @((Join-Path $Base273 'bin\run-gates.ps1'), '-Commit', $C, '-Repo', $Wt)))
 } else { Log 'F skipped by -SkipGates' 'WARN' }
 
 # ----------------------------------------------------------------------------------------------- 4. collect
@@ -461,7 +446,7 @@ if ($null -ne $slo) { foreach ($r in @($slo.slo_table)) { $sloRows += [ordered]@
 $t3Final = 'MISSED'
 if ([string]$t3.t3.verdict -eq 'PASS') { $t3Final = 'MET' }
 $summary = [ordered]@{
-    release = 'powershell-lsp v1.36.0'
+    release = ('powershell-lsp v' + $Version)
     c = $C
     measured_from = $Started.ToString('o')
     measured_to = (Get-Date).ToString('o')
@@ -491,7 +476,7 @@ $summary = [ordered]@{
         agent_procs_max = $agMax; total_procs_min = $prMin; total_procs_max = $prMax; COMPLIANT = $freezeCompliant
     }
     steps = $Steps
-    next = 'REL6E (documents-only hub dispatch): copy this bundle into evidence/v1.36.0 with a README, add the Standing at v1.36.0 block to SLO-BASELINES.md, and state T3 MET or MISSED in the 1.36.0 CHANGELOG summary; then verify-cprime on its merge.'
+    next = ('REL6E (documents-only hub dispatch): copy this bundle into evidence/v' + $Version + ' with a README, add the Standing at v' + $Version + ' block to SLO-BASELINES.md, and state T3 MET or MISSED in the ' + $Version + ' CHANGELOG summary; then verify-cprime on its merge.')
 }
 [System.IO.File]::WriteAllText((Join-Path $Results 'rel6-summary.json'), ($summary | ConvertTo-Json -Depth 10), $Utf8)
 
@@ -509,7 +494,7 @@ $rows = @($rows | Sort-Object { ($_ -split '  ', 2)[1] })
 [System.IO.File]::WriteAllText((Join-Path $Bundle 'SHA256SUMS.txt'), (($rows -join "`n") + "`n"), $Utf8)
 
 # copy out, manifest, zip
-$copy = Join-Path $OutDir 'evidence-v1.36.0'
+$copy = Join-Path $OutDir ('evidence-v' + $Version)
 Copy-Item -LiteralPath $Bundle -Destination $copy -Recurse
 $man = foreach ($fi in (Get-ChildItem -LiteralPath $OutDir -Recurse -File | Sort-Object FullName)) {
     [pscustomobject]@{ File = $fi.FullName.Substring($OutDir.Length + 1); Bytes = $fi.Length; SHA256 = (Get-FileHash -LiteralPath $fi.FullName -Algorithm SHA256).Hash }
@@ -520,7 +505,7 @@ Compress-Archive -LiteralPath $OutDir -DestinationPath $zip
 
 Write-Host ''
 Write-Host '======================================================================' -ForegroundColor Cyan
-Write-Host (' REL6 FREEZE DONE -- powershell-lsp v1.36.0 at C = ' + $CShort) -ForegroundColor Cyan
+Write-Host (' REL6 FREEZE DONE -- powershell-lsp v' + $Version + ' at C = ' + $CShort) -ForegroundColor Cyan
 Write-Host '======================================================================' -ForegroundColor Cyan
 Write-Host ('  T3 of record (PowerShell 7) : ' + $t3Final + '  (' + $t3.t3.sessions_over_one + ' of ' + $t3.t3.total_sessions + ' sessions over one; quiescence compliant ' + $t3.quiescence.COMPLIANT + ')')
 if ($null -ne $p5) { Write-Host ('  T3 under 5.1 (disclosed)    : ' + $p5.sessions_over_one + ' of ' + $p5.total_sessions + ' sessions over one') }

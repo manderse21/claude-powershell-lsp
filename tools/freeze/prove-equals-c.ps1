@@ -28,8 +28,8 @@
 #      C's rules. Any extra path that is NOT ignored FAILS the proof.
 
 param(
-    [string] $Commit = '51724d7e652f0c525bd7c898fb97b7d837b21d8c',
-    [string] $Repo   = 'C:\Users\mande\projects\work\nortam\claude-powershell-lsp\worktrees\rel6-freeze',
+    [Parameter(Mandatory = $true)][string] $Commit,
+    [Parameter(Mandatory = $true)][string] $Repo,
     [string] $Root   = 'C:\Users\mande\AppData\Local\Temp\psl-273\root',
     [string] $Data   = 'C:\Users\mande\AppData\Local\Temp\psl-273\data',
     [string] $Label  = 'unlabelled',
