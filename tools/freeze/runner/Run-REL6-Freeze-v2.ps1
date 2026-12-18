@@ -141,6 +141,37 @@ function Move-Aside([string] $p) {
         Log ('renamed aside (not deleted): ' + $p + ' -> ' + $dest) 'WARN'
     }
 }
+function ConvertTo-ArgumentString([string[]] $Arguments) {
+    # One command line for Start-Process, quoted by the Windows rules -- the rules of scripts/lib/lsp-common.ps1's
+    # ConvertTo-ProcessArgumentString: a value is quoted when it is empty or holds white space or a double quote; a
+    # double quote is written \" with the backslashes before it doubled; the backslashes before the closing quote are
+    # doubled. Start-Process joins an -ArgumentList ARRAY with spaces and quotes nothing, so the sampler's path under
+    # Downloads\addtional PK reached pwsh split in two and the whole-freeze sampler never started (REL8, dispatch
+    # 000332, defect 3).
+    $parts = New-Object System.Collections.Generic.List[string]
+    foreach ($item in $Arguments) {
+        $value = [string]$item
+        if ($value.Length -gt 0 -and $value -notmatch '[\s"]') { $parts.Add($value); continue }
+        $sb = New-Object System.Text.StringBuilder
+        [void]$sb.Append('"')
+        $backslashes = 0
+        foreach ($ch in $value.ToCharArray()) {
+            if ($ch -eq [char]92) { $backslashes++; continue }
+            if ($ch -eq [char]34) {
+                [void]$sb.Append([char]92, (2 * $backslashes) + 1)
+                [void]$sb.Append([char]34)
+            } else {
+                if ($backslashes -gt 0) { [void]$sb.Append([char]92, $backslashes) }
+                [void]$sb.Append($ch)
+            }
+            $backslashes = 0
+        }
+        if ($backslashes -gt 0) { [void]$sb.Append([char]92, 2 * $backslashes) }
+        [void]$sb.Append('"')
+        $parts.Add($sb.ToString())
+    }
+    return ($parts -join ' ')
+}
 function Stop-OwnProcesses {
     # Only processes this freeze started: pwsh/powershell whose command line names one of its scratch folders.
     try {
@@ -367,7 +398,7 @@ while ($true) {
 }
 '@
 [System.IO.File]::WriteAllText($samplerPath, $samplerText, [System.Text.Encoding]::ASCII)
-$script:Sampler = Start-Process -FilePath $Pwsh -ArgumentList @('-NoLogo', '-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', $samplerPath, '-OutFile', $sampleFile) -PassThru -WindowStyle Hidden
+$script:Sampler = Start-Process -FilePath $Pwsh -ArgumentList (ConvertTo-ArgumentString @('-NoLogo', '-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', $samplerPath, '-OutFile', $sampleFile)) -PassThru -WindowStyle Hidden
 Log ('load sampler started (pid ' + $script:Sampler.Id + '), every 5 s for the whole freeze') 'OK'
 
 $pf = @('-NoLogo', '-NoProfile', '-ExecutionPolicy', 'Bypass', '-File')
