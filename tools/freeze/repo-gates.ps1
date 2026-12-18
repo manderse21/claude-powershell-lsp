@@ -20,6 +20,14 @@ param(
 
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
+
+# jq (REL8, dispatch 000332, defect 4): the release suite's Gate 4 tests pipe through jq and skip without it, and a
+# skip reads as a pass here (13 Release tests skipped at v1.36.0). Stop before any suite runs, finding jq the way
+# that suite does (tests/PowerShellLsp.Release.Tests.ps1: Get-Command jq -CommandType Application).
+if (($Only.Count -eq 0 -or $Only -contains 'release') -and
+    $null -eq (@(Get-Command jq -CommandType Application -ErrorAction SilentlyContinue) | Select-Object -First 1)) {
+    throw 'jq is not on PATH: the release suite''s Gate 4 tests pipe through jq and skip without it. Put jq on PATH and run the repo gates again.'
+}
 New-Item -ItemType Directory -Path $Out -Force | Out-Null
 
 # Guard: the worktree must actually be at C.

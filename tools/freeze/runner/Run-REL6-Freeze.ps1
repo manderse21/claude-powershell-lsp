@@ -163,6 +163,12 @@ function ConvertTo-ArgumentString([string[]] $Arguments) {
     }
     return ($parts -join ' ')
 }
+function Test-JqOnPath {
+    # jq on PATH, found the way the release suite's Gate 4 harness finds it (tests/PowerShellLsp.Release.Tests.ps1:
+    # Get-Command jq -CommandType Application). Without it those tests skip, and the repo gates read a skip as a pass:
+    # 13 Release tests skipped at v1.36.0 (REL8, dispatch 000332, defect 4).
+    return ($null -ne (@(Get-Command jq -CommandType Application -ErrorAction SilentlyContinue) | Select-Object -First 1))
+}
 function Stop-OwnProcesses {
     # Only processes this freeze started: pwsh/powershell whose command line names one of its scratch folders.
     try {
@@ -226,6 +232,7 @@ if (-not (Test-Path -LiteralPath $Ps51)) { Stop-Run ('Windows PowerShell not fou
 $ps51Ver = $PSVersionTable.PSVersion.ToString()
 if (-not (Get-Command git.exe -ErrorAction SilentlyContinue)) { Stop-Run 'git is not on PATH' }
 if (-not (Test-Path -LiteralPath (Join-Path $env:SystemRoot 'System32\tar.exe'))) { Stop-Run 'Windows tar.exe not found; stage-c.ps1 needs it' }
+if (-not $SkipGates -and -not (Test-JqOnPath)) { Stop-Run 'jq is not on PATH. Step F''s repo gates run the release suite, whose Gate 4 tests pipe through jq and skip without it (13 skipped at v1.36.0). Put jq on PATH, or run with -SkipGates, and run this again; nothing has been measured.' }
 Log ('PowerShell 7: ' + $pwshVer + ' (' + $Pwsh + '); Windows PowerShell: ' + $ps51Ver) 'OK'
 
 $agents = @(Get-Process -Name claude, node, codex -ErrorAction SilentlyContinue)
