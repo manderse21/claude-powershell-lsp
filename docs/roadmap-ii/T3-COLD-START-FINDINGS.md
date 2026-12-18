@@ -12,32 +12,40 @@
 > The code is traced at commit `ea2c515`, the base this document is added to. `scripts/` and
 > `.claude-plugin/` there are byte-identical to the same folders at `51724d7`, the commit the v1.36.0
 > freeze measured, so the code traced is the code that produced the v1.36.0 evidence. Every file and line
-> this document cites is listed in section 1.5 and checked at the head by the leg's check G3; every
-> figure in sections 2 and 5 is recomputed from the JSON file it names by the leg's check G2. No daemon,
-> analyzer or timing run was made for it: the host it was written on was not quiet.
+> this document cites is listed in section 1.5 and checked by the leg's check G3, as are the file sizes in
+> section 3; every figure in sections 2 and 5 is recomputed from the JSON file it names by the leg's check
+> G2. No daemon, analyzer or timing run was made for it: the host it was written on was not quiet.
 
 ## Findings in brief
 
-- **Two mechanisms produce every NOT-checked cold-start edit on record at v1.36.0, on both hosts.** On
-  the small file the daemon refuses a request it reads before PSES has answered `initialize` (the
-  readiness gate, section 1.2 A). On the large file the first analysis runs past the client's own 5000 ms
-  cap and the client gives up first (the cap race, section 1.2 B). The per-edit records carry a signature
-  for each, and every NOT-checked edit with a per-edit record carries one of the two (section 2.5).
-- **A second NOT-checked edit is a second refusal by the readiness gate.** The harness sends edits back to
-  back and a refused edit comes back in about one hook start-up, so the count in a session is set by how
-  long the daemon takes to turn ready after its pipe answers, measured in hook start-ups. On PowerShell 7
-  the second edit usually found the daemon ready; on Windows PowerShell 5.1 it never did (section 2.6).
-- **The 5.1 arm's hooks were not slower than PowerShell 7's.** Its refused edits came back as quickly or
-  quicker, so the extra refusal comes from the daemon side turning ready later. The evidence cannot
-  apportion that between PSES's own start under 5.1 and the daemon loop's lag, because the daemon's
-  timeline was not kept (section 2.7).
-- **Nothing on the cold-start path has changed since v1.33.0's C.** The gate, the initialization poll,
-  the warm start's place in the loop, the accept wait and every cap are present unchanged at `6ab2d24`
-  (section 3).
-- **The ranked fix is to hold the first request instead of refusing it** (section 4, candidate 1), with
-  a client-side re-ask as the alternative. Either can reach T3 MET on both hosts as T3 is measured, if
-  the held edit still fits the client's cap. The evidence cannot show that it does; a quiet-host freeze
-  that keeps the daemon logs can.
+- **Two mechanisms produce every NOT-checked cold-start edit that has a per-edit record (v1.36.0, both
+  hosts).** On the small file the daemon refuses a request it reads before it has noticed PSES's answer to
+  `initialize` (the readiness gate, section 1.2 A). On the large file the first analysis runs past the
+  client's own 5000 ms cap and the client gives up first (the cap race, 1.2 B). The code has a third path
+  to the same answer, a connect that never lands while the loop is busy (1.2 C); the records show it did
+  not occur. Each mechanism leaves a signature in the per-edit records, and every NOT-checked edit with a
+  per-edit record carries the gate's or the cap race's (section 2.5).
+- **At v1.36.0 a second NOT-checked edit was always a second refusal by the gate.** The harness sends
+  edits back to back and a refused edit comes back in about one hook start-up, so the count in a session
+  is set by how long the daemon takes to turn ready after its pipe answers, measured in hook start-ups. On
+  PowerShell 7 the second edit usually found the daemon ready; on Windows PowerShell 5.1 it never did
+  (section 2.6). At v1.33.0, which has no per-edit record, the loaded reading's large-file sessions over one
+  fit a refusal followed by a lost cap race (section 2.4).
+- **Why Windows PowerShell 5.1 is refused twice is an inference, not a measurement.** Beside the
+  PowerShell 7 run-quant sample, whose refused first edits took about as long and whose sessions all found
+  the daemon ready at the second edit, the 5.1 arm's daemon side turned ready later. The runs differ in
+  host and time, and nothing kept separates PSES's own start from the loop's lag: the daemon log records
+  when the loop noticed PSES's answer, not when PSES gave it, and PSES's own log was never kept (sections
+  2.6 and 2.7).
+- **The gate, the initialization poll, the warm start's place in the loop, the accept wait and every cap
+  are unchanged since v1.33.0's C; what each process loads at start is not.** The daemon now loads two more
+  libraries before its pipe, and what it loads there roughly doubled in size; the time from the SessionStart
+  hook's exit to the first answered ping grew with it (sections 2.6 and 3).
+- **The top-ranked candidate holds a start-up request instead of refusing it** (section 4, candidate 1);
+  a client-side re-ask ranks second. Either can reach T3 MET on both hosts as T3 is measured, as long as a
+  held edit that misses its budget is refused before the client's cap and the loop is free again before the
+  next edit connects. The evidence cannot show that it is; a quiet-host freeze that keeps the daemon's and
+  PSES's logs can.
 - **For R12:** at `51724d7` the PowerShell 7 sample of record reads MISSED on the ratified basis, and the
   three PowerShell 7 samples together read MISSED on a basis of 45 sessions; a single sample could have
   read either way (section 5.3). Section 5.4 sets out what a sample of each size can say, and section 5.5
@@ -51,58 +59,92 @@
    (`.claude-plugin/plugin.json:162`). It runs `ensure-pses.ps1` and `ensure-pssa.ps1` one after the
    other as child processes (`scripts/session-start.ps1:237`), launches the daemon detached
    (`scripts/session-start.ps1:299`) and exits. Nothing in the hook waits for the daemon.
-2. **The daemon comes up pipe-first.** `scripts/pses-daemon.ps1` loads its libraries
-   (`scripts/pses-daemon.ps1:104`), starts in state `'initializing'` (`scripts/pses-daemon.ps1:217`),
-   creates its pipe (`scripts/pses-daemon.ps1:2203`), which has exactly one instance
-   (`scripts/lib/lsp-common.ps1:4708`), writes its session record, stamping `pluginVersion` as it does
-   (`scripts/pses-daemon.ps1:2204`, `scripts/pses-daemon.ps1:2177`), and only then starts PSES
-   (`scripts/pses-daemon.ps1:2207`, `scripts/pses-daemon.ps1:504`) and sends `initialize` without
-   waiting for the answer (`scripts/pses-daemon.ps1:519`).
+2. **The daemon comes up pipe-first.** `scripts/pses-daemon.ps1` loads three libraries
+   (`scripts/pses-daemon.ps1:104`, `scripts/pses-daemon.ps1:107`, `scripts/pses-daemon.ps1:111`) and
+   starts in state `'initializing'` (`scripts/pses-daemon.ps1:217`). Its start line in the log reads the
+   plugin's version for the first time in the process (`scripts/pses-daemon.ps1:2194`,
+   `scripts/lib/lsp-common.ps1:336`). It then creates its pipe (`scripts/pses-daemon.ps1:2203`), which has
+   exactly one instance (`scripts/lib/lsp-common.ps1:4708`), writes its session record, whose
+   `pluginVersion` comes from that first read's cache (`scripts/pses-daemon.ps1:2204`,
+   `scripts/pses-daemon.ps1:2177`, `scripts/lib/lsp-common.ps1:316`), and only then starts PSES
+   (`scripts/pses-daemon.ps1:2207`, `scripts/pses-daemon.ps1:504`) and sends `initialize` without waiting
+   for the answer (`scripts/pses-daemon.ps1:519`), logging that it did (`scripts/pses-daemon.ps1:524`).
 3. **The serve loop does one thing at a time.** On each pass, while PSES is initializing, the loop reads
-   PSES's output for at most 80 ms (`scripts/pses-daemon.ps1:2249`, `scripts/pses-daemon.ps1:594`). When
-   the answer to `initialize` is there and is not an error (`scripts/pses-daemon.ps1:600`), it sets the
-   state to `'ready'` (`scripts/pses-daemon.ps1:537`) and runs the warm start
+   PSES's output for at most 80 ms (`scripts/pses-daemon.ps1:2249`, `scripts/pses-daemon.ps1:594`). A
+   response frame is only marked as seen (`scripts/pses-daemon.ps1:372`). When a pass finds the answer to
+   `initialize` and it is not an error (`scripts/pses-daemon.ps1:600`), it sets the state to `'ready'`
+   (`scripts/pses-daemon.ps1:537`), logs that PSES is initialized (`scripts/pses-daemon.ps1:538`), writes
+   `'ready'` to the session record (`scripts/pses-daemon.ps1:539`) and runs the warm start
    (`scripts/pses-daemon.ps1:540`): one synthetic document, analyzed while the loop waits up to
-   `MaxWaitMs` for its publication (`scripts/pses-daemon.ps1:570`). The loop then waits up to 500 ms for a
-   client (`scripts/pses-daemon.ps1:2281`, `scripts/pses-daemon.ps1:2282`), reads its request line within
-   5000 ms (`scripts/pses-daemon.ps1:2301`, `scripts/lib/lsp-common.ps1:4805`) and serves it before
-   anything else happens. A `ping` is answered in every state (`scripts/pses-daemon.ps1:2484`); the
-   harness's "segment A" is the time until a ping is first answered
-   (`evidence/v1.36.0/harness/measure.ps1:261`).
+   `MaxWaitMs` for its publication (`scripts/pses-daemon.ps1:570`). Only then does the pass arm the pipe to
+   accept a client, if no accept is already pending (`scripts/pses-daemon.ps1:2281`), and wait up to
+   500 ms for one (`scripts/pses-daemon.ps1:2282`). It reads the request line within 5000 ms
+   (`scripts/pses-daemon.ps1:2301`, `scripts/lib/lsp-common.ps1:4805`), logs it
+   (`scripts/pses-daemon.ps1:2327`), serves it before anything else happens, and drops the finished
+   accept, so the next one is armed only on a later pass (`scripts/pses-daemon.ps1:2290`). A `ping` is
+   answered in every state (`scripts/pses-daemon.ps1:2484`); the harness's "segment A" is the time until a
+   ping is first answered (`evidence/v1.36.0/harness/measure.ps1:261`).
 4. **Each edit is a new hook process.** Claude Code runs `scripts/lsp-client.ps1` after Write, Edit or
-   MultiEdit (`.claude-plugin/plugin.json:169`, `.claude-plugin/plugin.json:173`). The client parses the
-   file in its own process first (`scripts/lsp-client.ps1:433`); a file that parses goes on to the daemon
-   (`scripts/lsp-client.ps1:640`) under a hard cap of `TimeoutMs`, 5000 ms by default
-   (`scripts/lsp-client.ps1:21`, `scripts/lsp-client.ps1:34`): at most two connect attempts of up to
-   2000 ms each (`scripts/lsp-client.ps1:22`, `scripts/lsp-client.ps1:192`, `scripts/lsp-client.ps1:198`),
-   then a read that waits only for what is left of the cap (`scripts/lsp-client.ps1:220`).
+   MultiEdit (`.claude-plugin/plugin.json:169`, `.claude-plugin/plugin.json:173`). The client loads the
+   same large library the daemon does (`scripts/lsp-client.ps1:28`; the SessionStart hook too,
+   `scripts/session-start.ps1:45`), then runs its own passes over the file before it asks: a byte scan for
+   non-ASCII punctuation (`scripts/lsp-client.ps1:413`), the parser (`scripts/lsp-client.ps1:433`), and a
+   placeholder, a PowerShell-7-syntax and a bash-ism pass (`scripts/lsp-client.ps1:450`,
+   `scripts/lsp-client.ps1:470`, `scripts/lsp-client.ps1:489`). A parse error, or a byte-scan or
+   placeholder finding, ends the edit in the client (`scripts/lsp-client.ps1:544`); otherwise -- as for
+   both T3 fixtures -- it asks the daemon (`scripts/lsp-client.ps1:640`) under a hard cap of `TimeoutMs`,
+   5000 ms by default (`scripts/lsp-client.ps1:21`, `scripts/lsp-client.ps1:34`): at most two connect
+   attempts of up to 2000 ms each (`scripts/lsp-client.ps1:22`, `scripts/lsp-client.ps1:192`,
+   `scripts/lsp-client.ps1:198`), then a read that waits only for what is left of the cap
+   (`scripts/lsp-client.ps1:220`).
 
-### 1.2 The two ways a cold-start edit comes back NOT checked
+### 1.2 The ways a cold-start edit comes back NOT checked
 
 **A. The readiness gate -- the daemon refuses at once.** A diagnostics request the loop reads while the
-state is not `'ready'` is answered immediately with `status = 'incomplete'`, `path = 'daemon-incomplete'`
-and `analysisMs = 0` (`scripts/pses-daemon.ps1:1760`, `scripts/pses-daemon.ps1:1762`,
-`scripts/pses-daemon.ps1:1763`). The client reads the status (`scripts/lsp-client.ps1:819`) and renders
-the banner (`scripts/lsp-client.ps1:886`; its words, `scripts/lib/lsp-common.ps1:5494`), and because the
-daemon did answer, it writes a stats line whose `taken` is that path (`scripts/lsp-client.ps1:1066`;
-stats are on in every harness run, `evidence/v1.36.0/harness/measure.ps1:83`).
-Nothing waits: a refused edit costs the hook its own start-up and one pipe round trip.
+state is not `'ready'` -- or while the PSES process is not alive -- is answered immediately with
+`status = 'incomplete'`, `path = 'daemon-incomplete'` and `analysisMs = 0` (`scripts/pses-daemon.ps1:1760`,
+`scripts/pses-daemon.ps1:1762`, `scripts/pses-daemon.ps1:1763`), and the refusal is logged
+(`scripts/pses-daemon.ps1:1761`). During a cold start it is the state that refuses. The client reads the
+status (`scripts/lsp-client.ps1:819`) and, when it merged no findings of its own into the answer
+(`scripts/lsp-client.ps1:850`), renders the banner (`scripts/lsp-client.ps1:886`; its words,
+`scripts/lib/lsp-common.ps1:5494`). With findings of its own it renders those and no banner, and the
+harness, which keys on the banner, would count the edit checked (`evidence/v1.36.0/harness/measure.ps1:299`);
+neither T3 fixture has such findings. Because the daemon did answer, the client writes a stats line whose
+`taken` is that path (`scripts/lsp-client.ps1:1066`; stats are on in every harness run,
+`evidence/v1.36.0/harness/measure.ps1:83`). Nothing waits: a refused edit costs the hook its own start-up
+and one pipe round trip.
 
 **B. The cap race -- the client gives up first.** A request the loop reads once the state is `'ready'`
 is analyzed: a debounce (`scripts/pses-daemon.ps1:1812`; `DebounceMs` 150, `scripts/pses-daemon.ps1:31`),
 then a wait for PSES's publication and a quiet window after it (`SettleMs` 600,
 `scripts/pses-daemon.ps1:28`), capped at `MaxWaitMs` 5000 (`scripts/pses-daemon.ps1:1847`,
 `scripts/pses-daemon.ps1:33`). A pass with no publication by then is `'incomplete'`
-(`scripts/pses-daemon.ps1:1857`, `scripts/pses-daemon.ps1:1885`, `scripts/lib/lsp-common.ps1:5455`). But
-the client's cap is the same 5000 ms and started earlier, before its connect, so a pass that runs near the
-daemon's cap is lost at the client first: the read gives up (`scripts/lsp-client.ps1:220`), the pipe is
-still there (`scripts/lsp-client.ps1:664`), and the client writes the same banner itself
-(`scripts/lsp-client.ps1:673`) -- with no stats line, because no answer came.
+(`scripts/pses-daemon.ps1:1857`, `scripts/pses-daemon.ps1:1885`, `scripts/lib/lsp-common.ps1:5455`). A
+pass that finds anything then asks PSES for code actions and waits up to 1500 ms more for them
+(`scripts/pses-daemon.ps1:770`, `scripts/pses-daemon.ps1:790`); the small fixture always has one finding,
+so every checked small-file edit includes that round trip, however short. The client's cap is the same
+5000 ms and started earlier, before its connect, so a pass that runs near the daemon's cap is lost at the
+client first: the read gives up (`scripts/lsp-client.ps1:220`), the pipe is still there
+(`scripts/lsp-client.ps1:664`), and the client writes the same banner itself (`scripts/lsp-client.ps1:673`)
+-- with no stats line, because no answer came.
 
-Both carry the words "NOT checked", which is what the harness counts
+**C. A connect that never lands -- the client gives up before it is served.** After serving a request
+the loop drops its accept and arms the next one only on a later pass, after the initialization poll and, at
+readiness, after the warm start (`scripts/pses-daemon.ps1:2290`, `scripts/pses-daemon.ps1:2281`,
+`scripts/pses-daemon.ps1:540`). A client that arrives in between waits in its connect, two attempts of up
+to 2000 ms within the cap (`scripts/lsp-client.ps1:192`, `scripts/lsp-client.ps1:198`); if neither lands it
+logs `daemon unreachable` (`scripts/lsp-client.ps1:210`), finds the pipe present
+(`scripts/lsp-client.ps1:664`) and writes the same banner (`scripts/lsp-client.ps1:673`), again with no
+stats line. In the edit records C looks like B; the client log tells them apart, and the harness counted
+that log line for every large-file session (`evidence/v1.36.0/harness/measure.ps1:596`), finding none at
+either release (sections 2.3 and 2.4). The harness's other connect counter matches no line the client
+writes (`evidence/v1.36.0/harness/measure.ps1:597` against `scripts/lsp-client.ps1:204`) and is not used
+here.
+
+All three carry the words "NOT checked", which is what the harness counts
 (`evidence/v1.36.0/harness/measure.ps1:300`, `evidence/v1.36.0/harness/measure.ps1:299`). The harness
 also records how many stats lines each edit added (`evidence/v1.36.0/harness/measure.ps1:298`), and that
-field, with `analysisMs`, is what tells the two apart in the evidence (section 2.5).
+field, with `analysisMs`, is what tells A from B and C in the evidence (section 2.5).
 
 ### 1.3 Every wait, bound and fallback on the path
 
@@ -112,18 +154,21 @@ field, with `analysisMs`, is what tells the two apart in the evidence (section 2
 | daemon loop, each pass while initializing | PSES's output | 80 ms | the pass goes on | `scripts/pses-daemon.ps1:594` |
 | daemon loop, right after `'ready'` | the warm start's publication | `MaxWaitMs` 5000 ms | result discarded; the pass goes on | `scripts/pses-daemon.ps1:570` |
 | daemon loop, accept | a client connection | 500 ms | next pass | `scripts/pses-daemon.ps1:2282` |
+| daemon loop, after serving a request | nothing: the accept is dropped | until a later pass re-arms it | a client in between waits in its connect (C) | `scripts/pses-daemon.ps1:2290` |
 | daemon, request line | the client's one line | 5000 ms | client disconnected | `scripts/lib/lsp-common.ps1:4805` |
 | daemon, not ready | nothing: refused at once | none | `'incomplete'` (A) | `scripts/pses-daemon.ps1:1760` |
 | daemon, debounce | later edits to fold in | `DebounceMs` 150 ms | the pass starts | `scripts/pses-daemon.ps1:1812` |
 | daemon, settle | a publication, then 600 ms quiet | `MaxWaitMs` 5000 ms | `'incomplete'` | `scripts/pses-daemon.ps1:1847` |
-| client, connect | the pipe's one instance | two attempts of 2000 ms, within the cap | no answer | `scripts/lsp-client.ps1:192` |
-| client, read | the daemon's answer | what is left of the 5000 ms cap | no answer | `scripts/lsp-client.ps1:220` |
-| client, no answer | is the pipe there? | none | banner (B); no pipe: the relaunch path | `scripts/lsp-client.ps1:664` |
+| daemon, code actions | PSES's code actions, after a pass with findings | 1500 ms | answered without corrections | `scripts/pses-daemon.ps1:790` |
+| client, connect | the pipe's one instance, accepting | two attempts of 2000 ms, within the cap | no answer (C) | `scripts/lsp-client.ps1:192` |
+| client, read | the daemon's answer | what is left of the 5000 ms cap | no answer (B) | `scripts/lsp-client.ps1:220` |
+| client, no answer | is the pipe there? | none | banner (B or C); no pipe: the relaunch path | `scripts/lsp-client.ps1:664` |
 
 ### 1.4 Why a second NOT-checked edit happens
 
 The number of NOT-checked edits in a session is not a property of any one edit. It is how many edits the
-daemon reads before it turns ready (mechanism A), plus any that lose the cap race (B).
+daemon reads before it turns ready (mechanism A), plus any that lose the cap race (B) or never connect
+(C).
 
 - **The harness sends edits back to back.** After the pipe first answers a ping, it runs one hook at a
   time, each as soon as the last exits, until one comes back checked
@@ -136,25 +181,37 @@ daemon reads before it turns ready (mechanism A), plus any that lose the cap rac
   (`scripts/pses-daemon.ps1:594`) and then waits up to 500 ms for a client
   (`scripts/pses-daemon.ps1:2282`). A request accepted during that wait is answered with the state as it
   stood before the wait (`scripts/pses-daemon.ps1:1760`), even if PSES answered `initialize` meanwhile. So
-  the daemon can refuse for up to one pass longer than PSES itself needs.
-- **What decides it is not recorded.** When PSES answered `initialize`, and when the loop read the answer,
-  are in each session's daemon log, which the evidence does not hold (section 2.7). The evidence shows the
-  outcome only: on PowerShell 7 the second request usually found the daemon ready, and on Windows
-  PowerShell 5.1 it never did (section 2.6).
-- **The warm start delays the first checked edit; it does not refuse one.** It runs inside the loop right
-  after `'ready'` (`scripts/pses-daemon.ps1:540`), so the first request after readiness waits for it. No
-  NOT-checked edit on record has the cap race's signature on the small file (section 2.5).
-- **The large file never meets the gate in the evidence.** Its client spends longer before it asks: it
-  parses a far larger file in its own process (`scripts/lsp-client.ps1:433`). The records are consistent
-  with its first request arriving after the daemon is ready; its first analysis then runs past the cap
-  (B), once per session (section 2.5). That is an inference from the records, not a recorded time.
+  the daemon can refuse for up to one pass longer than PSES itself needs. And once it has served a request,
+  it accepts the next only after its next poll and, at readiness, after the warm start
+  (`scripts/pses-daemon.ps1:2290`), which is when C could happen.
+- **What decides it is not recorded.** When PSES answered `initialize` is recorded nowhere in the
+  evidence, and the daemon log would not hold it either: the daemon logs when it sent `initialize`
+  (`scripts/pses-daemon.ps1:524`) and when the loop noticed the answer (`scripts/pses-daemon.ps1:538`),
+  but only marks the answer when it reads it (`scripts/pses-daemon.ps1:372`). PSES's own log, which the
+  daemon names when it starts PSES (`scripts/pses-daemon.ps1:460`, `scripts/pses-daemon.ps1:476`), would
+  hold PSES's side. Neither log is in the evidence (section 2.7). The evidence shows the outcome only: on
+  PowerShell 7 the second request usually found the daemon ready, and on Windows PowerShell 5.1 it never
+  did (section 2.6).
+- **The warm start delays the first checked edit; on record it refused none and no connect failed.** It
+  runs inside the loop right after `'ready'` (`scripts/pses-daemon.ps1:540`), so the first request after
+  readiness waits for it, either connected or, after a served request, in its connect (C). No NOT-checked
+  edit on record has the cap race's signature on the small file, and no large-file session logged a failed
+  connect (section 2.5).
+- **The large file met the gate only under load.** At v1.36.0 no large-file NOT-checked edit has the
+  gate's signature. Its client spends longer before it asks: it scans and parses a far larger file in its
+  own process (`scripts/lsp-client.ps1:413`, `scripts/lsp-client.ps1:433`); with its start-up and exit,
+  that is the part of each large-file NOT-checked wall that lies outside the cap (section 2.3). The records
+  fit its first request arriving after the daemon is ready and its first analysis then losing the cap race,
+  once per session. At v1.33.0, in the loaded reading's large-file sessions over one, they fit a refusal
+  followed by a lost race (section 2.4). Both are inferences from the records, not recorded times.
 
 ### 1.5 Citation table
 
-Every `file:line` above and below is a row here. G3 checks each row at the head: the file exists, the
-line exists, and it contains the literal text in the third column. The last column says whether the same
-text is in the same file at `6ab2d24`, the v1.33.0 release commit; `n/a` marks evidence and maintainer
-files, which are not part of the shipped path.
+Every `file:line` above and below is a row here. G3 checks each row: the file exists, the line exists,
+and it contains the literal text in the third column -- at the head, or at `6ab2d24` for a row whose
+location starts with that commit. The last column says whether a head row's text is in the same file at
+`6ab2d24`, the v1.33.0 release commit; `n/a` marks evidence and maintainer files, which are not part of the
+shipped path, and the rows read at `6ab2d24` themselves.
 
 | Id | File:line | Literal text on that line | At `6ab2d24` |
 |---|---|---|---|
@@ -212,6 +269,48 @@ files, which are not part of the shipped path.
 | C52 | `scripts/lsp-client.ps1:686` | `Start-Sleep -Milliseconds 250` | yes |
 | C53 | `scripts/lsp-client.ps1:166` | `THE REQUEST LINE IS BUILT BEFORE CONNECTING` | no |
 | C54 | `scripts/pses-daemon.ps1:484` | `if (Test-WindowsPowerShellHost -HostExe $hostExe) { $childModulePath = Get-WindowsPowerShellModulePath` | no |
+| C55 | `scripts/pses-daemon.ps1:461` | `$sess = Join-Path $logDir ('pses-server-' + $stamp + '.json')` | yes |
+| C56 | `scripts/session-start.ps1:57` | `$PreferredHost     = Get-PluginOption    'ps_host'` | yes |
+| C57 | `scripts/session-start.ps1:239` | `$stepOut = & $hostExe -NoLogo` | yes |
+| C58 | `scripts/pses-daemon.ps1:552` | `~0.77s warm / ~2.2s cold-box on top` | yes |
+| C59 | `scripts/pses-daemon.ps1:107` | `. (Join-Path $PSScriptRoot 'lib/lsp-scan-receipt.ps1')` | no |
+| C60 | `scripts/pses-daemon.ps1:111` | `. (Join-Path $PSScriptRoot 'lib/lsp-policy.ps1')` | no |
+| C61 | `scripts/pses-daemon.ps1:2194` | `(Get-VersionStamp)` | yes |
+| C62 | `scripts/lib/lsp-common.ps1:336` | `return ('powershell-lsp ' + (Get-PluginVersion))` | yes |
+| C63 | `scripts/lib/lsp-common.ps1:316` | `return $script:PluginVersionCache` | yes |
+| C64 | `scripts/pses-daemon.ps1:524` | `Write-DLog 'PSES launched; initialize sent` | yes |
+| C65 | `scripts/pses-daemon.ps1:538` | `Write-DLog 'PSES initialized'` | yes |
+| C66 | `scripts/pses-daemon.ps1:372` | `$script:respSeen[[string]$id] = $true` | yes |
+| C67 | `scripts/pses-daemon.ps1:460` | `$pseLog = Join-Path $logDir ('pses-server-' + $stamp + '.log')` | yes |
+| C68 | `scripts/pses-daemon.ps1:476` | `'-LogPath', $pseLog` | yes |
+| C69 | `scripts/pses-daemon.ps1:1761` | `diagnostics request while not ready (state=` | yes |
+| C70 | `scripts/pses-daemon.ps1:2327` | `Write-DLog ('request action=` | yes |
+| C71 | `scripts/pses-daemon.ps1:2290` | `$connectTask = $null` | yes |
+| C72 | `scripts/pses-daemon.ps1:790` | `-MaxMs $WaitMs` | yes |
+| C73 | `scripts/pses-daemon.ps1:770` | `[int]$WaitMs = 1500` | yes |
+| C74 | `scripts/pses-daemon.ps1:720` | `$script:psesState = 'respawning'` | yes |
+| C75 | `scripts/pses-daemon.ps1:737` | `$script:psesGaveUp = $true` | yes |
+| C76 | `scripts/lsp-client.ps1:204` | `'connect attempt '` | yes |
+| C77 | `scripts/lsp-client.ps1:210` | `daemon unreachable (degrading to log-only)` | yes |
+| C78 | `scripts/lsp-client.ps1:850` | `if ($diags.Count -gt 0) {` | yes |
+| C79 | `scripts/lsp-client.ps1:413` | `Find-NonAsciiSmuggling -Path $path` | yes |
+| C80 | `scripts/lsp-client.ps1:450` | `Find-CommandLinePlaceholder -Tokens $ptoks` | yes |
+| C81 | `scripts/lsp-client.ps1:470` | `Find-Ps7OnlySyntax -Ast $parsedAst` | yes |
+| C82 | `scripts/lsp-client.ps1:489` | `Find-BashIsm -Ast $parsedAst` | yes |
+| C83 | `scripts/lsp-client.ps1:544` | `if ($hasParseErrors -or $hasPrePssa) {` | yes |
+| C84 | `scripts/lsp-client.ps1:685` | `while ($null -eq $resp -and $swTotal.ElapsedMilliseconds -lt $HardCapMs) {` | yes |
+| C85 | `scripts/lib/lsp-scan-common.ps1:1400` | `-eq 'ready') { return $o }` | yes |
+| C86 | `scripts/lib/lsp-scan-common.ps1:1153` | `timeoutMs         = '18000'` | no |
+| C87 | `scripts/session-start.ps1:286` | `Invoke-Reap $sessionId` | yes |
+| C88 | `scripts/session-start.ps1:208` | `'stale-or-superseded current session'` | yes |
+| C89 | `scripts/ensure-pses.ps1:201` | `Rename-Item -LiteralPath $installDir` | yes |
+| C90 | `scripts/ensure-pses.ps1:34` | `$marker = Join-Path $dataRoot ('pses-' + $PsesTag + '.ok')` | yes |
+| C91 | `scripts/ensure-pssa.ps1:374` | `Remove-Item -LiteralPath $dest -Recurse -Force` | yes |
+| C92 | `scripts/ensure-pssa.ps1:73` | `$marker = Join-Path $vendorDir ('.pssa-' + $PssaVersion + '.ok')` | yes |
+| C93 | `scripts/pses-daemon.ps1:539` | `Write-SessionFile $pipeName 'ready'` | yes |
+| C94 | `scripts/lsp-client.ps1:28` | `. (Join-Path $PSScriptRoot 'lib/lsp-common.ps1')` | yes |
+| C95 | `scripts/session-start.ps1:45` | `. (Join-Path $PSScriptRoot 'lib/lsp-common.ps1')` | yes |
+| C96 | `scripts/lsp-client.ps1:687` | `$resp = Get-Diagnostics $pipeName $path $ConnectTimeoutMs $HardCapMs` | yes |
 | H01 | `evidence/v1.36.0/harness/measure.ps1:66` | `$psi.FileName = $HostExe` | n/a |
 | H02 | `evidence/v1.36.0/harness/measure.ps1:261` | `$ping = Invoke-DaemonAction -SessionId $Sid -Action 'ping' -ConnectMs 300` | n/a |
 | H03 | `evidence/v1.36.0/harness/measure.ps1:298` | `StatsDelta  = ($after - $before)` | n/a |
@@ -226,6 +325,19 @@ files, which are not part of the shipped path.
 | H12 | `evidence/v1.36.0/harness/measure.ps1:578` | `for ($k = 1; $k -le $Cap; $k++) {` | n/a |
 | H13 | `evidence/v1.36.0/harness/measure.ps1:83` | `$psi.EnvironmentVariables['CLAUDE_PLUGIN_OPTION_enableStats'] = 'true'` | n/a |
 | H14 | `evidence/v1.36.0/harness/measure.ps1:561` | `param([int] $Sessions = 5, [int] $Cap = 15)` | n/a |
+| H15 | `evidence/v1.36.0/harness/runner/Run-REL6-Freeze-v2.ps1:443` | `'-HostExe', 'powershell'` | n/a |
+| H16 | `evidence/v1.36.0/harness/measure.ps1:590` | `-Filter 'pses-server-*.json'` | n/a |
+| H17 | `evidence/v1.36.0/harness/measure.ps1:596` | `'daemon unreachable'` | n/a |
+| H18 | `evidence/v1.36.0/harness/measure.ps1:597` | `'connect attempt failed'` | n/a |
+| H19 | `evidence/v1.36.0/harness/measure.ps1:231` | `foreach ($f in @('pses-daemon.log', 'lsp-client.log', 'stats.jsonl'))` | n/a |
+| H20 | `evidence/v1.36.0/harness/t3-quiet-rerun.ps1:261` | `-Block $b.name -Base $Base 2>&1` | n/a |
+| H21 | `evidence/v1.36.0/harness/run-quant.ps1:47` | `-File (Join-Path $bin 'measure.ps1') -Block $b.name` | n/a |
+| H22 | `evidence/v1.36.0/README.md:114` | `5.1 arm (step E) -- disclosure only` | n/a |
+| H23 | `evidence/v1.36.0/README.md:113` | `run-quant (step B2)` | n/a |
+| H24 | `evidence/v1.36.0/harness/measure.ps1:386` | `while ($prime -lt 8) {` | n/a |
+| O01 | `6ab2d24:scripts/pses-daemon.ps1:1462` | `(Get-VersionStamp)` | n/a |
+| O02 | `6ab2d24:scripts/pses-daemon.ps1:1471` | `$server = New-DaemonPipeServer -PipeName $pipeName` | n/a |
+| O03 | `6ab2d24:scripts/pses-daemon.ps1:95` | `. (Join-Path $PSScriptRoot 'lib/lsp-common.ps1')` | n/a |
 | T01 | `tools/freeze/t3-quiet-rerun.ps1:264` | `-Block $b.name -Base $Base -Commit $Commit -Tree $Tree -RunTag $RunTag` | n/a |
 | T02 | `tools/freeze/run-quant.ps1:53` | `-Block $b.name -Commit $Commit -Tree $Tree -RunTag $RunTag` | n/a |
 | T03 | `tools/freeze/runner/Run-REL6-Freeze-v2.ps1:465` | `'-HostExe', 'powershell'` | n/a |
@@ -241,6 +353,11 @@ files, which are not part of the shipped path.
 | T13 | `tools/freeze/slo-report.ps1:125` | `$t6Pass = ($wallDrift -le 0` | n/a |
 | T14 | `tools/freeze/measure.ps1:666` | `'m2'   { Invoke-M2   -Reps $(if ($N) { $N } else { 10 })` | n/a |
 | T15 | `tools/freeze/measure.ps1:668` | `'m4b'  { Invoke-M4b  -Sessions $(if ($N) { $N } else { 5 })` | n/a |
+| T16 | `tools/freeze/measure.ps1:231` | `foreach ($f in @('pses-daemon.log', 'lsp-client.log', 'stats.jsonl'))` | n/a |
+| T17 | `tools/freeze/slo-report.ps1:62` | `$roundTrips.Add([double]$s.keptAnalysis[$i] + $ca)` | n/a |
+| T18 | `tools/freeze/slo-report.ps1:71` | `$m1Over   = $(if ($m1Worst  -gt $cap)` | n/a |
+| T19 | `tools/freeze/t3-render-result.ps1:121` | `if ([int]$s.unchecked -gt ([int]$s.edits - 1)) { $coldStartOnly = $false }` | n/a |
+| T20 | `tools/freeze/t3-quiet-rerun.ps1:263` | `& pwsh -NoLogo -NoProfile -ExecutionPolicy Bypass -File (Join-Path $Harness 'measure.ps1')` | n/a |
 
 ## 2. What the evidence shows
 
@@ -266,7 +383,7 @@ The raw files agree with the verdict files rendered from them: `v1.33.0/results/
 count is the loaded reading's own (G2 fails on any disagreement). The v1.33.0 files do not name a host;
 that harness started every hook with `pwsh` (`evidence/v1.33.0/harness/measure.ps1:49`). The v1.36.0
 harness started every hook with the host it was given (`evidence/v1.36.0/harness/measure.ps1:66`), and
-the 5.1 arm gave it `powershell` (`tools/freeze/runner/Run-REL6-Freeze-v2.ps1:465`).
+the 5.1 arm gave it `powershell` (`evidence/v1.36.0/harness/runner/Run-REL6-Freeze-v2.ps1:443`).
 
 ### 2.2 Every NOT-checked edit at v1.36.0 -- small file
 
@@ -321,36 +438,39 @@ edit is `eN W (a)`. Files: `v1.36.0/results/t3-rerun-m2.json` (10:54), `t3-sampl
 ### 2.3 Every NOT-checked edit at v1.36.0 -- large file
 
 Same cell notation. Files: `v1.36.0/results/t3-rerun-m4b.json`, `t3-sample1-1038/m4b.json`, `m4b.json`
-and `ps51-m4b.json`, each from `per_session[]`. "Not settled" counts the daemon log's `analysis did not
-settle` lines for the session, which the harness read before deleting the log
-(`evidence/v1.36.0/harness/measure.ps1:604`). Every large-file session ran the same fixed number of edits
-whatever their answers (`evidence/v1.36.0/harness/measure.ps1:561`,
+and `ps51-m4b.json`, each from `per_session[]`. Every large-file session ran the same fixed number of
+edits whatever their answers (`evidence/v1.36.0/harness/measure.ps1:561`,
 `evidence/v1.36.0/harness/measure.ps1:578`), each with a cap of its own far above the client's
 (`evidence/v1.36.0/harness/measure.ps1:579`); only the NOT-checked ones and the first checked one are
-shown.
+shown. The harness read each session's logs before deleting them: "not settled" counts the daemon log's
+`analysis did not settle` lines (`evidence/v1.36.0/harness/measure.ps1:604`), "client unreachable" the
+client log's `daemon unreachable` lines (`evidence/v1.36.0/harness/measure.ps1:596`), and "PSES starts"
+the session's PSES session-details files, one per PSES the daemon starts (`scripts/pses-daemon.ps1:461`,
+`evidence/v1.36.0/harness/measure.ps1:590`); "stats lines" is the session's stats-line count against its
+edits.
 
-| Sample | Session | Ping answered, ms from start | NOT-checked edits | First checked edit | Not settled | First checked, ms from start (`convergeMs`) |
-|---|---|---|---|---|---|---|
-| v1.36.0 10:54 | 1 | 2816 | e1 7815 (0, 0) | e2 5387 (1864) | 1 | 16097 |
-| v1.36.0 10:54 | 2 | 2719 | e1 7785 (0, 0) | e2 5422 (1858) | 1 | 15959 |
-| v1.36.0 10:54 | 3 | 2727 | e1 7712 (0, 0) | e2 5794 (1880) | 1 | 16265 |
-| v1.36.0 10:54 | 4 | 2760 | e1 8288 (0, 0) | e2 5746 (1941) | 1 | 16822 |
-| v1.36.0 10:54 | 5 | 2692 | e1 8040 (0, 0) | e2 5699 (1868) | 1 | 16464 |
-| v1.36.0 10:38 | 1 | 3147 | e1 8383 (0, 0) | e2 5955 (1957) | 1 | 17587 |
-| v1.36.0 10:38 | 2 | 3148 | e1 8691 (0, 0) | e2 4941 (738) | 1 | 16815 |
-| v1.36.0 10:38 | 3 | 3161 | e1 8467 (0, 0) | e2 5910 (1978) | 1 | 17574 |
-| v1.36.0 10:38 | 4 | 3086 | e1 8848 (0, 0) | e2 5880 (1977) | 1 | 17858 |
-| v1.36.0 10:38 | 5 | 2951 | e1 8253 (0, 0) | e2 6240 (2002) | 1 | 17473 |
-| v1.36.0 run-quant | 1 | 3321 | e1 8561 (0, 0) | e2 6708 (2118) | 1 | 18690 |
-| v1.36.0 run-quant | 2 | 2671 | e1 7887 (0, 0) | e2 5379 (1955) | 1 | 15968 |
-| v1.36.0 run-quant | 3 | 2700 | e1 7786 (0, 0) | e2 5430 (1876) | 1 | 15946 |
-| v1.36.0 run-quant | 4 | 2702 | e1 8099 (0, 0) | e2 4160 (740) | 1 | 14993 |
-| v1.36.0 run-quant | 5 | 2719 | e1 7912 (0, 0) | e2 5224 (1847) | 1 | 15885 |
-| v1.36.0 5.1 arm | 1 | 3188 | e1 8766 (0, 0) | e2 6648 (2101) | 1 | 18678 |
-| v1.36.0 5.1 arm | 2 | 2822 | e1 8034 (0, 0) | e2 5450 (1820) | 1 | 16338 |
-| v1.36.0 5.1 arm | 3 | 2703 | e1 8061 (0, 0) | e2 5405 (1788) | 1 | 16191 |
-| v1.36.0 5.1 arm | 4 | 2696 | e1 7935 (0, 0) | e2 5303 (1820) | 1 | 15958 |
-| v1.36.0 5.1 arm | 5 | 2802 | e1 8047 (0, 0) | e2 5279 (1763) | 1 | 16149 |
+| Sample | Session | Ping answered, ms from start | NOT-checked edits | First checked edit | Not settled | Client unreachable | PSES starts | Stats lines | First checked, ms from start (`convergeMs`) |
+|---|---|---|---|---|---|---|---|---|---|
+| v1.36.0 10:54 | 1 | 2816 | e1 7815 (0, 0) | e2 5387 (1864) | 1 | 0 | 1 | 14 of 15 | 16097 |
+| v1.36.0 10:54 | 2 | 2719 | e1 7785 (0, 0) | e2 5422 (1858) | 1 | 0 | 1 | 14 of 15 | 15959 |
+| v1.36.0 10:54 | 3 | 2727 | e1 7712 (0, 0) | e2 5794 (1880) | 1 | 0 | 1 | 14 of 15 | 16265 |
+| v1.36.0 10:54 | 4 | 2760 | e1 8288 (0, 0) | e2 5746 (1941) | 1 | 0 | 1 | 14 of 15 | 16822 |
+| v1.36.0 10:54 | 5 | 2692 | e1 8040 (0, 0) | e2 5699 (1868) | 1 | 0 | 1 | 14 of 15 | 16464 |
+| v1.36.0 10:38 | 1 | 3147 | e1 8383 (0, 0) | e2 5955 (1957) | 1 | 0 | 1 | 14 of 15 | 17587 |
+| v1.36.0 10:38 | 2 | 3148 | e1 8691 (0, 0) | e2 4941 (738) | 1 | 0 | 1 | 14 of 15 | 16815 |
+| v1.36.0 10:38 | 3 | 3161 | e1 8467 (0, 0) | e2 5910 (1978) | 1 | 0 | 1 | 14 of 15 | 17574 |
+| v1.36.0 10:38 | 4 | 3086 | e1 8848 (0, 0) | e2 5880 (1977) | 1 | 0 | 1 | 14 of 15 | 17858 |
+| v1.36.0 10:38 | 5 | 2951 | e1 8253 (0, 0) | e2 6240 (2002) | 1 | 0 | 1 | 14 of 15 | 17473 |
+| v1.36.0 run-quant | 1 | 3321 | e1 8561 (0, 0) | e2 6708 (2118) | 1 | 0 | 1 | 14 of 15 | 18690 |
+| v1.36.0 run-quant | 2 | 2671 | e1 7887 (0, 0) | e2 5379 (1955) | 1 | 0 | 1 | 14 of 15 | 15968 |
+| v1.36.0 run-quant | 3 | 2700 | e1 7786 (0, 0) | e2 5430 (1876) | 1 | 0 | 1 | 14 of 15 | 15946 |
+| v1.36.0 run-quant | 4 | 2702 | e1 8099 (0, 0) | e2 4160 (740) | 1 | 0 | 1 | 14 of 15 | 14993 |
+| v1.36.0 run-quant | 5 | 2719 | e1 7912 (0, 0) | e2 5224 (1847) | 1 | 0 | 1 | 14 of 15 | 15885 |
+| v1.36.0 5.1 arm | 1 | 3188 | e1 8766 (0, 0) | e2 6648 (2101) | 1 | 0 | 1 | 14 of 15 | 18678 |
+| v1.36.0 5.1 arm | 2 | 2822 | e1 8034 (0, 0) | e2 5450 (1820) | 1 | 0 | 1 | 14 of 15 | 16338 |
+| v1.36.0 5.1 arm | 3 | 2703 | e1 8061 (0, 0) | e2 5405 (1788) | 1 | 0 | 1 | 14 of 15 | 16191 |
+| v1.36.0 5.1 arm | 4 | 2696 | e1 7935 (0, 0) | e2 5303 (1820) | 1 | 0 | 1 | 14 of 15 | 15958 |
+| v1.36.0 5.1 arm | 5 | 2802 | e1 8047 (0, 0) | e2 5279 (1763) | 1 | 0 | 1 | 14 of 15 | 16149 |
 
 The large file is `scripts/lib/lsp-common.ps1` of the tree measured, and it grew between the releases:
 
@@ -359,53 +479,66 @@ The large file is `scripts/lib/lsp-common.ps1` of the tree measured, and it grew
 | v1.33.0 quiet re-run | 263073 bytes, 4595 lines | `v1.33.0/results/t3-rerun-m4b.json` |
 | v1.36.0 10:54 | 485868 bytes, 7958 lines | `v1.36.0/results/t3-rerun-m4b.json` |
 
+The hook's time outside the client's cap on these edits -- its start-up, its own passes over the file and
+its exit -- read as each large-file NOT-checked wall less the cap (`TimeoutMs`, `scripts/lsp-client.ps1:21`):
+
+| Large-file NOT-checked edits | Wall less the cap, ms |
+|---|---|
+| v1.36.0 10:54 (5) | 2712-3288 |
+| v1.36.0 10:38 (5) | 3253-3848 |
+| v1.36.0 run-quant (5) | 2786-3561 |
+| v1.36.0 5.1 arm (5) | 2935-3766 |
+| all four samples (20) | 2712-3848 |
+
 ### 2.4 v1.33.0 -- sessions only, no per-edit record
 
 **The per-edit timing of the NOT-checked edits at v1.33.0 is not in the evidence.**
 `evidence/v1.33.0/results/t3-rerun-m2.json`, `t3-rerun-m4b.json`, `m2.json` and `m4b.json` record each
 session, not each edit (the per-edit record, `editDetail`, was first kept at v1.36.0; section 2.1). What
-they do hold, for every session (files as in section 2.1; the last column is the daemon log's `settled=True`
-and `analysis did not settle` counts, large file only):
+they do hold, for every session (files as in section 2.1; the last three columns, large file only, are the
+daemon log's settled and not-settled pass counts, the stats lines against the edits, and the client log's
+`daemon unreachable` count):
 
-| Sample | Fixture | Session | Ping answered, ms from start | First checked, ms from start | Edits to the first checked | NOT checked | Daemon passes settled / not settled |
-|---|---|---|---|---|---|---|---|
-| v1.33.0 quiet re-run | small | 1 | 2848 | 7953 | 2 | 1 | - |
-| v1.33.0 quiet re-run | small | 2 | 2375 | 7237 | 2 | 1 | - |
-| v1.33.0 quiet re-run | small | 3 | 2459 | 7039 | 2 | 1 | - |
-| v1.33.0 quiet re-run | small | 4 | 2430 | 7014 | 2 | 1 | - |
-| v1.33.0 quiet re-run | small | 5 | 2286 | 7777 | 3 | 2 | - |
-| v1.33.0 quiet re-run | small | 6 | 2325 | 7147 | 2 | 1 | - |
-| v1.33.0 quiet re-run | small | 7 | 2283 | 6901 | 2 | 1 | - |
-| v1.33.0 quiet re-run | small | 8 | 2295 | 6865 | 2 | 1 | - |
-| v1.33.0 quiet re-run | small | 9 | 2217 | 6759 | 2 | 1 | - |
-| v1.33.0 quiet re-run | small | 10 | 2216 | 6719 | 2 | 1 | - |
-| v1.33.0 quiet re-run | large | 1 | 2389 | 13667 | 2 | 1 | 15 / 0 of 15 edits |
-| v1.33.0 quiet re-run | large | 2 | 2407 | 13926 | 2 | 1 | 15 / 0 of 15 edits |
-| v1.33.0 quiet re-run | large | 3 | 2226 | 13310 | 2 | 1 | 15 / 0 of 15 edits |
-| v1.33.0 quiet re-run | large | 4 | 2504 | 13630 | 2 | 1 | 14 / 1 of 15 edits |
-| v1.33.0 quiet re-run | large | 5 | 2412 | 14260 | 2 | 1 | 14 / 1 of 15 edits |
-| v1.33.0 loaded reading | small | 1 | 8307 | 17656 | 2 | 1 | - |
-| v1.33.0 loaded reading | small | 2 | 7632 | 17164 | 2 | 1 | - |
-| v1.33.0 loaded reading | small | 3 | 7809 | 17474 | 2 | 1 | - |
-| v1.33.0 loaded reading | small | 4 | 7607 | 16735 | 2 | 1 | - |
-| v1.33.0 loaded reading | small | 5 | 7968 | 19356 | 2 | 1 | - |
-| v1.33.0 loaded reading | small | 6 | 7349 | 16167 | 2 | 1 | - |
-| v1.33.0 loaded reading | small | 7 | 5887 | 15561 | 3 | 2 | - |
-| v1.33.0 loaded reading | small | 8 | 9406 | 20056 | 2 | 1 | - |
-| v1.33.0 loaded reading | small | 9 | 15931 | 28925 | 3 | 2 | - |
-| v1.33.0 loaded reading | small | 10 | 8773 | 20650 | 3 | 2 | - |
-| v1.33.0 loaded reading | large | 1 | 7634 | 27578 | 2 | 1 | 14 / 1 of 15 edits |
-| v1.33.0 loaded reading | large | 2 | 6545 | 32947 | 3 | 2 | 13 / 1 of 15 edits |
-| v1.33.0 loaded reading | large | 3 | 10218 | 32020 | 2 | 1 | 14 / 1 of 15 edits |
-| v1.33.0 loaded reading | large | 4 | 7123 | 32901 | 3 | 2 | 13 / 1 of 15 edits |
-| v1.33.0 loaded reading | large | 5 | 7086 | 32978 | 3 | 2 | 13 / 1 of 15 edits |
+| Sample | Fixture | Session | Ping answered, ms from start | First checked, ms from start | Edits to the first checked | NOT checked | Daemon passes settled / not settled | Stats lines | Client unreachable |
+|---|---|---|---|---|---|---|---|---|---|
+| v1.33.0 quiet re-run | small | 1 | 2848 | 7953 | 2 | 1 | - | - | - |
+| v1.33.0 quiet re-run | small | 2 | 2375 | 7237 | 2 | 1 | - | - | - |
+| v1.33.0 quiet re-run | small | 3 | 2459 | 7039 | 2 | 1 | - | - | - |
+| v1.33.0 quiet re-run | small | 4 | 2430 | 7014 | 2 | 1 | - | - | - |
+| v1.33.0 quiet re-run | small | 5 | 2286 | 7777 | 3 | 2 | - | - | - |
+| v1.33.0 quiet re-run | small | 6 | 2325 | 7147 | 2 | 1 | - | - | - |
+| v1.33.0 quiet re-run | small | 7 | 2283 | 6901 | 2 | 1 | - | - | - |
+| v1.33.0 quiet re-run | small | 8 | 2295 | 6865 | 2 | 1 | - | - | - |
+| v1.33.0 quiet re-run | small | 9 | 2217 | 6759 | 2 | 1 | - | - | - |
+| v1.33.0 quiet re-run | small | 10 | 2216 | 6719 | 2 | 1 | - | - | - |
+| v1.33.0 quiet re-run | large | 1 | 2389 | 13667 | 2 | 1 | 15 / 0 | 14 of 15 | 0 |
+| v1.33.0 quiet re-run | large | 2 | 2407 | 13926 | 2 | 1 | 15 / 0 | 14 of 15 | 0 |
+| v1.33.0 quiet re-run | large | 3 | 2226 | 13310 | 2 | 1 | 15 / 0 | 14 of 15 | 0 |
+| v1.33.0 quiet re-run | large | 4 | 2504 | 13630 | 2 | 1 | 14 / 1 | 14 of 15 | 0 |
+| v1.33.0 quiet re-run | large | 5 | 2412 | 14260 | 2 | 1 | 14 / 1 | 14 of 15 | 0 |
+| v1.33.0 loaded reading | small | 1 | 8307 | 17656 | 2 | 1 | - | - | - |
+| v1.33.0 loaded reading | small | 2 | 7632 | 17164 | 2 | 1 | - | - | - |
+| v1.33.0 loaded reading | small | 3 | 7809 | 17474 | 2 | 1 | - | - | - |
+| v1.33.0 loaded reading | small | 4 | 7607 | 16735 | 2 | 1 | - | - | - |
+| v1.33.0 loaded reading | small | 5 | 7968 | 19356 | 2 | 1 | - | - | - |
+| v1.33.0 loaded reading | small | 6 | 7349 | 16167 | 2 | 1 | - | - | - |
+| v1.33.0 loaded reading | small | 7 | 5887 | 15561 | 3 | 2 | - | - | - |
+| v1.33.0 loaded reading | small | 8 | 9406 | 20056 | 2 | 1 | - | - | - |
+| v1.33.0 loaded reading | small | 9 | 15931 | 28925 | 3 | 2 | - | - | - |
+| v1.33.0 loaded reading | small | 10 | 8773 | 20650 | 3 | 2 | - | - | - |
+| v1.33.0 loaded reading | large | 1 | 7634 | 27578 | 2 | 1 | 14 / 1 | 14 of 15 | 0 |
+| v1.33.0 loaded reading | large | 2 | 6545 | 32947 | 3 | 2 | 13 / 1 | 14 of 15 | 0 |
+| v1.33.0 loaded reading | large | 3 | 10218 | 32020 | 2 | 1 | 14 / 1 | 14 of 15 | 0 |
+| v1.33.0 loaded reading | large | 4 | 7123 | 32901 | 3 | 2 | 13 / 1 | 14 of 15 | 0 |
+| v1.33.0 loaded reading | large | 5 | 7086 | 32978 | 3 | 2 | 13 / 1 | 14 of 15 | 0 |
 
 Two things follow from these rows without a per-edit record. In some of the quiet re-run's large-file
-sessions the daemon logged a settled pass for every edit, and still one edit came back NOT checked: that
-edit's pass finished inside the daemon's cap but after the client's, which is the cap race (B) seen from
-the daemon's side. And in the loaded reading's large-file sessions over one, the daemon logged one
-pass fewer than the session had edits: one edit left no pass at all, which is what a refusal by the gate
-(A) leaves -- an inference, as no per-edit record exists to confirm it.
+sessions the daemon logged a settled pass for every edit, and still one edit came back NOT checked, with
+one stats line missing and no failed connect: that edit's pass finished inside the daemon's cap but after
+the client's -- the cap race (B) seen from the daemon's side. And in the loaded reading's large-file
+sessions over one, the daemon logged one pass fewer than the session had edits, one stats line is missing,
+and no connect failed: that fits one edit refused by the gate (A: a stats line and no pass) and one lost
+cap race (B: a pass and no stats line). It is an inference; no per-edit record exists to confirm it.
 
 ### 2.5 Two signatures, and every NOT-checked edit has one
 
@@ -413,9 +546,14 @@ Mechanism A leaves a stats line (the daemon answered, `scripts/lsp-client.ps1:10
 `analysisMs` (`scripts/pses-daemon.ps1:1763`). No other answer fits, in a session whose file changes on
 every edit and which later checks one: a pass that did not settle reports the time it waited; a cache
 hit, which also reports zero, cannot happen when every edit changes the file; and `'unavailable'` and
-`'degraded'`, the other answers that carry the words, last for the daemon's whole life. Mechanism B
-leaves no stats line, because the client got no answer, after a wall longer than the client's cap.
-Counted over every NOT-checked edit at v1.36.0 (files as in sections 2.2 and 2.3):
+`'degraded'`, the other answers that carry the words, last for the daemon's whole life. The signature
+identifies the gate's branch, not the `'initializing'` state: the same branch refuses while PSES is being
+restarted (`scripts/pses-daemon.ps1:720`) and once restarts are exhausted (`scripts/pses-daemon.ps1:737`).
+The large-file sessions record one PSES start each (section 2.3), so none restarted; the small-file block
+keeps no such count, so a restart there is not excluded by any record. Mechanisms B and C leave no stats
+line, after a wall longer than the client's cap; no large-file session logged a failed connect (section
+2.3), so those NOT-checked edits are lost cap races. Counted over every NOT-checked edit at v1.36.0 (files
+as in sections 2.2 and 2.3):
 
 | Sample | Small-file NOT-checked edits | of them: stats line added, zero `analysisMs` (wall range) | Large-file NOT-checked edits | of them: no stats line (wall range) | Neither signature |
 |---|---|---|---|---|---|
@@ -423,16 +561,18 @@ Counted over every NOT-checked edit at v1.36.0 (files as in sections 2.2 and 2.3
 | v1.36.0 10:38 | 11 | 11 (1183-1692 ms) | 5 | 5 (8253-8848 ms) | 0 |
 | v1.36.0 run-quant | 10 | 10 (995-1084 ms) | 5 | 5 (7786-8561 ms) | 0 |
 | v1.36.0 5.1 arm | 20 | 20 (941-1127 ms) | 5 | 5 (7935-8766 ms) | 0 |
-| every NOT-checked edit precedes its session's first checked edit | yes, in all 60 sessions |
+| no NOT-checked edit after the session's first checked edit | observed in the 20 large-file sessions, which run every edit; the 40 small-file sessions end at their first checked edit |
 
-So, at v1.36.0: every small-file NOT-checked edit was a refusal by the readiness gate, on both hosts;
-every large-file NOT-checked edit was a lost cap race, on both hosts; and no session was refused after
-its first checked edit, so the cold-start clause holds everywhere.
+So, at v1.36.0: every small-file NOT-checked edit was a refusal by the gate's branch, on both hosts; every
+large-file NOT-checked edit was a lost cap race, on both hosts; and no large-file session had a NOT-checked
+edit after its first checked edit. The small-file block stops at its first checked edit
+(`evidence/v1.36.0/harness/measure.ps1:451`), so it cannot show one, and the cold-start clause holds there by
+construction.
 
 ### 2.6 The timing envelope, and why Windows PowerShell 5.1 misses on every small-file cold start
 
 Small file, v1.36.0. "Begins after the ping" adds up the walls of the edits before the first checked one;
-it leaves out the harness's own time between edits, shown in the last row. Files as in section 2.2.
+it leaves out the harness's own time between edits, shown in its own row. Files as in section 2.2.
 
 | Small file | PowerShell 7, the three v1.36.0 samples | Windows PowerShell 5.1 arm |
 |---|---|---|
@@ -447,14 +587,20 @@ it leaves out the harness's own time between edits, shown in the last row. Files
 | first checked edit begins after the ping (sum of earlier walls), sessions with one | 995-1335 | - |
 | first checked edit begins after the ping (sum of earlier walls), sessions with two | 2409, 3005 | 2019-2089 |
 | the harness's own time between edits (cold - segA - sum of walls) | 6-84 | 13-69 |
+| run-quant sample only: sessions with one NOT-checked edit / with two | 10 / 0 | - |
+| run-quant sample only: edit 1 wall (NOT checked) | 995-1084 | - |
 
-- **Windows PowerShell 5.1.** Its refusals took no longer than PowerShell 7's: its first-edit walls lie
-  inside the PowerShell 7 range, and its second-edit walls below both PowerShell 7 second refusals (the
-  "wall" rows). So its second edit reached the daemon at about the point after the ping where a
-  PowerShell 7 second edit did. In every 5.1 session the daemon was still refusing then, and the first
-  checked edit began later after the ping than in any PowerShell 7 session with one refusal (the "begins
-  after the ping" rows). The daemon side turned ready later on 5.1, in every session; whether that is PSES
-  starting under Windows PowerShell 5.1, the loop's lag, or both, is not recorded (section 2.7).
+- **Windows PowerShell 5.1.** Every 5.1 session was refused a second time. Its hooks were not slower:
+  its first-edit walls lie inside the PowerShell 7 range and its second-edit walls below both PowerShell 7
+  second refusals (the "wall" rows). That alone does not place the difference on the daemon side -- a
+  quicker hook brings the second request earlier, which favours a refusal. The nearest comparison is the
+  PowerShell 7 run-quant sample: its first-edit walls sit close to the 5.1 arm's (the "run-quant sample
+  only" rows), so its second requests arrived at about the same point after the ping, and every one of its
+  sessions found the daemon ready by then. Read against it, the 5.1 arm's daemon side turned ready later.
+  That is an inference across two runs that differ in hook host, daemon and PSES host, time and load
+  record -- the 5.1 arm has block-boundary load readings only (`evidence/v1.36.0/README.md:114`) -- and
+  whether the later readiness is PSES's own start under Windows PowerShell 5.1, the loop's lag, or both, is
+  not recorded (section 2.7).
 - **PowerShell 7.** The second edit found the daemon ready in all but the sessions over one. The two
   sessions over one sit as below against the sessions with one refusal (files as in section 2.2):
 
@@ -469,10 +615,26 @@ on the host is not excluded as a cause of the other.
 
 - **What the 5.1 arm measured.** It ran every hook under `powershell.exe`
   (`evidence/v1.36.0/harness/measure.ps1:66`). Claude Code starts every hook with `pwsh` whatever
-  `ps_host` says (`.claude-plugin/plugin.json:162`, `.claude-plugin/plugin.json:173`); only the daemon and
-  PSES run under the chosen host. So the arm's hooks are not the hooks a `ps_host` = `powershell` user
-  runs. That changes the hook's start-up, and with it how early the second edit arrives; it does not change
-  the daemon side, which is where the 5.1 difference shows.
+  `ps_host` says (`.claude-plugin/plugin.json:162`, `.claude-plugin/plugin.json:173`); `ps_host` chooses the
+  host only for what the SessionStart hook starts -- the bootstrap steps, the daemon and PSES
+  (`scripts/session-start.ps1:57`, `scripts/session-start.ps1:239`, `scripts/session-start.ps1:299`). So the
+  arm's hooks are not the hooks a `ps_host` = `powershell` user runs. That changes the hooks' start-up, and
+  with it how early the second edit arrives. Whether it also changes the daemon side is not known: the
+  arm's daemon was started from `powershell.exe` and inherited its environment, the case the Windows
+  PowerShell 5.1 module-path change was written for (`scripts/pses-daemon.ps1:484`).
+- **Start-up between the releases.** The time from the SessionStart hook's exit to the first answered
+  ping covers the daemon's start, its libraries' load and its pipe (section 1.1, the daemon's step). It
+  grew from the v1.33.0 quiet re-run to every v1.36.0 sample; the v1.33.0 loaded reading, taken on a heavily
+  loaded host (`SLO-BASELINES.md`, "Standing at v1.33.0"), is longer still (files as in section 2.1):
+
+| Sample | SessionStart hook exit to the first answered ping (`segAMs` - `hookWallMs`), ms |
+|---|---|
+| v1.33.0 quiet re-run | 599-765 |
+| v1.33.0 loaded reading | 1372-3206 |
+| v1.36.0 10:54 | 824-1048 |
+| v1.36.0 10:38 | 899-1383 |
+| v1.36.0 run-quant | 806-891 |
+| v1.36.0 5.1 arm | 995-1182 |
 
 ### 2.7 What the evidence does not hold
 
@@ -482,13 +644,16 @@ on the host is not excluded as a cause of the other.
 | Windows PowerShell 5.1 T3 files (`ps51-*`) in `v1.33.0/results/` | 0 |
 | v1.33.0 sessions without a per-edit record (`editDetail`) | 30 of 30 |
 
-- **The daemon's own timeline.** When PSES answered `initialize`, when the loop read it, how long the warm
-  start took and which path answered each edit are written to each session's `pses-daemon.log` and
-  `stats.jsonl`. The harness copies them out only when given `-KeepLogs` (`tools/freeze/measure.ps1:39`,
-  `tools/freeze/measure.ps1:228`), and no freeze step passes it (`tools/freeze/t3-quiet-rerun.ps1:264`,
-  `tools/freeze/run-quant.ps1:53`, `tools/freeze/runner/Run-REL6-Freeze-v2.ps1:465`). So section 2.5
-  classifies each edit from the fields the harness kept and from the code, not from the daemon's record,
-  and section 1.4's account of why the second edit is refused cannot be timed from the evidence.
+- **The daemon's own timeline, and PSES's.** The daemon log records when `initialize` was sent, when the
+  loop noticed the answer, each refusal and each request (`scripts/pses-daemon.ps1:524`,
+  `scripts/pses-daemon.ps1:538`, `scripts/pses-daemon.ps1:1761`, `scripts/pses-daemon.ps1:2327`) -- enough
+  to bound the loop's lag, not to time PSES's answer, which only PSES's own log would hold
+  (`scripts/pses-daemon.ps1:460`). Given `-KeepLogs`, the harness keeps three files -- the daemon log, the
+  client log and the stats -- and not PSES's log (`evidence/v1.36.0/harness/measure.ps1:231`); and no step
+  of the v1.36.0 freeze passed `-KeepLogs` (`evidence/v1.36.0/harness/t3-quiet-rerun.ps1:261`,
+  `evidence/v1.36.0/harness/run-quant.ps1:47`, `evidence/v1.36.0/harness/runner/Run-REL6-Freeze-v2.ps1:443`).
+  So section 2.5 classifies each edit from the fields the harness kept and from the code, and section 1.4's
+  account of why the second edit is refused cannot be timed from the evidence.
 - **v1.33.0's per-edit record, and any 5.1 record at v1.33.0**, as the table above shows.
 
 ## 3. The 000275 survey: what it proposed, and what has changed since
@@ -500,34 +665,55 @@ unlucky draw at that sample size (its section 5). Its section 6 proposed four th
 | # | Proposed | Where it stands at the head |
 |---|---|---|
 | P1 | Re-run the small-file block on a genuinely quiet host, at least three blocks of ten, before any fix | **Taken in part by the v1.36.0 freeze**, at `51724d7`: three PowerShell 7 samples of 15, two with continuous load records that met the bar and one with block-boundary readings only (section 2.1; `SLO-BASELINES.md`, "Standing at v1.36.0"). Whether that meets R12's precondition is left to Mike Andersen there, and here. |
-| P2 | Move `Get-PluginVersion` off the path before the pipe accepts | **Not taken.** The session record, with `pluginVersion`, is still written between the pipe and the PSES start (`scripts/pses-daemon.ps1:2204`, `scripts/pses-daemon.ps1:2177`, `scripts/pses-daemon.ps1:2207`). The survey framed it as recovering part of segment A, not as a fix for the miss. |
+| P2 | Move `Get-PluginVersion` off the path before the pipe accepts | **Not taken, and its premise does not hold at either commit.** The survey placed the daemon's first `Get-PluginVersion` at the session record, between the pipe and the first accept (its section 3.2). The first call is the daemon's start log line (`scripts/pses-daemon.ps1:2194`, through `scripts/lib/lsp-common.ps1:336`), before the pipe; the session record reads the cached value (`scripts/pses-daemon.ps1:2177`, `scripts/lib/lsp-common.ps1:316`). At `6ab2d24` the order is the same (`6ab2d24:scripts/pses-daemon.ps1:1462`, `6ab2d24:scripts/pses-daemon.ps1:1471`), so the survey's other option, resolving the version before the pipe is built, describes the code as it already stood. Whether the cost still falls inside segment A, as the survey measured, is not re-examined here. |
 | P3 | Re-ratify T3's spread basis at N=45 | **Open as ruling R12** ("decide later", 2026-09-05; `PROGRAM.md`). Section 5. |
-| P4 | Do nothing; record the miss as a single-sample event | **For v1.36.0 only**, Mike Andersen ruled "T3: measure at freeze, disclose" (2026-12-07) and recorded T3 as MISSED with every sample disclosed (2026-12-16, REL6E-R1). The v1.33.0 item, "T3 post-release miss", stays open in `PROGRAM.md`. |
+| P4 | Do nothing; record the miss as a single-sample event | **Not taken.** For v1.36.0, Mike Andersen ruled "T3: measure at freeze, disclose" (2026-12-07) and recorded T3 as MISSED with every sample disclosed (2026-12-16, REL6E-R1) -- not as a single-sample event. The v1.33.0 item, "T3 post-release miss", stays open in `PROGRAM.md`. |
 
-**What has changed on the cold-start path since `6ab2d24`.** Read from the citation table's last column:
+**What has changed on the cold-start path since `6ab2d24`.**
 
-- **Unchanged:** the readiness gate (`scripts/pses-daemon.ps1:1760`, `scripts/pses-daemon.ps1:1763`), the
-  80 ms initialization poll (`scripts/pses-daemon.ps1:594`), the warm start inside the loop
-  (`scripts/pses-daemon.ps1:540`, `scripts/pses-daemon.ps1:570`), the 500 ms accept wait
-  (`scripts/pses-daemon.ps1:2282`), the pipe-first order (`scripts/pses-daemon.ps1:2203`,
+- **Unchanged** (the citation table's last column): the readiness gate (`scripts/pses-daemon.ps1:1760`,
+  `scripts/pses-daemon.ps1:1763`), the 80 ms initialization poll (`scripts/pses-daemon.ps1:594`), the warm
+  start inside the loop (`scripts/pses-daemon.ps1:540`, `scripts/pses-daemon.ps1:570`), the 500 ms accept
+  wait and the accept re-armed only on a later pass (`scripts/pses-daemon.ps1:2282`,
+  `scripts/pses-daemon.ps1:2290`), the pipe-first order (`scripts/pses-daemon.ps1:2203`,
   `scripts/pses-daemon.ps1:2204`, `scripts/pses-daemon.ps1:2207`), the single pipe instance
   (`scripts/lib/lsp-common.ps1:4708`), and every cap: `SettleMs`, `DebounceMs`, `MaxWaitMs`,
   `InitTimeoutMs` (`scripts/pses-daemon.ps1:28`, `scripts/pses-daemon.ps1:31`,
-  `scripts/pses-daemon.ps1:33`, `scripts/pses-daemon.ps1:75`) and the client's `TimeoutMs` and connect
-  timeout (`scripts/lsp-client.ps1:21`, `scripts/lsp-client.ps1:22`).
-- **Added since, none of it on the timing of readiness:** an `initialize` answered with an error is a
-  failed start, not readiness (`scripts/pses-daemon.ps1:600`, dispatch 000315); the daemon bounds the
-  request line it waits for (`scripts/pses-daemon.ps1:2301`, `scripts/lib/lsp-common.ps1:4805`, dispatch
-  000316), and the client builds its request before it connects (`scripts/lsp-client.ps1:166`, the same
-  dispatch); a Windows PowerShell 5.1 PSES starts with PowerShell 7's module folders taken out of its
-  module path (`scripts/pses-daemon.ps1:484`, dispatch 000325).
+  `scripts/pses-daemon.ps1:33`, `scripts/pses-daemon.ps1:75`), the code-action wait
+  (`scripts/pses-daemon.ps1:770`), and the client's `TimeoutMs` and connect timeout
+  (`scripts/lsp-client.ps1:21`, `scripts/lsp-client.ps1:22`).
+- **Grown: what each process loads at start.** At `6ab2d24` the daemon loads one library before its pipe
+  (`6ab2d24:scripts/pses-daemon.ps1:95`); at the head it loads three (`scripts/pses-daemon.ps1:104`,
+  `scripts/pses-daemon.ps1:107`, `scripts/pses-daemon.ps1:111`), two of them new. Every hook loads the
+  largest, `lsp-common.ps1`, before it reads its input (`scripts/lsp-client.ps1:28`,
+  `scripts/session-start.ps1:45`). Sizes in bytes, read from git at both commits by check G3 -- a measure
+  of how much is parsed, not a timing:
+
+| File | Bytes at `6ab2d24` | Bytes at the head |
+|---|---|---|
+| `scripts/pses-daemon.ps1` | 108178 | 165656 |
+| `scripts/lib/lsp-common.ps1` | 263073 | 485868 |
+| `scripts/lib/lsp-scan-receipt.ps1` | absent | 55322 |
+| `scripts/lib/lsp-policy.ps1` | absent | 81730 |
+| what the daemon loads before its pipe | 371251 | 788576 |
+
+  The time from the SessionStart hook's exit to the first answered ping, which spans that load, grew
+  between the releases (section 2.6). Hook start-up, the unit section 1.4 measures the race in, loads the
+  same `lsp-common.ps1`; v1.33.0 has no per-edit walls to show how much that moved.
+- **Added since:** an `initialize` answered with an error is a failed start, not readiness
+  (`scripts/pses-daemon.ps1:600`, dispatch 000315); the daemon bounds the request line it waits for
+  (`scripts/pses-daemon.ps1:2301`, `scripts/lib/lsp-common.ps1:4805`, dispatch 000316), and the client
+  builds its request before it connects (`scripts/lsp-client.ps1:166`, the same dispatch); and a Windows
+  PowerShell 5.1 PSES starts with PowerShell 7's module folders taken out of its module path
+  (`scripts/pses-daemon.ps1:484`, dispatch 000325), which changes what such a PSES loads at start -- the
+  interval section 2.6 finds longer on 5.1.
 - **Added and taken back out:** the ER3 settle rule (commit `e1dd636`, removed by `062a650`), so the settle
   wait is as it was.
-- **The large file grew** by more than four fifths between the releases (section 2.3), and the cap race
-  moved with it: at v1.33.0 the quiet re-run's lost pass sometimes still settled inside the daemon's cap;
-  at v1.36.0 it never did (sections 2.3 and 2.4).
+- **The large file grew** by more than four fifths between the releases (section 2.3) -- it is that same
+  `lsp-common.ps1` -- and the cap race moved with it: at v1.33.0 the quiet re-run's lost pass sometimes
+  still settled inside the daemon's cap; at v1.36.0 it never did (sections 2.3 and 2.4).
 - **What the evidence gained:** the per-edit record (section 2.1), which is what lets section 2.5 tell the
-  two mechanisms apart at all; and the 5.1 arm. What it still lacks is the daemon's timeline (section
+  mechanisms apart at all; and the 5.1 arm. What it still lacks is the daemon's and PSES's timeline (section
   2.7).
 
 ## 4. Fix candidates, ranked
@@ -538,58 +724,81 @@ stay -- T3 allows one NOT-checked edit -- but no refusal may be added before it.
 make the first edit checked; it must make sure the second is.
 
 Ranked by (1) whether the candidate can reach T3 MET on both hosts as T3 is measured, (2) its risk to T1,
-T2, T4, T5 and T6, and (3) its size. T1 counts warm edits against the 5000 ms cap
-(`tools/freeze/slo-report.ps1:77`); T2 counts warm blocks and the large file's checked edits
-(`tools/freeze/slo-report.ps1:85`, `tools/freeze/slo-report.ps1:88`); T4 is large-file convergence
-(`tools/freeze/slo-report.ps1:104`); T5 is memory (`tools/freeze/slo-report.ps1:115`); T6 is drift over
-a long warm run (`tools/freeze/slo-report.ps1:125`). T3's own verdict is `tools/freeze/slo-report.ps1:99`.
+T2, T4, T5 and T6, and (3) its size. As `tools/freeze/slo-report.ps1` computes them: T1 counts the warm
+blocks and every checked large-file edit, each session's first included, against the 5000 ms cap
+(`tools/freeze/slo-report.ps1:62`), and judges the small warm block on its maxima, so one slow edit there
+counts the whole block over (`tools/freeze/slo-report.ps1:71`); its verdict is
+`tools/freeze/slo-report.ps1:77`. T2 counts the warm blocks and the large file's checked edits
+(`tools/freeze/slo-report.ps1:85`, `tools/freeze/slo-report.ps1:88`). T4 is large-file convergence
+(`tools/freeze/slo-report.ps1:104`). T5 is the daemon's and PSES's memory
+(`tools/freeze/slo-report.ps1:115`). T6 is drift over a long warm run, with nothing excluded and no rise in
+wall time (`tools/freeze/slo-report.ps1:125`). T3's own verdict is `tools/freeze/slo-report.ps1:99`. The
+small warm block primes untimed until it sees a checked edit (`evidence/v1.36.0/harness/measure.ps1:386`),
+so a change that touches only the first edits after a cold start does not reach it.
 
 ### Candidate 1 (ranked first): hold the request instead of refusing it -- daemon
 
 - **What it changes.** The not-ready branch of the daemon's `Get-Diagnostics`
   (`scripts/pses-daemon.ps1:1760`): while the state is `'initializing'`, keep reading PSES's output
   (`scripts/pses-daemon.ps1:594`) until `initialize` is answered or a budget runs out, then analyze as
-  usual; skip the synthetic warm start for that request (`scripts/pses-daemon.ps1:540`), since the request
-  itself warms the analyzer. Past the budget, refuse exactly as now. The budget must end early enough for
-  a small-file pass to fit what is left of the client's cap (`scripts/lsp-client.ps1:21`,
-  `scripts/lsp-client.ps1:220`), connect time included.
-- **Effect.** A request that arrives during start-up waits for readiness instead of costing an edit.
-  PowerShell 7: the second refusal can no longer happen while the first edit is held, and the first edit
-  is checked whenever PSES is ready within the budget. Windows PowerShell 5.1: the first edit is held; if
-  readiness comes too late for it, it is refused at the end of the budget, and the second edit arrives a
-  hook start-up later still -- after the point by which every 5.1 session in the evidence was ready
-  (section 2.6) -- so at most one, if that holds on the host measured. Large file: no change while its
-  first request keeps arriving after readiness.
-- **Can it reach T3 MET on both hosts?** Yes, as long as a held edit that misses the budget is refused
-  before the client's cap and the loop is free again before the next edit connects. How much room there
-  is depends on PSES's ready time, which the evidence does not hold (section 2.7); the proof below
-  measures it.
-- **Risk to T1, T5, T6:** none expected -- the change runs only while the state is `'initializing'`, and
-  those targets count warm edits and steady memory. **T2:** a held cold edit's wall grows from a refusal's
-  towards the hook's start-up plus the cap. T2 counts warm blocks and the large file's checked edits, so it
-  moves only if a held large-file first edit becomes checked; its wall then enters T2's set
-  (`tools/freeze/slo-report.ps1:85`). **T4 and T3 on the large file:** if a held large-file request's pass
-  outlives the client's cap, the loop is still busy when the next edit tries the single pipe instance
-  (`scripts/lib/lsp-common.ps1:4708`; two connect attempts, `scripts/lsp-client.ps1:192`), and that edit
-  can also come back NOT checked -- two in one session. This can only happen when a large-file request
-  arrives during start-up, which the evidence does not show on this host, but a slower host could.
-  **Other:** while a request is held the loop serves nothing else, so a `ping` (doctor, the harness) or a
+  usual; skip the synthetic warm start for that request (`scripts/pses-daemon.ps1:540`), since the
+  request's own pass then warms the analyzer. Past the budget, refuse exactly as now. The held request's
+  pass is then a cold-analyzer pass, a kind not on record: every small-file `analysisMs` in section 2.2 was
+  taken after a warm start. By the code's own note the analyzer's first use costs about 0.77 s warm and
+  2.2 s on a cold machine on top of the per-file pass (`scripts/pses-daemon.ps1:552`). The budget must
+  leave room for that, the code-action wait (`scripts/pses-daemon.ps1:790`) and the connect inside the
+  client's cap (`scripts/lsp-client.ps1:21`, `scripts/lsp-client.ps1:220`). The alternative is to keep the
+  warm start and size the budget to include its wait.
+- **Effect and reach.** A request that arrives during start-up waits for readiness instead of costing an
+  edit. PowerShell 7: no second refusal can happen while the first edit is held, and the first edit is
+  checked whenever PSES is ready within the budget. Windows PowerShell 5.1: the first edit is held; if
+  readiness comes too late for it, it is refused at the end of the budget -- still one NOT-checked edit --
+  and the second edit arrives the budget and a hook start-up after the first. With a budget longer than about
+  one refused edit's wall, that is later than the point by which every 5.1 session in the evidence was ready
+  (section 2.6). Large file: no change while its first request keeps arriving after readiness. **It can
+  reach T3 MET on both hosts** as long as a held edit that misses its budget is refused before the client's
+  cap and the loop is free again before the next edit connects. How much room there is depends on PSES's
+  ready time, which the evidence does not hold (section 2.7); the proof below measures it.
+- **T1:** none expected -- the change runs only while the state is `'initializing'`, before any warm block
+  -- unless a large-file request is held and then checked; its round trip then enters T1's large-file count
+  (`tools/freeze/slo-report.ps1:62`). **T2:** a held cold edit's wall grows from a refusal's towards the
+  hook's start-up plus the cap; T2 counts only warm blocks and the large file's checked edits, so it moves
+  only if a held large-file first edit becomes checked (`tools/freeze/slo-report.ps1:85`). **T4, and T3 on
+  the large file:** if a held large-file request's pass outlives the client's cap, the loop is still busy
+  when the next edit tries the single pipe instance (`scripts/lib/lsp-common.ps1:4708`; two connect
+  attempts, `scripts/lsp-client.ps1:192`), and that edit can also come back NOT checked -- two in one
+  session. This needs a large-file request to arrive during start-up, which the evidence does not show on
+  this host, but a slower host could. **T5:** none expected; no process or cache is added. **T6:** none
+  expected; the change ends at readiness, before the long warm run.
+- **Other.** While a request is held the loop serves nothing else, so a `ping` (doctor, the harness) or a
   `shutdown` (SessionEnd) waits up to the budget.
 
 ### Candidate 2: ask again while refused -- client
 
-- **What it changes.** After `Get-Diagnostics` (`scripts/lsp-client.ps1:640`), when the answer is the
-  start-up refusal (`path = 'daemon-incomplete'`, `scripts/pses-daemon.ps1:1763`), sleep briefly and ask
-  again within the cap, as the relaunch path already does (`scripts/lsp-client.ps1:686`); stop asking once
-  what is left of the cap cannot fit a small-file pass.
-- **Effect and reach.** The same as candidate 1, with up to one sleep interval of extra delay, and with
-  each re-ask a fresh connection, so the loop stays free between them and still flips state between
-  requests (section 1.4). No daemon change. Reaches T3 MET on both hosts under the same condition as
-  candidate 1.
-- **Risk.** T1, T5, T6: none expected. T2: as candidate 1. T4 and T3 on the large file: the last re-ask can
-  start a pass that outlives the cap, as in candidate 1. Other: every cold-start edit's hook waits up to
-  the cap instead of returning at once, and so does every file of a scan started against a cold daemon,
-  since the scan runs this client per file.
+- **What it changes.** After `Get-Diagnostics` (`scripts/lsp-client.ps1:640`), when the daemon answers from
+  its gate (`path = 'daemon-incomplete'`, `scripts/pses-daemon.ps1:1763`), wait briefly and ask again within
+  the cap, stopping once what is left cannot fit a pass. The relaunch path's retry loop
+  (`scripts/lsp-client.ps1:685`) is not the model for that bound: it checks the hook's total time, but each
+  attempt in it gets a full cap of its own (`scripts/lsp-client.ps1:687`), so it can run past the cap. The
+  gate's answer is not specific to start-up either: the same branch answers while PSES is being restarted
+  and, once restarts are exhausted, for the rest of the session (`scripts/pses-daemon.ps1:720`,
+  `scripts/pses-daemon.ps1:737`). Keyed on that path, every such edit would wait up to the cap before its
+  banner; a re-ask for start-up only needs a signal of its own in the answer, which is a protocol change.
+- **Effect and reach.** As candidate 1, with more delay: up to one wait interval per re-ask, each a fresh
+  connection, so the loop stays free between them and flips state between requests (section 1.4). One
+  difference: a re-ask that lands just after readiness meets the warm start (`scripts/pses-daemon.ps1:540`)
+  before the accept is armed again (`scripts/pses-daemon.ps1:2290`, `scripts/pses-daemon.ps1:2281`), and
+  waits in its connect inside its cap (C). **It can reach T3 MET on both hosts** under candidate 1's
+  condition, with that wait inside the budget.
+- **T1:** none expected (it changes only edits the gate answers). **T2:** as candidate 1. **T4, and T3 on
+  the large file:** the last re-ask can start a pass that outlives the cap, as in candidate 1. **T5:** none
+  expected. **T6:** none expected.
+- **Other.** Every edit the gate answers -- at start, during a restart, after the restart budget is spent --
+  waits up to the cap instead of returning at once, unless the signal is start-up's alone. A scan waits for
+  its daemon's session record to read `'ready'` before its first file (`scripts/lib/lsp-scan-common.ps1:1400`),
+  and `'ready'` is written before the warm start (`scripts/pses-daemon.ps1:539`), so no scan file meets the
+  start-up refusal; a scan meets the re-ask only after its PSES has died, within its own client cap
+  (`scripts/lib/lsp-scan-common.ps1:1153`).
 - **Why it ranks second.** It reaches the same result with more delay and more connections, and it puts
   start-up knowledge in the client that the daemon already has.
 
@@ -601,38 +810,63 @@ a long warm run (`tools/freeze/slo-report.ps1:125`). T3's own verdict is `tools/
 - **Effect and reach.** It removes only the loop's own lag, not PSES's time. On PowerShell 7 it removes
   the second refusals that fell inside that lag; the evidence cannot say how many did (section 2.7). On
   Windows PowerShell 5.1 there is no evidence it is enough: every session refused a second time (section
-  2.6). It cannot be shown to reach T3 MET on both hosts alone.
-- **Risk.** Low: nothing after `'ready'` changes. If readiness is noticed on a request, the warm start
-  runs first (`scripts/pses-daemon.ps1:540`) and that request waits for it, so it belongs with candidate 4.
+  2.6). **It cannot be shown to reach T3 MET on both hosts alone**; it is proved only together with
+  candidate 1 or 2.
+- **T1, T2, T4, T5, T6:** none expected; nothing after `'ready'` changes and nothing warm is touched.
+- **Other.** If readiness is noticed on a request, the warm start runs first (`scripts/pses-daemon.ps1:540`)
+  and that request waits for it, so it belongs with candidate 4.
 
 ### Candidate 4: let the warm start yield to a waiting request -- daemon
 
 - **What it changes.** Run the warm start (`scripts/pses-daemon.ps1:540`, `scripts/pses-daemon.ps1:570`)
   only when no client is waiting, or let the first real request take its place.
 - **Effect and reach.** No NOT-checked edit on record comes from the warm start (section 2.5), so alone it
-  does not move T3. It shortens the first checked edit, and it makes candidates 1 and 3 safer by keeping
-  the warm start's wait out of a held or newly ready request. **Risk:** the first warm edit pays the
-  analyzer's own warm-up; T1 counts warm edits only and is not expected to move.
+  does not move T3 towards MET; it shortens the first checked edit and makes candidates 1 and 3 safer. It
+  can move T3 the other way: where the first real request takes the warm start's place, that pass carries
+  the analyzer's first-use cost (`scripts/pses-daemon.ps1:552`) inside the client's cap, and on a slow host
+  it can lose the cap race and add a NOT-checked small-file edit with the cap race's signature -- exactly
+  what T3 counts. **It cannot reach T3 MET on both hosts alone**; it is proved only together with candidate
+  1 or 3.
+- **T1:** none expected; the small warm block primes until it sees a checked edit, so the analyzer is warm
+  before timing starts (`evidence/v1.36.0/harness/measure.ps1:386`). **T2:** none expected, for the same
+  reason. **T4:** the large file's first post-ready pass already loses the cap race at v1.36.0; a cold
+  analyzer makes it no more likely to converge later. **T5, T6:** none expected.
 
 ### Candidate 5: start PSES sooner -- daemon and SessionStart
 
-- **What it changes.** Start PSES before the session record is written (the survey's P2;
-  `scripts/pses-daemon.ps1:2204`, `scripts/pses-daemon.ps1:2207`), or before the daemon loads its
-  libraries (`scripts/pses-daemon.ps1:104`), or launch the daemon before the bootstrap steps when the
-  bundle is already present (`scripts/session-start.ps1:237`, `scripts/session-start.ps1:299`).
-- **Effect and reach.** Readiness moves earlier by the daemon's own start-up, a cost the evidence does not
-  record. It cannot be shown to reach Windows PowerShell 5.1. **Risk:** pipe-first (dispatch 000028)
-  exists so that no edit ever finds no pipe; any reordering must keep the pipe before the first request
-  can arrive, and launching before the bootstrap must keep a missing bundle visible as `'unavailable'`.
+- **What it changes.** Start PSES before the session record is written (`scripts/pses-daemon.ps1:2204`,
+  `scripts/pses-daemon.ps1:2207`) -- which saves only that record's serialization and write, not the version
+  read, which comes earlier (`scripts/pses-daemon.ps1:2194`) -- or before the daemon loads its libraries
+  (`scripts/pses-daemon.ps1:104`), or launch the daemon before the bootstrap steps when the bundle is
+  already present (`scripts/session-start.ps1:237`, `scripts/session-start.ps1:299`).
+- **Effect and reach.** Readiness moves earlier by part of the daemon's own start-up, a cost the evidence
+  does not record. **It cannot be shown to reach T3 MET on both hosts alone**; it is proved only together
+  with candidate 1 or 2.
+- **T1, T2, T4, T5, T6:** none expected; the reorderings move start-up work, not steady-state work.
+- **Other.** Pipe-first (dispatch 000028) exists so that no edit ever finds no pipe; any reordering must
+  keep the pipe before the first request can arrive, and launching before the bootstrap must keep a missing
+  bundle visible as `'unavailable'`. Launching before the bootstrap also meets two concrete obstacles.
+  SessionStart reaps any daemon of this session it finds (`scripts/session-start.ps1:286`,
+  `scripts/session-start.ps1:208`), and it does so between the bootstrap and the launch: a daemon launched
+  earlier would have written its record by then and be killed, and a previous daemon still holding the
+  single pipe would make the new one's pipe creation fail. So the launch must stay after the reap, or the
+  reap must change. And a PSES started before the bootstrap runs from folders the bootstrap renames or
+  removes when a pinned version changes (`scripts/ensure-pses.ps1:201`, `scripts/ensure-pssa.ps1:374`),
+  which open files block on Windows; "already present" must be the bootstrap's own markers
+  (`scripts/ensure-pses.ps1:34`, `scripts/ensure-pssa.ps1:73`).
 
 ### Candidate 6: check the first edits in the client -- client
 
 - **What it changes.** While the daemon starts, run PSScriptAnalyzer in the hook's own process for the
   edited file.
-- **Effect and reach.** It would remove refusals on both hosts, but by checking those edits with a
-  different engine and settings path than every later edit, and by loading the analyzer into every cold
-  hook. **Risk:** T2 is not expected to move (it counts warm blocks), but every cold-start edit's wall
-  grows by the analyzer's load; the status a user sees would mean two things. Ranked last.
+- **Effect and reach.** It could reach T3 MET on both hosts -- the first edits would no longer depend on
+  the daemon -- but by checking those edits with a different analyzer instance and settings path than every
+  later edit, and by loading the analyzer into every cold hook.
+- **T1, T4, T6:** none expected; warm and large-file edits go to the daemon as now. **T2:** not expected to
+  move, as it counts warm blocks, though every cold-start edit's wall grows by the analyzer's load.
+  **T5:** the analyzer would run in the hook process, which T5, counting the daemon and PSES, does not
+  measure.
+- **Other.** The status a user sees would mean two things. Ranked last.
 
 ### Not ranked as fixes
 
@@ -644,31 +878,46 @@ a long warm run (`tools/freeze/slo-report.ps1:125`). T3's own verdict is `tools/
 
 ### How a quiet-host freeze with `tools/freeze` would prove a candidate
 
-The same plan serves every candidate above; candidates 1 and 2 add the last item.
+The plan proves candidate 1 or 2, alone or with candidates 3 to 5 alongside; candidates 3 to 5 alone cannot
+pass it, and a freeze of one of them alone would show only whether it moved the count.
 
-- **Samples.** At the fix commit, `tools/freeze/t3-quiet-rerun.ps1` three times: three samples of 15
-  sessions on PowerShell 7 (ten small-file and five large-file sessions each, the blocks' defaults:
-  `tools/freeze/measure.ps1:666`, `tools/freeze/measure.ps1:668`), as the v1.36.0 freeze produced.
-  Windows PowerShell 5.1: `tools/freeze/measure.ps1` blocks m2 and m4b with `-HostExe powershell`, three
-  times, as the runner's arm runs them once
-  (`tools/freeze/runner/Run-REL6-Freeze-v2.ps1:465`).
-- **Hosts and bar.** One host, both PowerShell 7 and Windows PowerShell 5.1, meeting the quiet bar
-  (`tools/freeze/t3-quiet-rerun.ps1:49`; `tools/freeze/README.md`, "The quiet-host bar"). Mike Andersen
-  may also choose whether the 5.1 bar is the arm as it ran (hooks under `powershell.exe`) or the
-  configuration a user runs (hooks under `pwsh`, daemon and PSES under `powershell`; section 2.6).
-- **Keep the logs.** Give each block `-KeepLogs` (`tools/freeze/measure.ps1:39`), which no freeze step
-  passes today (section 2.7), so each session's daemon log records when PSES answered `initialize`, when
-  the daemon turned ready, how long the warm start took, and which path answered each edit. This is a
-  change to `tools/freeze` for the fix's own dispatch.
+- **Samples.** At the fix commit, three T3 samples of 15 on PowerShell 7 (ten small-file and five
+  large-file sessions each, the blocks' defaults: `tools/freeze/measure.ps1:666`,
+  `tools/freeze/measure.ps1:668`). The v1.36.0 freeze took two of its three with `t3-quiet-rerun.ps1` and
+  one with `run-quant.ps1` (`evidence/v1.36.0/README.md:113`). On Windows PowerShell 5.1, the same blocks
+  with `-HostExe powershell`, as the runner's arm runs them once
+  (`tools/freeze/runner/Run-REL6-Freeze-v2.ps1:465`), three times if R12's basis applies to 5.1.
+- **Hosts and bar.** One host, meeting the quiet bar for every block on both hosts.
+  `tools/freeze/t3-quiet-rerun.ps1` gates and samples PowerShell 7 blocks only: it runs `measure.ps1` under
+  `pwsh` with no `-HostExe` (`tools/freeze/t3-quiet-rerun.ps1:263`, `tools/freeze/t3-quiet-rerun.ps1:264`;
+  its bar, `tools/freeze/t3-quiet-rerun.ps1:49`). A 5.1 block run on its own records load only at its
+  boundaries, as the v1.36.0 arm did (`evidence/v1.36.0/README.md:114`); it is shown quiet only inside the
+  runner, under its whole-freeze sampler, or once `t3-quiet-rerun.ps1` takes a `-HostExe` -- a change to
+  `tools/freeze`. Mike Andersen may also choose whether the 5.1 bar is the arm as it ran (hooks under
+  `powershell.exe`) or the configuration a user runs (hooks under `pwsh`, the rest under `powershell`;
+  section 2.6).
+- **Keep the logs, PSES's included.** Give each block `-KeepLogs` (`tools/freeze/measure.ps1:39`), which no
+  freeze step passes, and extend what it keeps (`tools/freeze/measure.ps1:231`) to PSES's own log, so each
+  session records when `initialize` was sent, when PSES answered, when the loop noticed, each refusal and
+  request, how long the warm start took and which path answered each edit. Both are changes to
+  `tools/freeze` for the fix's dispatch; timing PSES's answer from the daemon log instead would need a log
+  line where the answer is read (`scripts/pses-daemon.ps1:372`), a runtime change.
+- **Watch past the first checked edit.** The small-file block stops at its first checked edit
+  (`evidence/v1.36.0/harness/measure.ps1:451`), and the verdict judges the cold-start clause there only as
+  "not checked at most edits minus one" (`tools/freeze/t3-render-result.ps1:121`), which holds by
+  construction. A candidate that changes what happens right after readiness (1, 3, 4) needs the small-file
+  block to run some edits past the first checked one, so that a NOT-checked edit there would show -- a
+  change to `tools/freeze`. Until then only the large-file block tests the clause.
 - **RED control.** The same measurement at the base must still go over one on Windows PowerShell 5.1, as
   every small-file session did at v1.36.0, or the harness is not discriminating on that host that day.
 - **Pass condition.** On both hosts, every session has at most one NOT-checked edit and every NOT-checked
-  edit comes before the session's first checked edit, on the basis R12 settles (N=15 or N=45, section 5);
-  and T1, T2, T4, T5 and T6 are met by `run-quant.ps1` and `slo-report.ps1` at the fix commit
+  edit comes before the session's first checked edit, on the basis R12 settles (section 5); and T1, T2,
+  T4, T5 and T6 are met by `run-quant.ps1` and `slo-report.ps1` at the fix commit
   (`tools/freeze/slo-report.ps1:77` to `tools/freeze/slo-report.ps1:125` as cited above).
-- **For candidates 1 and 2.** Record each held or re-asked edit's wall and whether any large-file session
-  gains a second NOT-checked edit; and run one stress case in which PSES answers `initialize` late (a test
-  seam in the fix), to show that the budget's fallback still leaves at most one.
+- **For candidates 1 and 2.** Record each held or re-asked edit's wall and `analysisMs` -- the held pass is
+  a cold-analyzer pass (candidate 1) -- and whether any large-file session gains a second NOT-checked edit;
+  and run one stress case in which PSES answers `initialize` late (a test seam in the fix), to show that the
+  budget's fallback still leaves at most one.
 
 ## 5. Decision brief for ruling R12
 
@@ -704,13 +953,16 @@ What one sample costs to take, as the two continuously sampled v1.36.0 samples r
 | v1.36.0 10:54 | 9.0 minutes | COMPLIANT | `v1.36.0/results/t3-quiet-rerun.json` |
 | v1.36.0 10:38 | 9.8 minutes | COMPLIANT | `v1.36.0/results/t3-sample1-1038/t3-render.json` |
 
+The run window is the load sampler's span over the two blocks; the quiescence pre-flight, the staging of
+the commit and the equality proofs come on top.
+
 ### 5.3 What each basis would have read
 
 | Basis | At v1.33.0 (`6ab2d24`) | At v1.36.0 (`51724d7`, PowerShell 7) |
 |---|---|---|
 | N=15, the sample of record, every session at most one (as ratified) | MISSED (1 of 15) | MISSED (1 of 15) |
-| N=15, whichever single sample is judged | MISSED (1 of 15) | MISSED, MISSED or MET (1, 1 or 0 of 15) |
-| N=45 at one commit, every session at most one | cannot be read: 30 sessions at `6ab2d24`, 15 of them loaded | MISSED (2 of 45) |
+| N=15, whichever single sample is judged | MISSED either way (quiet re-run 1 of 15; loaded reading 6 of 15) | MISSED, MISSED or MET (1, 1 or 0 of 15) |
+| N=45 at one commit, every session at most one | MISSED on any set that includes the 15 compliant sessions (1 of them over one); 15 compliant sessions exist at `6ab2d24`, not 45 | MISSED (2 of 45) |
 
 Windows PowerShell 5.1 has one sample at `51724d7` (section 5.2) and none at `6ab2d24` (section 2.7). T3
 is judged on PowerShell 7 as ratified, with 5.1 disclosed (owner ruling of 2026-12-16, recorded in
@@ -728,39 +980,48 @@ in section 5.2:
 | v1.36.0 sample of record | 1 of 15 | 6.7% | 0.2% - 31.9% |
 | v1.36.0 run-quant sample | 0 of 15 | 0.0% | 0.0% - 21.8% |
 | v1.36.0, all three PowerShell 7 samples | 2 of 45 | 4.4% | 0.5% - 15.1% |
+| v1.36.0, small file only, all three PowerShell 7 samples | 2 of 30 | 6.7% | 0.8% - 22.1% |
 | a future clean N=45 sample | 0 of 45 | 0.0% | 0.0% - 7.9% |
 | v1.36.0 Windows PowerShell 5.1 arm | 10 of 15 | 66.7% | 38.4% - 88.2% |
 
-And what spread zero asks of a sample, if every session goes over one independently at the same rate:
+And what spread zero asks of a sample, if every session goes over one independently at the same rate. The
+pooled rate mixes two fixtures that section 2 shows behave differently -- every session over one was a
+small-file session -- so the small-file rate is shown beside it:
 
-| If each session goes over one at the pooled PowerShell 7 rate at `51724d7` | Probability the sample reads spread zero | Largest per-session rate at which it reads spread zero nine times in ten |
+| Sample, and the rate assumed | Probability the sample reads spread zero | Largest per-session rate at which it reads spread zero nine times in ten |
 |---|---|---|
-| a sample of 15 reads spread zero | 50.6% | 0.7% |
-| a sample of 45 reads spread zero | 12.9% | 0.2% |
-| the pooled rate used above | 2 of 45 = 4.4% | - |
+| 15 sessions, at the pooled rate (2 of 45) | 50.6% | 0.7% |
+| 45 sessions, at the pooled rate | 12.9% | 0.2% |
+| 10 small-file sessions, at the small-file rate (2 of 30) | 50.2% | 1.0% |
+| 30 small-file sessions, at the small-file rate | 12.6% | 0.4% |
 
-Both tables assume sessions are independent and alike. The evidence does not test that: the sessions over
-one fell in different samples on different runs, and section 2.6 found no recorded timing that separates
-them. The tables describe what a sample size can distinguish; they do not say what the rate is.
+These tables assume sessions are independent and alike within the rate assumed. The evidence does not
+test that: the sessions over one fell in different samples on different runs, and section 2.6 found no
+recorded timing that separates them. They describe what a sample size can distinguish; they do not say
+what the rate is.
 
 ### 5.5 The options
 
-Stated as options. None is recommended here.
+Stated as options, each with what it costs and what follows from it. None is recommended here. The survey
+called widening the sample to N=45 itself a change to the target (its section 6, P3); this brief does not
+draw a line between a change of basis and a change of target, and treats options B and C alike as changes
+to what T3 is judged on.
 
-- **Option A -- keep the ratified basis: N=15, spread zero, judged on the sample of record.** No new
-  measurement cost. At v1.33.0 and v1.36.0 it reads MISSED on the samples of record. Section 5.3 shows that
-  at v1.36.0 the reading turns on which sample is of record, and section 5.4 shows how often a sample of the
-  ratified size reads spread zero at the pooled rate.
-- **Option B -- N=45 at one commit, spread zero kept.** Three T3 samples per host at each release, about
-  three times one sample's run window (section 5.2). At v1.36.0 it reads MISSED; at v1.33.0 it cannot be
-  read, because `6ab2d24` has too few compliant sessions (section 5.2). It asks more of a fix than option
-  A: a smaller per-session rate passes nine times in ten (section 5.4).
-- **Option C -- N=45 with a stated tolerance.** A count of sessions over one, or an upper bound on the
-  per-session rate at a stated confidence, would be a new target line, and so a re-ratification of T3
-  itself rather than of its basis alone. What it reads at v1.36.0 depends on the line chosen
-  (sections 5.3 and 5.4).
-- **Option D -- decide later again.** Keep R12 open until a fix from section 4 has been measured, so the
-  basis is chosen with that measurement in hand. The "T3 post-release miss" item stays open alongside it.
+- **Option A -- keep the ratified basis: N=15, spread zero, judged on the sample of record.** *Costs:*
+  nothing beyond the freeze as it runs. *What follows:* MISSED at v1.33.0 and at v1.36.0 on the samples of
+  record; at v1.36.0 the reading turns on which sample is of record (section 5.3), and at the pooled rate a
+  sample of the ratified size reads spread zero about half the time (section 5.4).
+- **Option B -- N=45 at one commit, spread zero kept.** *Costs:* three T3 samples on PowerShell 7 at each
+  release, and three on Windows PowerShell 5.1 if the basis applies to it; each about one sample's run
+  window plus its pre-flight and staging (section 5.2). *What follows:* MISSED at v1.36.0, and MISSED at
+  v1.33.0 on any set of sessions that includes its compliant ones (section 5.3); a fix must reach a smaller
+  per-session rate to pass nine times in ten (section 5.4).
+- **Option C -- N=45 with a stated tolerance** (a count of sessions over one, or an upper bound on the
+  per-session rate at a stated confidence). *Costs:* as option B, and a new line to ratify. *What follows:*
+  the reading at v1.33.0 and v1.36.0 depends on the line chosen (sections 5.3 and 5.4).
+- **Option D -- decide later again.** *Costs:* nothing now. *What follows:* R12, deferred once already on
+  2026-09-05, stays open; until it is ruled, the next freeze's T3 is read on the ratified basis -- option A
+  by default -- and the "T3 post-release miss" item stays open beside it.
 
 Whichever option is taken, two questions sit next to it: whether the same basis applies to Windows
 PowerShell 5.1 (section 5.3), and whether the v1.36.0 samples meet R12's precondition (section 5.1).
@@ -772,8 +1033,8 @@ rule for which samples count. Those are Mike Andersen's.
 
 ## 6. What this document deliberately did not do
 
-- **No runtime, test, tool or workflow change**, including none of the candidates in section 4 and not the
-  `-KeepLogs` wiring the proof plan needs.
+- **No runtime, test, tool or workflow change**, including none of the candidates in section 4 and none of
+  the `tools/freeze` changes the proof plan needs.
 - **No measurement of any kind.** Every figure is read from the shipped evidence; the host this was written
   on was not quiet, so nothing was timed.
 - **`SLO-BASELINES.md`, `PROGRAM.md` and the T3 target are untouched**, the verdicts of record for v1.33.0
