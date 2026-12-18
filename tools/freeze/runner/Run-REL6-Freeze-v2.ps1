@@ -325,7 +325,7 @@ foreach ($name in $plan.Keys) {
     [void]$prov.Add([ordered]@{ file = $name; source = $origin; sha256_source = $before; sha256_as_run = $after; replacements = $applied })
 }
 $provDoc = [ordered]@{
-    note = ('The v' + $Version + ' freeze harness: tools/freeze as committed at C, run as committed. No literal was replaced: the commit, the version, the worktree and the run tag are passed to each script as required parameters.') + ' Known defect, kept as run: t3-quiet-rerun.ps1 reads per_session from every block that has converged, and m2 has converged but no per_session, so under Set-StrictMode it throws after both blocks and both equality proofs are complete. As at v1.33.0, the verdict is then rendered from the retained raw outputs by t3-render-result.ps1, which never measures.'
+    note = ('The v' + $Version + ' freeze harness: tools/freeze as committed at C, run as committed. No literal was replaced: the commit, the version, the worktree and the run tag are passed to each script as required parameters.')
     resumed_render_a = [bool]$ResumeRenderA
     c = $C
     files = $prov
@@ -498,7 +498,7 @@ $summary = [ordered]@{
         verdict = [string]$t3.t3.verdict; standing = $t3Final
         sessions = $t3.t3.total_sessions; sessions_over_one = $t3.t3.sessions_over_one; max_unchecked = $t3.t3.max_unchecked_per_session
         quiescence_compliant = $t3.quiescence.COMPLIANT
-        rendered_by = $(if ($t3.PSObject.Properties['rendered_from']) { 't3-render-result.ps1 from the run''s raw outputs (t3-quiet-rerun.ps1 crashed after measuring; known defect, see harness-provenance.json)' } else { 't3-quiet-rerun.ps1' })
+        rendered_by = $(if ($t3.PSObject.Properties['rendered_from']) { 't3-render-result.ps1 from the run''s raw outputs (t3-quiet-rerun.ps1 ended without a verdict after measuring)' } else { 't3-quiet-rerun.ps1' })
     }
     t3_second_sample = 'run-quant m2 and m4b (results/m2.json, m4b.json) are a second 15-session PowerShell 7 sample on the same quiet host; slo-regression.json judges T3 on it. Both are disclosed; the verdict of record is t3-quiet-rerun, as at v1.33.0.'
     t3_ps51_disclosure = $p5

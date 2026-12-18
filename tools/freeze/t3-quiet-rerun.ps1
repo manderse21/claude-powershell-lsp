@@ -377,9 +377,13 @@ if ($null -eq $failure -and $sessions.Count -ge 15) {
 }
 
 # Convergence rides along free -- same block, and T4's standing is worth re-reading.
+# Read only from a block that carries per_session (m4b). m2 also has a 'converged' field but keeps its records
+# under sessions, so reading per_session from it threw under Set-StrictMode after both blocks and both equality
+# proofs had completed: the v1.36.0 freeze's 10:38 and 10:54 runs both crashed here (evidence/v1.36.0/README.md;
+# REL8, dispatch 000332, defect 1).
 $converged = $null; $convSessions = $null; $fixtureBytes = $null
 foreach ($b in $blocks) {
-    if ($b.PSObject.Properties['converged']) {
+    if ($b.PSObject.Properties['converged'] -and $b.PSObject.Properties['per_session']) {
         $converged = $b.converged
         $convSessions = @($b.per_session).Count
         $fixtureBytes = $b.fixture.bytes
