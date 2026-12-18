@@ -30,6 +30,18 @@ A pin bump that changes observable diagnostics behavior ships as a MINOR; a pure
 security/patch re-pin with no behavior change ships as a PATCH.
 
 ## [Unreleased]
+PATCH: **Tests and maintainer tools only -- no runtime change.** `tests/PowerShellLsp.InstallLock.Tests.ps1` now
+reports every test skipped, with one reason naming the artifact and the error, when its setup cannot fetch a pinned
+artifact because the network fails -- a name that does not resolve, a connection that cannot be made, a timeout --
+where one DNS error used to fail all 40 tests. A pin mismatch, a missing pin, an HTTP or TLS error, and a configured
+bundle or cache copy that does not match its pin still fail every test, and a configured bundle or cache is still used
+first. The release-freeze harness becomes `tools/freeze/`, a maintained copy of `evidence/v1.36.0/harness` and its
+runners -- maintainer tools the plugin never runs -- with the four defects the v1.36.0 freeze recorded fixed: the
+`t3-quiet-rerun.ps1` convergence read-out under strict mode, `run-gates.ps1`'s summary rows under PowerShell 7 strict
+mode, the runner's whole-freeze load sampler, whose path with a space reached `Start-Process` unquoted, and a jq check
+before the steps that need it; every identifier the freeze patched by hand (commit, version, paths) is a required
+parameter. `evidence/` stays the frozen record of what ran, and no file under `scripts/`, `hooks/`, `rulesets/` or
+`.claude-plugin/` changed (dispatch 000332).
 
 ## [1.36.0] - 2026-12-12
 MINOR: **A managed scan now certifies only what it can show: a file counts as analyzed only on a validated completion

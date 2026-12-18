@@ -31,6 +31,17 @@
 # dispatch 000316 and 000327 records. The staging recognisers below therefore know the base's
 # names as well as the new ones.
 #
+# OFFLINE (dispatch 000332, ruling REL8-R1). The file-level setup fetches each pinned artifact that no configured
+# bundle or cache holds. When that fetch fails because the network fails -- a name that does not resolve, a
+# connection that cannot be made, a timeout, told by exception type and status -- every test in the file is
+# reported SKIPPED with one reason that names the artifact and the error, where one DNS error used to fail all 40
+# (dispatch 000330's first F2). Anything else still fails every test, as before: a pin mismatch, a missing pin, an
+# HTTP error, a TLS failure, and a configured copy that does not match its pin, which the network cannot excuse.
+# THE SHAPE: Pester cannot mark a file's tests skipped from a failed file-level BeforeAll, so that setup records the
+# reason instead of throwing; each Describe's BeforeEach skips its tests with it (Set-ItResult -Skipped -Because);
+# and the Describe setups that start installers or child processes return at once. The fetch stays in the run
+# phase, so it happens only when this file's tests are to run, at the moment they run.
+#
 # ASCII only (Windows PowerShell 5.1 reads UTF-8 without a BOM as Windows-1252).
 
 BeforeAll {
@@ -74,6 +85,30 @@ BeforeAll {
         return $d
     }
 
+    function script:Get-Er4NetworkFailure {
+        # Ruling REL8-R1 (dispatch 000332): the network's failure, described, or '' when the failure is anything else.
+        # The network's failure is one of three, told by exception type and status along the exception chain, never by
+        # message text: a name that does not resolve, a connection that cannot be made, a timeout. An HTTP error
+        # status, a TLS or certificate failure, a file that cannot be written are not the network's.
+        param([System.Exception]$Exception)
+        $kind = ''
+        for ($e = $Exception; $null -ne $e -and $kind -eq ''; $e = $e.InnerException) {
+            if ($e -is [System.Net.WebException]) {
+                $st = [string]$e.Status
+                if ($st -eq 'NameResolutionFailure' -or $st -eq 'ProxyNameResolutionFailure') { $kind = 'name resolution' }
+                elseif ($st -eq 'ConnectFailure') { $kind = 'connection' }
+                elseif ($st -eq 'Timeout') { $kind = 'timeout' }
+            } elseif ($e -is [System.Net.Sockets.SocketException]) {
+                $code = [string]$e.SocketErrorCode
+                if (@('HostNotFound', 'TryAgain', 'NoData') -contains $code) { $kind = 'name resolution' }
+                elseif (@('ConnectionRefused', 'NetworkUnreachable', 'HostUnreachable', 'NetworkDown') -contains $code) { $kind = 'connection' }
+                elseif ($code -eq 'TimedOut') { $kind = 'timeout' }
+            } elseif ($e -is [System.TimeoutException]) { $kind = 'timeout' }
+        }
+        if ($kind -eq '') { return '' }
+        return ($kind + ': ' + $Exception.GetType().FullName + ': ' + $Exception.Message)
+    }
+
     # THE OFFLINE SOURCE. Both pinned artifacts, copied into a bundle directory this file owns.
     # Taken, in order, from an artifact bundle the caller configured, from the CI leg's pinned
     # .nupkg cache, or downloaded once from the installers' own URLs -- and in every case
@@ -89,6 +124,12 @@ BeforeAll {
             Cache = ('PSScriptAnalyzer-' + $script:PssaVer + '-' + $script:PssaSha + '.nupkg')
             Url = ('https://www.powershellgallery.com/api/v2/package/PSScriptAnalyzer/' + $script:PssaVer) }
     )
+    # THE NETWORK ARM (dispatch 000332, ruling REL8-R1). A fetch that fails because the network fails is recorded, not
+    # thrown, and every test below is then skipped with the record as its reason (each Describe's BeforeEach). It is
+    # recorded only where no configured copy of that artifact failed its pin: a mismatched copy is a pin failure
+    # whatever the network does, and the original error is thrown, as before. Every other failure throws, as before.
+    $script:Er4Offline = ''
+    $er4Unfetched = @()
     foreach ($w in $wanted) {
         $dest = Join-Path $script:Er4Bundle $w.Name
         $candidates = @()
@@ -98,21 +139,36 @@ BeforeAll {
         if (-not [string]::IsNullOrWhiteSpace($w.Cache) -and -not [string]::IsNullOrWhiteSpace($env:POWERSHELL_LSP_PSSA_CACHE)) {
             $candidates += (Join-Path $env:POWERSHELL_LSP_PSSA_CACHE $w.Cache)
         }
+        $mismatched = 0
         foreach ($c in $candidates) {
-            if ((Test-Path -LiteralPath $c -PathType Leaf) -and (Test-PinnedFileHash -Path $c -ExpectedSha256 $w.Sha)) {
+            if (-not (Test-Path -LiteralPath $c -PathType Leaf)) { continue }
+            if (Test-PinnedFileHash -Path $c -ExpectedSha256 $w.Sha) {
                 Copy-Item -LiteralPath $c -Destination $dest -Force
                 break
             }
+            $mismatched++
         }
         if (-not (Test-Path -LiteralPath $dest -PathType Leaf)) {
             [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
             $prevProgress = $ProgressPreference
             $ProgressPreference = 'SilentlyContinue'
-            try { Invoke-WebRequest -Uri $w.Url -OutFile $dest -UseBasicParsing } finally { $ProgressPreference = $prevProgress }
+            try { Invoke-WebRequest -Uri $w.Url -OutFile $dest -UseBasicParsing }
+            catch {
+                $net = Get-Er4NetworkFailure -Exception $_.Exception
+                if ($net -eq '' -or $mismatched -gt 0) { throw }
+                $er4Unfetched += ($w.Name + ' from ' + $w.Url + ' (' + $net + ')')
+                continue
+            }
+            finally { $ProgressPreference = $prevProgress }
         }
         if (-not (Test-PinnedFileHash -Path $dest -ExpectedSha256 $w.Sha)) {
             throw ('the offline source for ' + $w.Name + ' does not match its pin; refusing to test with it')
         }
+    }
+    if ($er4Unfetched.Count -gt 0) {
+        $script:Er4Offline = ('the network failed while fetching the pinned artifact ' + ($er4Unfetched -join ' and the pinned artifact ') +
+            ', and no configured bundle or cache held it')
+        Write-Host ('InstallLock: every test in this file is skipped, because ' + $script:Er4Offline)
     }
 
     function script:Get-Er4PairDir {
@@ -430,6 +486,7 @@ AfterAll {
 }
 
 Describe 'ER4 lock-helpers: the install lock primitive (dispatch 000316)' {
+    BeforeEach { if ($script:Er4Offline) { Set-ItResult -Skipped -Because $script:Er4Offline } }
     BeforeAll { $script:HelperRoot = New-Er4Root -Tag 'helper' }
 
     It 'names one lock file per component directly under the data root, and bounds the wait at 180 s' {
@@ -502,6 +559,7 @@ Describe 'ER4 lock-helpers: the install lock primitive (dispatch 000316)' {
 }
 
 Describe 'ER4 lock-concurrency: three cold installers on one empty data root (dispatch 000316)' {
+    BeforeEach { if ($script:Er4Offline) { Set-ItResult -Skipped -Because $script:Er4Offline } }
     It 'three cold <Component> installers started together all exit 0, exactly one installs, the others waited and found the marker, and the install verifies' -ForEach @(
         @{ Component = 'pses'; Starts = 'Bootstrapping PSES '; Done = 'PSES bootstrap complete \(source: bundle\)' },
         @{ Component = 'pssa'; Starts = 'vendoring PSScriptAnalyzer '; Done = 'vendored at .*\(source: bundle\)' }
@@ -555,6 +613,7 @@ Describe 'ER4 lock-concurrency: three cold installers on one empty data root (di
 }
 
 Describe 'ER4 lock-driver: the driver records a wait only where Enter-InstallLock asked again (dispatch 000327)' {
+    BeforeEach { if ($script:Er4Offline) { Set-ItResult -Skipped -Because $script:Er4Offline } }
     # WHY (dispatch 000327, amendment REL4-RC1). The three cold installers above failed on every Linux, macOS and
     # container host -- 'Expected 2 ... but got 3' at their count of waiters -- because the driver's Test-Path stand-in
     # counted every question about the lock file, and there the installer that creates the lock file asks about it once
@@ -617,6 +676,7 @@ Describe 'ER4 lock-driver: the driver records a wait only where Enter-InstallLoc
 }
 
 Describe 'ER4 lock-pair: a second installer started when the first one''s staging appears (dispatch 000316)' {
+    BeforeEach { if ($script:Er4Offline) { Set-ItResult -Skipped -Because $script:Er4Offline } }
     It 'the orchestrated <Component> pair ends clean: both exit 0, the second waited and found the marker, and the install verifies' -ForEach @(
         @{ Component = 'pses' },
         @{ Component = 'pssa' }
@@ -660,6 +720,7 @@ Describe 'ER4 lock-pair: a second installer started when the first one''s stagin
 }
 
 Describe 'ER4 lock-recovery: an installer stopped mid-staging leaves nothing the next run cannot recover from (dispatch 000316)' {
+    BeforeEach { if ($script:Er4Offline) { Set-ItResult -Skipped -Because $script:Er4Offline } }
     It 'after a <Component> installer is stopped mid-extraction, the next run completes, the leftovers are gone, and the install verifies' -ForEach @(
         @{ Component = 'pses' },
         @{ Component = 'pssa' }
@@ -692,6 +753,7 @@ Describe 'ER4 lock-recovery: an installer stopped mid-staging leaves nothing the
 }
 
 Describe 'ER4 lock-bound: an installer never proceeds unlocked (dispatch 000316)' {
+    BeforeEach { if ($script:Er4Offline) { Set-ItResult -Skipped -Because $script:Er4Offline } }
     It 'with each lock held past the bound, both installers fail with exit 1 within the bound, name the lock, and install nothing' {
         # Both installers at once, each against its own held lock, so the bound is paid once.
         $cases = @()
@@ -720,6 +782,7 @@ Describe 'ER4 lock-bound: an installer never proceeds unlocked (dispatch 000316)
 }
 
 Describe 'ER4 lock-control: with the marker present the lock is never created or touched (dispatch 000316)' {
+    BeforeEach { if ($script:Er4Offline) { Set-ItResult -Skipped -Because $script:Er4Offline } }
     It 'an installed <Component> root: no lock file appears, and a lock held elsewhere does not delay the fast path' -ForEach @(
         @{ Component = 'pses' },
         @{ Component = 'pssa' }
@@ -775,7 +838,10 @@ Describe 'ER4 lock-control: with the marker present the lock is never created or
 # ------------------------------------------------------------------------------------------------------
 
 Describe 'FU4 stall-bound: a request that receives nothing for 60 s fails its own way, and the installer waiting on the lock proceeds (dispatch 000320)' {
+    BeforeEach { if ($script:Er4Offline) { Set-ItResult -Skipped -Because $script:Er4Offline } }
     BeforeAll {
+        # Offline (ruling REL8-R1, dispatch 000332): every test in this file is skipped, so nothing here is started.
+        if ($script:Er4Offline) { return }
         # The bound, spelled here rather than read from Get-AcquisitionStallMs so this file runs -- and
         # fails for the right reason -- in the base tree, which has no such function.
         $script:Fu4BoundSec = 60
@@ -1099,6 +1165,8 @@ Describe 'FU4 stall-bound: a request that receives nothing for 60 s fails its ow
         }
     }
     AfterAll {
+        # Offline (ruling REL8-R1): the setup above started nothing.
+        if ($script:Er4Offline) { return }
         foreach ($c in @($script:Fu4Held)) { try { $c.Close() } catch { $c = $null } }
         foreach ($ep in @($script:Fu4Endpoints)) { try { $ep.Listener.Stop() } catch { $ep = $null } }
     }
@@ -1243,7 +1311,10 @@ Describe 'FU4 stall-bound: a request that receives nothing for 60 s fails its ow
 # ------------------------------------------------------------------------------------------------------
 
 Describe 'FU7 deadline: the whole acquisition ends 140 s after its first request, and the installer waiting on the lock proceeds (dispatch 000322)' {
+    BeforeEach { if ($script:Er4Offline) { Set-ItResult -Skipped -Because $script:Er4Offline } }
     BeforeAll {
+        # Offline (ruling REL8-R1, dispatch 000332): every test in this file is skipped, so nothing here is started.
+        if ($script:Er4Offline) { return }
         # The numbers, spelled here rather than read from the library, so this file runs -- and fails for the
         # right reason -- in the base tree, which has no deadline. The margin is what a loaded host may add.
         $script:Fu7DeadlineSec = 140
@@ -1628,6 +1699,8 @@ Describe 'FU7 deadline: the whole acquisition ends 140 s after its first request
         foreach ($c in $script:Fu7Controls) { Write-Host ('FU7 ' + $c.Name + ': ' + ($c.Run.StdOut.Trim()) + $(if ($c.Run.Killed) { ' (stopped after ' + $c.Run.ElapsedMs + ' ms)' } else { '' })) }
     }
     AfterAll {
+        # Offline (ruling REL8-R1): the setup above started nothing.
+        if ($script:Er4Offline) { return }
         foreach ($c in @($script:Fu7Held)) { try { $c.Close() } catch { $c = $null } }
         foreach ($ep in @($script:Fu7Endpoints)) { try { $ep.Listener.Stop() } catch { $ep = $null } }
     }
@@ -1840,7 +1913,10 @@ Describe 'FU7 deadline: the whole acquisition ends 140 s after its first request
 # ------------------------------------------------------------------------------------------------------
 
 Describe 'FU7 deadline, option W held: a stop held until the gallery fallback''s wrapper starts its pipeline still stops what that wrapper runs, on every run (dispatch 000327)' {
+    BeforeEach { if ($script:Er4Offline) { Set-ItResult -Skipped -Because $script:Er4Offline } }
     BeforeAll {
+        # Offline (ruling REL8-R1, dispatch 000332): every test in this file is skipped, so nothing here is started.
+        if ($script:Er4Offline) { return }
         $script:HeldRuns = 6
         $root = New-Er4Root -Tag 'f7hd'
         $script:HeldTypes = Join-Path $root 'held-types.cs'
