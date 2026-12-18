@@ -19,7 +19,10 @@ function Invoke-Gate([string] $name, [string] $script, [string[]] $gateArgs) {
     Write-Host ''
     Write-Host ('################ GATE: ' + $name + ' ################')
     $sw = [System.Diagnostics.Stopwatch]::StartNew()
-    & pwsh -NoLogo -NoProfile -ExecutionPolicy Bypass -File (Join-Path $bin $script) @gateArgs
+    # The gate's own lines go to the host, not to this function's output: captured there they joined $results, and
+    # the summary below read .gate and .exit off each line and threw under PowerShell 7 strict mode, 198 times at
+    # v1.36.0 (REL8, dispatch 000332, defect 2). $results now holds only the per-gate records.
+    & pwsh -NoLogo -NoProfile -ExecutionPolicy Bypass -File (Join-Path $bin $script) @gateArgs | Out-Host
     $rc = $LASTEXITCODE
     $sw.Stop()
     Write-Host ('GATE ' + $name + ' exit=' + $rc + ' elapsed=' + [math]::Round($sw.Elapsed.TotalSeconds, 1) + 's')
