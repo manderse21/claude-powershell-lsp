@@ -46,7 +46,9 @@
   power, lid open, after a fresh reboot:
     powershell -ExecutionPolicy Bypass -File C:\Users\mande\Downloads\Run-REL6-Freeze.ps1 -Commit <C, 40 hex> -Version <x.y.z> -Tree <worktree name> -RunTag <tag>
   -Commit, -Version, -Tree and -RunTag are required and have no default (the v1.36.0 freeze ran with 51724d7...,
-  1.36.0, rel6-freeze and rel6).
+  1.36.0, rel6-freeze and rel6). -Tree is also how Stop-OwnProcesses knows this freeze's processes: it stops every pwsh
+  or powershell whose command line contains \<Tree>\, so give it a name no other process's command line holds, as
+  rel6-freeze was (a common folder name such as work or src would stop processes that are not this freeze's).
   Expect about 1.5 to 2.5 hours (inferred from the v1.33.0 logs). Leave the PC alone while it runs.
 
   ASCII-only. Windows PowerShell 5.1. Author: Strategic-Claude for Mike Andersen.

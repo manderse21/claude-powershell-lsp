@@ -2,28 +2,33 @@
 
 These scripts measure a release candidate and run its release gates on a quiet Windows host before the release is
 tagged. They are **maintainer tools: the plugin never runs them.** No hook, skill, command or file under `scripts/`
-calls them, and nothing here ships in a release's runtime.
+calls them. They travel in the source archive and the installed plugin root like every other tracked file, unused.
 
 **`evidence/v<version>/harness/` stays the frozen record of what actually ran** at that release, and is never edited.
 This folder is the maintained copy the next freeze starts from. It began (dispatch 000332) as a byte-for-byte copy of
-`evidence/v1.36.0/harness/` and its `runner/`, and every change since then is one of the four defects that freeze
-recorded in `evidence/v1.36.0/README.md` ("What did not go cleanly"), or the parameters below. Nothing that decides
-how an edit is answered, classified or summarised was changed.
+`evidence/v1.36.0/harness/` and its `runner/`. Every change since then is one of the four defects that freeze
+recorded in `evidence/v1.36.0/README.md` ("What did not go cleanly"), or the parameters below -- and making the
+identifiers parameters changed how the runner assembles the harness: it no longer patches literals into the v1.33.0
+scripts but copies this folder as committed at C (below), so it cannot re-run a freeze at a commit older than this
+folder; `evidence/v1.36.0/harness/` keeps what that freeze ran. Nothing that decides how an edit is answered,
+classified or summarised was changed.
 
 ## Required parameters
 
-Every identifier the v1.36.0 freeze patched into its scripts by hand (`replacements` in
-`evidence/v1.36.0/results/harness-provenance.json`) is now a parameter with no default. PowerShell does not start a
-script without its mandatory parameters: an interactive console asks for each one, and a non-interactive host stops
-with an error that names it.
+Every commit, version and path identifier the v1.36.0 freeze patched into its scripts by hand (`replacements` in
+`evidence/v1.36.0/results/harness-provenance.json`), and every label built from one, is now a parameter with no
+default or is built from one. Two labels it rewrote stay as written, because they name the fixed v1.33.0 figures they
+sit beside: `t3-render-result.ps1`'s key `comparison_to_the_v1_33_0_loaded_freeze_run` and the `v1.33.0` and
+`6ab2d24` in its `reading`. PowerShell does not start a script without its mandatory parameters: an interactive
+console asks for each one, and a non-interactive host stops with an error that names it.
 
 | Parameter | What it is | At v1.36.0 |
 |---|---|---|
 | `-Commit` | C, the full commit being measured | `51724d7e652f0c525bd7c898fb97b7d837b21d8c` |
 | `-Version` | the release version, without the `v` | `1.36.0` |
 | `-Repo`, `-Worktree` | the detached freeze worktree at C | `<plugin>\worktrees\rel6-freeze` |
-| `-Tree` | that worktree's folder name | `rel6-freeze` |
-| `-RunTag` | the tag in every measured session id (the runner gives the 5.1 arm `<RunTag>p5`) | `rel6` |
+| `-Tree` | that worktree's folder name; it must be a name no other process's command line holds (see below) | `rel6-freeze` |
+| `-RunTag` | the tag in the session ids of blocks m2 and m4b (m1's and m35's stay `m1-267` and `m35-267`); the runner gives the 5.1 arm `<RunTag>p5` | `rel6` |
 | `-Bundle` | the evidence folder `t3-render-result.ps1` writes `results\t3-quiet-rerun.json` into | `<worktree>\evidence\v1.36.0` |
 
 | Script | Requires |
@@ -42,6 +47,11 @@ with an error that names it.
 passes every step its values. The runner no longer patches anything: it copies the scripts from `tools/freeze` **at C**
 into the bundle's `harness\` folder as committed, and records each one's source blob and SHA-256 in
 `results\harness-provenance.json`. So C must contain this folder.
+
+`-Tree` is also how the runner recognises its own processes: `Stop-OwnProcesses` stops every `pwsh` and
+`powershell` whose command line contains `\psl-273\`, `\psl-t3\`, `\psl-p5\` or `\<Tree>\`. Give it a name no
+other process's command line holds, as `rel6-freeze` was; a common folder name such as `work` or `src` would make
+the runner stop processes that are not its own.
 
 Defaults that were not identifiers the freeze patched keep the values the v1.36.0 freeze ran with: the scratch roots
 under `%TEMP%` (`psl-273`, `psl-t3`, `psl-p5`), the live plugin data root, the runner's repository, `%TEMP%` and output
@@ -74,8 +84,8 @@ v1.36.0 freeze's own.
 - `security-gate.ps1` -- T5.1: the access entries of a live daemon pipe under PowerShell 7 and under Windows PowerShell
   5.1, with RED controls, written to `security-gate.json`.
 - `run-gates.ps1` -- the release gates: `repo-gates.ps1`, `license-gate.ps1`, `airgap-gate.ps1` and
-  `cleaninstall-doctor-gate.ps1`, then an equality proof; it prints a summary row per gate and writes the four per-gate
-  records to `gate-summary.json`.
+  `cleaninstall-doctor-gate.ps1`, then an equality proof; it prints a summary row per gate and one for the equality
+  proof, and writes the four per-gate records to `gate-summary.json`.
 - `repo-gates.ps1` -- Pester at the freeze worktree: the corpus recompute, the release, signing, action-pinning and
   offline-bootstrap suites, each held to a selected-count floor, written to `repo-gates.json` and `pester-*.json`.
 - `license-gate.ps1` -- LICENSE is Apache-2.0 and the continuity documents agree, written to `license-gate.json`.
@@ -126,8 +136,9 @@ counting `codex` as well) and refuses to start while a Claude Code, node or Code
    but keeps its records under `sessions`, so under strict mode it threw after both blocks and both equality proofs had
    completed. It now reads `per_session` only from a block that carries it.
 2. `run-gates.ps1` let each gate's printed lines into its list of results, so the summary rows read `.gate` and `.exit`
-   off text lines and threw under PowerShell 7 strict mode. The gates' lines now go to the console, and the list, the
-   summary and `gate-summary.json` hold only the four per-gate records.
+   off text lines and threw under PowerShell 7 strict mode. The gates' lines now go to the console: the list and
+   `gate-summary.json` hold only the four per-gate records, and the summary prints a row for each and one for the
+   equality proof.
 3. The runner started the whole-freeze sampler with `Start-Process` and an argument array, which it joins with spaces
    and does not quote, so the sampler's path under `Downloads\addtional PK` arrived split in two and the sampler never
    started. Both runners now pass one command line quoted by the Windows rules.
