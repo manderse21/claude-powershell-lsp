@@ -669,6 +669,10 @@ moved.
 zero**, meaning the evidence for them is categorical rather than statistical. A T3 or T4 miss is
 therefore a *behavioural regression* and should be read as one, not as measurement noise.
 
+**Added 2026-12-18:** from the next freeze, T3 is judged on the basis ruling R12 of 2026-09-05 (R-F) sets --
+no more than 1 of 45 cold-start sessions over one, per supported host configuration, in place of spread zero at
+N=15 -- as the block "Ruling R12 decided -- recorded 2026-12-18" below records.
+
 **Deliberately not proposed, and still not.** No target is offered for cold start to
 first-analysis-ready. A defensible line would have to trade off against bootstrap strategy and
 against T3, and no basis was found for one that was not simply the measured value rounded -- which is
@@ -768,6 +772,41 @@ records that met `t3-quiet-rerun.ps1`'s bar, whose sampler counts claude and nod
 run's preflight also found no claude, node or codex process); the third has block-boundary readings
 only; no browser check or foreign-load probe is recorded. Whether that meets R12 is Mike Andersen's, as
 is re-ratifying the spread basis; nothing in this block decides either.
+
+### Ruling R12 decided -- recorded 2026-12-18
+
+**This block records a ruling beside the text it changes.** No figure above is re-rendered, and section 9's
+table, the v1.32.0 standing column and the v1.33.0 and v1.36.0 blocks are left exactly as they are. Ruling R12
+of 2026-09-05 (R-F) deferred T3's spread basis until the quiet-host re-runs; Mike Andersen decided it on
+2026-12-18. Quoted verbatim from the accepted dispatch 000334 inbox (ruling T3B-R1):
+
+> R12 (R-F), decided by Mike Andersen 2026-12-18. T3 is judged for each supported host configuration -- ps_host = pwsh and ps_host = powershell, with the hooks under pwsh in both, as docs/platform-support.md supports -- on 45 cold-start sessions at one commit: three samples of 15, each meeting the quiet-host bar, with the daemon, client and PSES logs kept. T3 is MET for a configuration when at most 1 of its 45 sessions has more than one NOT-checked edit and no session has a NOT-checked edit after its first checked edit. A miss is still read as a behavioural regression, not measurement noise. The v1.36.0 PowerShell 7 freeze samples satisfy R12's precondition. T3 at v1.36.0 stays MISSED as recorded: 1 of 15 in the sample of record and 2 of 45 across the three PowerShell 7 samples. The v1.36.0 Windows PowerShell 5.1 figure (10 of 15) ran the hooks under powershell.exe, which is not a supported configuration; it stays disclosure only, and ps_host = powershell is first judged at the next freeze. This basis applies from the next freeze and, from then, supersedes the 2026-12-16 ruling that T3 is judged on the PowerShell 7 host alone. T3 stays a release-freeze measurement and is not wired to CI.
+
+**What changed, in plain words: the basis on which a ratified target is judged.** T3 was ratified with spread
+zero and has been judged on one sample of 15 sessions on the PowerShell 7 host (section 9, and the owner's
+ruling of 2026-12-16 in the v1.36.0 block): one session with two NOT-checked edits was a miss. From the next
+freeze it is judged for each supported host configuration -- `ps_host` = `pwsh` and `ps_host` = `powershell`,
+with the hooks under `pwsh` in both -- on 45 cold-start sessions at one commit, three samples of 15 that each
+meet the quiet-host bar, with the daemon's, the client's and PSES's logs kept. It is MET when no more than 1 of
+the 45 has more than one NOT-checked edit and none has a NOT-checked edit after its first checked edit. Spread
+zero at N=15 on the PowerShell 7 host becomes no more than 1 of 45 per supported configuration.
+
+**What did not change.** The target in section 9's table reads as ratified, and a miss is still read as a
+behavioural regression, not measurement noise. T3 at v1.36.0 stays MISSED as the v1.36.0 block records it, and
+the Windows PowerShell 5.1 figure there stays disclosure only: those hooks ran under `powershell.exe`, which
+`docs/platform-support.md` does not support, so `ps_host` = `powershell` is first judged at the next freeze. T3
+stays a release-freeze measurement and is not wired to CI (section 10). Whether v1.36.0's miss is
+documented-and-accepted or calls for a corrective release -- the "T3 post-release miss" item in `PROGRAM.md` --
+stays open for Mike Andersen; this ruling does not decide it.
+
+**How it is measured and judged.** `tools/freeze` (dispatch 000334, ruling T3B-R2; its `README.md` gives the
+procedure): `t3-quiet-rerun.ps1` takes the configuration (`-HostExe pwsh`, with `-PreferredHost pwsh` or
+`powershell`), keeps every session's logs, PSES's own included, and its small-file block runs three edits past
+each session's first checked edit, so a NOT-checked edit after readiness shows; `t3-judge.ps1` reads the
+samples of one configuration at one commit and gives MET, MISSED, INSUFFICIENT or NOT-JUDGED. Run over the
+retained v1.36.0 samples it reads MISSED for `ps_host` = `pwsh` -- 2 sessions over one among the 30 of the
+10:54 and 10:38 samples, whose continuous load records met the bar; the run-quant sample is excluded for its
+block-boundary load readings -- and NOT-JUDGED for the 5.1 arm, whose hooks ran under `powershell.exe`.
 
 ## 10. What these baselines do not establish
 

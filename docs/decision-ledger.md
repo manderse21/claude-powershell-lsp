@@ -2616,3 +2616,46 @@ precedent, not a userConfig knob. No diagnostics status token added. `CONTRACT.m
 No merge, no promotion to `verified`, no `dispatch f2`, no tag, no workflow trigger of any kind
 including a dry run, no publish, post or submission, no force-push, no branch deleted, no version
 bump. The PR this dispatch opens is held for Mike; it is not merged here.
+
+## Dispatch 000334 -- ruling R12 of 2026-09-05 (R-F) DECIDED by Mike Andersen 2026-12-18: T3 judged on 45 cold-start sessions per supported host configuration
+
+**Recorded 2026-12-18 by dispatch 000334 (ruling T3B-R1).** Appended, never edited into an existing entry. The
+000279 entry above quotes ruling R12 of 2026-09-05 (R-F) as it was first ruled -- "(c). Decide T3's spread basis
+after the quiet-host re-runs" -- and that quotation stands as the record of the deferral. This entry records the
+decision that ends it.
+
+### Ruling R12 of 2026-09-05 (R-F), decided -- verbatim, from the accepted 000334 inbox body
+
+Carried verbatim per **R18**. The blockquote marker is the container; the ruling is one line, so a reader can
+diff it against the inbox and a check can match it as one string. **No word, emphasis or punctuation of the
+ruling is added or changed.**
+
+> R12 (R-F), decided by Mike Andersen 2026-12-18. T3 is judged for each supported host configuration -- ps_host = pwsh and ps_host = powershell, with the hooks under pwsh in both, as docs/platform-support.md supports -- on 45 cold-start sessions at one commit: three samples of 15, each meeting the quiet-host bar, with the daemon, client and PSES logs kept. T3 is MET for a configuration when at most 1 of its 45 sessions has more than one NOT-checked edit and no session has a NOT-checked edit after its first checked edit. A miss is still read as a behavioural regression, not measurement noise. The v1.36.0 PowerShell 7 freeze samples satisfy R12's precondition. T3 at v1.36.0 stays MISSED as recorded: 1 of 15 in the sample of record and 2 of 45 across the three PowerShell 7 samples. The v1.36.0 Windows PowerShell 5.1 figure (10 of 15) ran the hooks under powershell.exe, which is not a supported configuration; it stays disclosure only, and ps_host = powershell is first judged at the next freeze. This basis applies from the next freeze and, from then, supersedes the 2026-12-16 ruling that T3 is judged on the PowerShell 7 host alone. T3 stays a release-freeze measurement and is not wired to CI.
+
+### What it changes, and where it is recorded
+
+- **The basis of a ratified target.** T3's spread-zero basis at N=15 on the PowerShell 7 host becomes no more
+  than 1 of 45 per supported host configuration, with no session allowed a NOT-checked edit after its first
+  checked edit, from the next freeze. The target's words in `SLO-BASELINES.md` section 9 do not move.
+- **Recorded beside the text it changes, never by rewriting it (ruling T3B-R1).** `SLO-BASELINES.md` gains the
+  block "Ruling R12 decided -- recorded 2026-12-18" after the v1.36.0 standing block and one dated pointer under
+  section 9's "How to read a future miss"; section 9's table and the v1.33.0 and v1.36.0 standing blocks are
+  byte-identical. `PROGRAM.md`'s rows-that-left table records the decision in the row for ruling R12 of
+  2026-09-05 (R-F), after its existing text. `ENTERPRISE-PROGRAM-DOCKET.md` section 7 appends it to the R-F
+  row's answer.
+- **Measured and judged by `tools/freeze` (ruling T3B-R2).** The supported Windows PowerShell 5.1 configuration
+  is measured with the hooks under `pwsh` and `ps_host` = `powershell`; every session keeps the daemon's, the
+  client's and PSES's own logs; the small-file block runs three edits past its first checked edit; and
+  `t3-judge.ps1` gives each configuration MET, MISSED, INSUFFICIENT or NOT-JUDGED. Over the retained v1.36.0
+  samples it reads MISSED for `ps_host` = `pwsh` and NOT-JUDGED for the 5.1 arm.
+
+### What it does not change
+
+T3 at v1.36.0 stays MISSED as recorded; the Windows PowerShell 5.1 figure stays disclosure only. The "T3
+post-release miss" item -- documented-and-accepted versus a corrective release -- stays open in `PROGRAM.md` for
+Mike Andersen. T3 stays a release-freeze measurement and is not wired to CI. No runtime file changed.
+
+### External actions: none
+
+No merge, no promotion to `verified`, no tag, no workflow trigger of any kind including a dry run, no
+measurement, no publish, post or submission, no force-push, no branch deleted, no version bump.
