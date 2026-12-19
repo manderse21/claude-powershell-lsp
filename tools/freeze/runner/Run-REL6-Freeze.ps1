@@ -26,7 +26,9 @@
          C. slo-report.ps1 -- the T1-T6 table from B.                                           [required]
          D. security-gate.ps1 -- T5.1 live-pipe descriptor, both hosts.                         [recorded]
          E. Windows PowerShell 5.1 disclosure arm -- C staged separately, blocks m2 and m4b run by measure.ps1
-            under powershell.exe with -HostExe powershell, equality proofs before and after.   [recorded]
+            with the hooks under pwsh and -PreferredHost powershell: ps_host = powershell, the configuration
+            docs/platform-support.md supports (dispatch 000334, ruling T3B-R2; until then the arm ran every hook
+            under powershell.exe with -HostExe powershell), equality proofs before and after.  [recorded]
          F. run-gates.ps1 -- repo suites, licence, offline bootstrap, clean install + doctor.  [recorded]
     4. writes results\rel6-summary.json and SHA256SUMS.txt in the bundle, copies the bundle and this run's log
        to Downloads\addtional PK\REL6-freeze-<time>\ and zips it with manifest.csv.
@@ -353,7 +355,7 @@ Write-Host ''
 Write-Host 'Ready. The freeze runs A to F below without stopping for input (about 1.5 to 2.5 hours):' -ForegroundColor Cyan
 Write-Host '  A  T3 of record, PowerShell 7 (quiescence gate first; it refuses a loud host)'
 Write-Host '  B  run-quant: m1, m2, m35, m4b      C  slo-report: T1-T6'
-Write-Host '  D  security gate                    E  Windows PowerShell 5.1 T3 disclosure (m2, m4b)'
+Write-Host '  D  security gate                    E  ps_host = powershell T3 disclosure (m2, m4b; hooks under pwsh)'
 Write-Host '  F  release gates (repo suites, licence, offline bootstrap, clean install + doctor)'
 Write-Host 'Keep the lid open and the PC plugged in; do not open Claude Code, Codex or a browser-heavy page until it ends.' -ForegroundColor Yellow
 $go = Read-Host 'Type FREEZE to start (anything else stops; nothing has been measured yet)'
@@ -402,7 +404,7 @@ Log ('T3 of record (PowerShell 7): ' + $t3.t3.verdict + ', ' + $t3.t3.sessions_o
 # ----------------------------------------------------------------------------------------------- B. run-quant
 $rcB1 = Invoke-Logged 'B1. stage C (stage-c.ps1)' $Pwsh ($pf + @((Join-Path $Harness 'stage-c.ps1'), '-Commit', $C, '-Repo', $Wt))
 if ($rcB1 -ne 0) { Stop-Run 'staging C for run-quant failed; paste this window to Strategic-Claude' }
-$rcB2 = Invoke-Logged 'B2. quantitative suite (run-quant.ps1: m1, m2, m35, m4b)' $Pwsh ($pf + @((Join-Path $Base273 'bin\run-quant.ps1'), '-Commit', $C, '-Repo', $Wt, '-Tree', $Tree, '-RunTag', $RunTag))
+$rcB2 = Invoke-Logged 'B2. quantitative suite (run-quant.ps1: m1, m2, m35, m4b)' $Pwsh ($pf + @((Join-Path $Base273 'bin\run-quant.ps1'), '-Commit', $C, '-Repo', $Wt, '-Tree', $Tree, '-RunTag', $RunTag, '-KeepLogs', (Join-Path $Results 'quant-session-logs')))  # T3B: the T3 blocks' session logs
 if ($rcB2 -ne 0) { Stop-Run 'run-quant failed; paste this window to Strategic-Claude' }
 
 # ----------------------------------------------------------------------------------------------- C. slo-report
@@ -428,7 +430,10 @@ if (-not $SkipPs51Arm) {
         $eqArgs = @('-Root', (Join-Path $BaseP5 'root'), '-Data', (Join-Path $BaseP5 'data'), '-Commit', $C, '-Repo', $Wt)
         [void](Invoke-Logged 'E2. equality proof before (5.1 arm)' $Pwsh ($pf + @((Join-Path $Harness 'prove-equals-c.ps1')) + $eqArgs + @('-Label', 'ps51-before', '-JsonOut', (Join-Path $Results 'ps51-equality-before.json'))))
         foreach ($blk in @('m2', 'm4b')) {
-            [void](Invoke-Logged ('E3. block ' + $blk + ' under Windows PowerShell 5.1 (-HostExe powershell)') $Ps51 ($pf + @((Join-Path $Harness 'measure.ps1'), '-Block', $blk, '-Base', $BaseP5, '-HostExe', 'powershell', '-RunTag', ($RunTag + 'p5'), '-Commit', $C, '-Tree', $Tree)))
+            # T3B (dispatch 000334, ruling T3B-R2): ps_host = powershell as a user runs it -- the hooks under pwsh, the daemon
+            # and PSES under Windows PowerShell 5.1 -- with every session's logs kept. The arm ran every hook under
+            # powershell.exe (-HostExe powershell) until then, which docs/platform-support.md does not support.
+            [void](Invoke-Logged ('E3. block ' + $blk + ' with ps_host = powershell (hooks under pwsh, -PreferredHost powershell)') $Pwsh ($pf + @((Join-Path $Harness 'measure.ps1'), '-Block', $blk, '-Base', $BaseP5, '-HostExe', 'pwsh', '-PreferredHost', 'powershell', '-KeepLogs', (Join-Path $Results 'ps51-session-logs'), '-RunTag', ($RunTag + 'p5'), '-Commit', $C, '-Tree', $Tree)))
             $src = Join-Path $BaseP5 ('out\' + $blk + '.json')
             if (Test-Path -LiteralPath $src) { Copy-Item -LiteralPath $src -Destination (Join-Path $Results ('ps51-' + $blk + '.json')) -Force }
         }
@@ -442,12 +447,13 @@ if (-not $SkipPs51Arm) {
         $v51 = 'INCONCLUSIVE'
         if ($s51.Count -ge 15) { if ($over51.Count -eq 0) { $v51 = 'PASS' } else { $v51 = 'FAIL' } }
         $p5 = [ordered]@{
-            role = 'DISCLOSURE ONLY (ruling 2026-12-16): T3 is judged on the PowerShell 7 host as ratified; this is the same 15-session measurement under Windows PowerShell 5.1'
-            host = ('powershell.exe ' + $ps51Ver); total_sessions = $s51.Count; sessions_over_one = $over51.Count
+            role = 'DISCLOSURE ONLY: one sample of ps_host = powershell with the hooks under pwsh, with block-boundary load readings only. Under ruling R12 of 2026-09-05 (R-F) T3 for this configuration is judged by t3-judge.ps1 on three t3-quiet-rerun.ps1 -PreferredHost powershell samples (tools/freeze/README.md); t3-judge.ps1 excludes this one, which has no continuous quiet-host record'
+            host = ('hooks under pwsh ' + $pwshVer + '; daemon and PSES under powershell.exe ' + $ps51Ver); total_sessions = $s51.Count; sessions_over_one = $over51.Count
+            hook_host = 'pwsh'; preferred_host = 'powershell'; supported = $true; session_logs = 'ps51-session-logs'  # T3B
             max_unchecked_per_session = $max51; per_session = $s51; verdict_if_it_were_judged = $v51
         }
         [System.IO.File]::WriteAllText((Join-Path $Results 't3-ps51.json'), ($p5 | ConvertTo-Json -Depth 6), $Utf8)
-        Log ('T3 under Windows PowerShell 5.1 (disclosure): ' + $over51.Count + ' of ' + $s51.Count + ' sessions over one, max ' + $max51) 'OK'
+        Log ('T3 with ps_host = powershell, hooks under pwsh (disclosure): ' + $over51.Count + ' of ' + $s51.Count + ' sessions over one, max ' + $max51) 'OK'
     } else { Log 'staging for the 5.1 arm failed; the arm is recorded as not run' 'WARN' }
 } else { Log 'E skipped by -SkipPs51Arm' 'WARN' }
 

@@ -27,6 +27,21 @@
 #   * the stray sweep also matches powershell.exe (it matched pwsh.exe only), still filtered on the session's own root.
 #   * per session: startedAt/endedAt and the per-edit wall, Checked and NotChecked flags are recorded, and the
 #     session's logs are copied to -KeepLogs before its data root is removed.
+#
+# T3B (dispatch powershell-lsp:000334, ruling T3B-R2, for ruling R12 of 2026-09-05 (R-F)) -- every change is marked
+# "T3B", and none changes how an edit is answered or classified:
+#   * -PreferredHost (pwsh or powershell; default: -HostExe, so existing calls are unchanged) is the host SessionStart
+#     prefers for the daemon and PSES. It is passed where -HostExe was, and every hook also receives it as
+#     CLAUDE_PLUGIN_OPTION_ps_host, the variable Claude Code exports for a user's ps_host and the one the client reads
+#     when it relaunches the daemon (scripts/lsp-client.ps1). The hooks still run under -HostExe. Every block result
+#     records hook_host, preferred_host and supported (true only when the hooks run under pwsh: docs/platform-support.md
+#     supports Windows PowerShell 5.1 as the daemon's and PSES's host, ps_host = powershell, not as the hooks' host).
+#   * -KeepLogs also keeps PSES's own logs (pses-server-*.log, a folder at PSES v4.6.0, pses-server-*.json and
+#     pses-stderr-*.log, the names scripts/pses-daemon.ps1 gives them) and SessionStart's own log (session-start.log,
+#     which names the host it launched the daemon with).
+#   * the small-file block (m2) runs -EditsAfterFirstChecked more edits (default 3) after a session's first checked
+#     edit and records each, so a NOT-checked edit after readiness shows. Such an edit is late, and counts in the
+#     session's unchecked total as well. The large-file block (m4b) already runs a fixed number of edits; unchanged.
 
 param(
     [Parameter(Mandatory)][string] $Block,
@@ -36,11 +51,19 @@ param(
     [Parameter(Mandatory = $true)][string] $Commit,
     [Parameter(Mandatory = $true)][string] $Tree,
     [Parameter(Mandatory = $true)][string] $RunTag,
-    [string] $KeepLogs = ''
+    [string] $KeepLogs = '',
+    [ValidateSet('', 'pwsh', 'powershell')][string] $PreferredHost = '',  # T3B
+    [ValidateRange(0, 100)][int] $EditsAfterFirstChecked = 3  # T3B
 )
 
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
+
+# T3B: the preferred host defaults to the hooks' own host, which is what SessionStart was given before; the
+# configuration is recorded in every block result.
+if ([string]::IsNullOrEmpty($PreferredHost)) { $PreferredHost = $HostExe } else { $PreferredHost = $PreferredHost.ToLowerInvariant() }
+$HookHost = ([System.IO.Path]::GetFileNameWithoutExtension($HostExe)).ToLowerInvariant()
+$Supported = ($HookHost -ceq 'pwsh')
 
 $Root    = Join-Path $Base 'root'
 $Data    = Join-Path $Base 'data'
@@ -81,6 +104,15 @@ function Invoke-Hook {
     $psi.EnvironmentVariables['CLAUDE_PLUGIN_ROOT'] = $Root
     $psi.EnvironmentVariables['CLAUDE_PLUGIN_DATA'] = $DataRoot
     $psi.EnvironmentVariables['CLAUDE_PLUGIN_OPTION_enableStats'] = 'true'
+    # T3B: the preferred host reaches every hook as Claude Code delivers a user's ps_host. The plugin reads the variable
+    # under any spelling and takes the first non-blank one (scripts/lib/lsp-common.ps1, Get-RawPluginOption), so every
+    # inherited spelling is removed first and exactly one value arrives.
+    foreach ($k in @($psi.EnvironmentVariables.Keys)) {
+        $kn = [string]$k
+        if ($kn.StartsWith('CLAUDE_PLUGIN_OPTION_', [System.StringComparison]::OrdinalIgnoreCase) -and
+            (($kn.Substring(21) -replace '_', '').ToLowerInvariant() -ceq 'pshost')) { $psi.EnvironmentVariables.Remove($kn) }
+    }
+    $psi.EnvironmentVariables['CLAUDE_PLUGIN_OPTION_ps_host'] = $PreferredHost
     if ($ExtraEnv) { foreach ($k in $ExtraEnv.Keys) { $psi.EnvironmentVariables[$k] = [string]$ExtraEnv[$k] } }
 
     $sw = [System.Diagnostics.Stopwatch]::StartNew()
@@ -228,9 +260,25 @@ function Save-SessionLogs([string] $d, [string] $sid) {
     if ([string]::IsNullOrWhiteSpace($KeepLogs)) { return }
     $dest = Join-Path $KeepLogs $sid
     New-Item -ItemType Directory -Path $dest -Force | Out-Null
-    foreach ($f in @('pses-daemon.log', 'lsp-client.log', 'stats.jsonl')) {
-        $src = Join-Path (Join-Path $d 'logs') $f
+    $logDir = Join-Path $d 'logs'
+    foreach ($f in @('pses-daemon.log', 'lsp-client.log', 'stats.jsonl', 'session-start.log')) {  # T3B: + session-start.log
+        $src = Join-Path $logDir $f
         if (Test-Path -LiteralPath $src) { Copy-Item -LiteralPath $src -Destination (Join-Path $dest $f) -Force }
+    }
+    # T3B: and PSES's own -- its log, its session-details file and its stderr, which the daemon names with the stamp of
+    # each PSES it starts (scripts/pses-daemon.ps1, Start-Pses). PSES takes its -LogPath as a FOLDER: at v4.6.0
+    # pses-server-<stamp>.log is a directory holding StartEditorServices-<pid>.log, so a folder is copied whole.
+    # Matched with -like, not a -Filter wildcard, which the file system also matches against short names.
+    foreach ($fi in @(Get-ChildItem -LiteralPath $logDir -ErrorAction SilentlyContinue)) {
+        if ($fi.Name -like 'pses-server-*.log' -or $fi.Name -like 'pses-server-*.json' -or $fi.Name -like 'pses-stderr-*.log') {
+            $target = Join-Path $dest $fi.Name
+            if ($fi.PSIsContainer) {
+                if (Test-Path -LiteralPath $target) { Remove-Item -LiteralPath $target -Recurse -Force }
+                Copy-Item -LiteralPath $fi.FullName -Destination $target -Recurse -Force
+            } else {
+                Copy-Item -LiteralPath $fi.FullName -Destination $target -Force
+            }
+        }
     }
 }
 
@@ -254,7 +302,7 @@ function Start-Session {
     $sw = [System.Diagnostics.Stopwatch]::StartNew()
     $r = Invoke-Hook -ScriptPath (Join-Path $Scripts 'session-start.ps1') `
         -StdinJson (@{ session_id = $Sid } | ConvertTo-Json -Compress) `
-        -CapMs $TimeoutMs -DataRoot $DataRoot -ExtraArgs @('-PreferredHost', $HostExe)  # FU3: was 'pwsh'
+        -CapMs $TimeoutMs -DataRoot $DataRoot -ExtraArgs @('-PreferredHost', $PreferredHost)  # T3B: was $HostExe (FU3: was 'pwsh')
     $hookWall = $r.WallMs
     $pingMs = -1; $ping = $null
     while ($sw.ElapsedMilliseconds -lt $TimeoutMs) {
@@ -406,6 +454,7 @@ function Invoke-M1 {
     $res = [ordered]@{
         block = 'M1 warm per-edit settle latency'
         commit = $Commit
+        hook_host = $HookHost; preferred_host = $PreferredHost; supported = $Supported  # T3B
         fixture = $facts
         priming_edits = $prime
         attempted = $rows.Count
@@ -443,6 +492,7 @@ function Invoke-M2 {
         $s = Start-Session -DataRoot $d -Sid $sid
         $segA = $s.PingMs
         $edits = 0; $unchecked = 0; $coldMs = -1; $n = 0
+        $after = 0; $late = 0  # T3B
         while ($edits -lt 15) {
             $n++; $edits++
             $e = Invoke-Edit -DataRoot $d -Sid $sid -File $fx -Body $SmallBody -Nonce $n
@@ -450,14 +500,26 @@ function Invoke-M2 {
             if ($e.NotChecked -or -not $e.Checked) { $unchecked++ }
             if ($e.Checked) { $coldMs = [int]$sw.ElapsedMilliseconds; break }
         }
+        # T3B: past the first checked edit, -EditsAfterFirstChecked more edits, each recorded. A NOT-checked one is late:
+        # it counts in $late and in $unchecked, so a session over one includes it. $edits and $coldMs stay the cold
+        # start's (to and including the first checked edit).
+        if ($coldMs -ge 0) {
+            while ($after -lt $EditsAfterFirstChecked) {
+                $n++; $after++
+                $e = Invoke-Edit -DataRoot $d -Sid $sid -File $fx -Body $SmallBody -Nonce $n
+                $editRows += [pscustomobject]@{ n = $n; wallMs = $e.WallMs; exited = $e.Exited; checked = $e.Checked; notChecked = $e.NotChecked; statsDelta = $e.StatsDelta; analysisMs = $e.AnalysisMs }
+                if ($e.NotChecked -or -not $e.Checked) { $unchecked++; $late++ }
+            }
+        }
         $sw.Stop()
         Stop-Session -DataRoot $d -Sid $sid | Out-Null
         Stop-ScopedStrays $d | Out-Null
         Save-SessionLogs $d $sid  # FU3
         Remove-DataRoot $d
         $sessions += [pscustomobject]@{ i = $i; hookWallMs = $s.HookWallMs; segAMs = $segA; coldMs = $coldMs; edits = $edits; unchecked = $unchecked
-            sid = $sid; startedAt = $startedAt; endedAt = (Get-Date).ToString('o'); editDetail = $editRows }  # FU3: the last line
-        Write-Host ('  M2 session ' + $i + '/' + $Reps + ': segA=' + $segA + ' cold=' + $coldMs + ' edits=' + $edits + ' unchecked=' + $unchecked)
+            sid = $sid; startedAt = $startedAt; endedAt = (Get-Date).ToString('o'); editDetail = $editRows  # FU3: this line
+            editsAfterFirstChecked = $after; late = $late }  # T3B: this line
+        Write-Host ('  M2 session ' + $i + '/' + $Reps + ': segA=' + $segA + ' cold=' + $coldMs + ' edits=' + $edits + ' unchecked=' + $unchecked + ' after=' + $after + ' late=' + $late)
     }
     $loadAfter = Get-LoadSample
     $headAfter = Get-HeadStamp
@@ -466,6 +528,8 @@ function Invoke-M2 {
         block = 'M2 cold start to first-analysis-ready'
         commit = $Commit  # FU3: was the literal 6ab2d24bf254787520ad9449c4e6c17f74ee708d
         tree = $Tree; host = ($HostExe + ' ' + $PSVersionTable.PSVersion.ToString())  # FU3
+        hook_host = $HookHost; preferred_host = $PreferredHost; supported = $Supported  # T3B
+        edits_after_first_checked = $EditsAfterFirstChecked  # T3B
         attempted = $sessions.Count
         converged = $ok.Count
         summaries = @(
@@ -473,7 +537,8 @@ function Invoke-M2 {
             (Get-Summary ([double[]]@($ok | ForEach-Object { [double]$_.segAMs })) 'segment_A_pipe_answers_ping_ms'),
             (Get-Summary ([double[]]@($ok | ForEach-Object { [double]$_.coldMs })) 'cold_start_to_first_settled_ms'),
             (Get-Summary ([double[]]@($ok | ForEach-Object { [double]$_.edits })) 'edits_until_first_settled'),
-            (Get-Summary ([double[]]@($ok | ForEach-Object { [double]$_.unchecked })) 'edits_returned_not_checked')
+            (Get-Summary ([double[]]@($ok | ForEach-Object { [double]$_.unchecked })) 'edits_returned_not_checked'),
+            (Get-Summary ([double[]]@($ok | ForEach-Object { [double]$_.late })) 'edits_not_checked_after_first_checked')  # T3B
         )
         sessions = $sessions
         load_before = $loadBefore; load_after = $loadAfter
@@ -523,6 +588,7 @@ function Invoke-M35 {
     $res = [ordered]@{
         block = 'M3 daemon steady-state memory + M5 sustained-session stability'
         commit = $Commit
+        hook_host = $HookHost; preferred_host = $PreferredHost; supported = $Supported  # T3B
         priming_edits = $prime
         attempted = $rows.Count
         kept = $kept.Count
@@ -638,6 +704,7 @@ function Invoke-M4b {
         block = 'M4b large-file convergence (primary figure) + M4 large-file settle latency'
         commit = $Commit  # FU3: was the literal 6ab2d24bf254787520ad9449c4e6c17f74ee708d
         tree = $Tree; host = ($HostExe + ' ' + $PSVersionTable.PSVersion.ToString())  # FU3
+        hook_host = $HookHost; preferred_host = $PreferredHost; supported = $Supported  # T3B
         fixture = $facts
         fixture_source = 'scripts/lib/lsp-common.ps1 of the tree under test'  # FU3: was 'scripts/lib/lsp-common.ps1 at C'
         sessions = $rows.Count

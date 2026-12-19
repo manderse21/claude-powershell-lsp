@@ -51,7 +51,20 @@ param(
     [int] $PreflightSeconds = 30,
 
     # Escape hatch. Use only deliberately; it is recorded in the result either way.
-    [switch] $IgnoreQuiescenceGate
+    [switch] $IgnoreQuiescenceGate,
+
+    # T3B (dispatch 000334, ruling T3B-R2, for ruling R12 of 2026-09-05 (R-F)): the host configuration. -HostExe is the
+    # host every hook runs under; -PreferredHost (default: -HostExe) is the ps_host SessionStart prefers for the daemon
+    # and PSES. The supported configurations run the hooks under pwsh (docs/platform-support.md): ps_host = pwsh is
+    # -HostExe pwsh, ps_host = powershell is -HostExe pwsh -PreferredHost powershell. The quiet-host bar is the same
+    # for every configuration.
+    [ValidateSet('pwsh', 'powershell')][string] $HostExe = 'pwsh',
+    [ValidateSet('', 'pwsh', 'powershell')][string] $PreferredHost = '',
+
+    # T3B: where this sample's result files and kept logs go (default: <bundle>\results, as before). A judged T3 is
+    # three samples per configuration (t3-judge.ps1), and each sample needs a folder of its own: the file names are
+    # fixed, so a second sample written to the same folder replaces the first.
+    [string] $ResultsDir = ''
 )
 
 Set-StrictMode -Version Latest
@@ -60,9 +73,16 @@ $ErrorActionPreference = 'Stop'
 $Harness = Split-Path -Parent $MyInvocation.MyCommand.Path
 $Bundle  = Split-Path -Parent $Harness
 $Results = Join-Path $Bundle 'results'
+if (-not [string]::IsNullOrWhiteSpace($ResultsDir)) { $Results = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($ResultsDir) }  # T3B
 $Out     = Join-Path $Base 'out'
 $SampleFile = Join-Path $Base 'load-samples.txt'
 $LogFile = Join-Path $Results 't3-quiet-rerun.log'
+# T3B: the configuration, and the logs every session keeps (daemon, client, stats, SessionStart and PSES's own).
+$HostExe = $HostExe.ToLowerInvariant()
+if ([string]::IsNullOrEmpty($PreferredHost)) { $PreferredHost = $HostExe } else { $PreferredHost = $PreferredHost.ToLowerInvariant() }
+$Supported = ($HostExe -ceq 'pwsh')
+$KeepLogsDir = Join-Path $Results 't3-session-logs'
+New-Item -ItemType Directory -Path $Results -Force | Out-Null  # T3B: so the run log is written from its first line
 
 function Write-Both([string] $m) {
     Write-Host $m
@@ -103,6 +123,11 @@ Write-Both '=================================================================='
 Write-Both (' T3 QUIET-HOST RE-RUN -- powershell-lsp v' + $Version + ' at C = ' + $Commit.Substring(0, 7))
 Write-Both '=================================================================='
 Write-Both ("started: " + (Get-Date).ToString('o'))
+# T3B: the configuration this sample measures, and where its results and logs go.
+$cfgLabel = 'ps_host = ' + $PreferredHost + ', hooks under ' + $HostExe
+if (-not $Supported) { $cfgLabel += ' -- not a supported configuration (t3-judge.ps1 reads it NOT-JUDGED)' }
+Write-Both ('configuration: ' + $cfgLabel)
+Write-Both ('results      : ' + $Results)
 
 foreach ($p in @(
     @{ path = $Worktree; what = 'the freeze worktree' },
@@ -145,7 +170,7 @@ if ($LASTEXITCODE -ne 0) {
 Write-Both ('worktree HEAD    : ' + $head + '  (the evidence branch tip -- expected)')
 Write-Both ('C is an ancestor : yes  -- staging will `git archive ' + $Commit.Substring(0, 12) + '`')
 
-foreach ($exe in @('pwsh', 'git')) {
+foreach ($exe in @('pwsh', 'git', $HostExe, $PreferredHost)) {  # T3B: + the configuration's hosts
     if (-not (Get-Command $exe -ErrorAction SilentlyContinue)) { throw ('required on PATH: ' + $exe) }
 }
 
@@ -260,8 +285,10 @@ try {
         Write-Both ''
         Write-Both ('=========== BLOCK ' + $b.name + ' : ' + $b.label + ' (~' + $b.minutes + ' min) ===========')
         $sw = [System.Diagnostics.Stopwatch]::StartNew()
+        # T3B: the configuration, and every session's logs kept under this sample's results.
         & pwsh -NoLogo -NoProfile -ExecutionPolicy Bypass -File (Join-Path $Harness 'measure.ps1') `
-            -Block $b.name -Base $Base -Commit $Commit -Tree $Tree -RunTag $RunTag 2>&1 | ForEach-Object { Write-Both ('    ' + $_) }
+            -Block $b.name -Base $Base -Commit $Commit -Tree $Tree -RunTag $RunTag `
+            -HostExe $HostExe -PreferredHost $PreferredHost -KeepLogs $KeepLogsDir 2>&1 | ForEach-Object { Write-Both ('    ' + $_) }
         $rc = $LASTEXITCODE
         $sw.Stop()
         Write-Both ('    block ' + $b.name + ' exit=' + $rc + ' elapsed=' + [math]::Round($sw.Elapsed.TotalSeconds, 1) + 's')
@@ -282,8 +309,9 @@ finally {
     try { Stop-Process -Id $sampler.Id -Force -ErrorAction SilentlyContinue } catch { }
     # Scoped sweep: every kill is filtered on this run's private base path, a string
     # a co-tenant daemon structurally cannot carry.
+    # T3B: powershell.exe too -- with ps_host = powershell the daemon and PSES run under it.
     try {
-        Get-CimInstance Win32_Process -Filter "Name='pwsh.exe'" -ErrorAction Stop | ForEach-Object {
+        Get-CimInstance Win32_Process -Filter "Name='pwsh.exe' OR Name='powershell.exe'" -ErrorAction Stop | ForEach-Object {
             if ($_.CommandLine -and $_.CommandLine.Contains('psl-t3')) {
                 Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue
             }
@@ -395,6 +423,8 @@ $result = [ordered]@{
     commit = $Commit
     version = $Version
     measured_at = (Get-Date).ToString('o')
+    hook_host = $HostExe; preferred_host = $PreferredHost; supported = $Supported  # T3B
+    session_logs = 't3-session-logs'  # T3B: beside this file, one folder per session id
     blocks_rerun = @('m2', 'm4b')
     blocks_not_rerun = @{
         m1 = 'warm per-edit latency -- produces no per-session unchecked count, cannot move T3'
@@ -485,6 +515,10 @@ Write-Both ('  sessions measured    : ' + $sessions.Count + ' (10 small + 5 larg
 Write-Both ('  max unchecked/session: ' + $maxUnchecked)
 Write-Both ('  sessions over one    : ' + $over.Count)
 Write-Both ('  T3 VERDICT           : ' + $t3Verdict)
+# T3B: one sample's reading on the 2026-08-21 basis; the verdict under ruling R12 of 2026-09-05 (R-F) is t3-judge.ps1's.
+Write-Both ('  configuration        : ' + $cfgLabel)
+Write-Both ('  under ruling R12 of 2026-09-05 (R-F): this is ONE sample; T3 is judged by t3-judge.ps1 over three compliant samples of this configuration at C')
+Write-Both ('  session logs         : ' + $KeepLogsDir)
 if ($null -ne $converged) { Write-Both ('  (also) convergence   : ' + $converged + ' of ' + $convSessions + ' on the ' + $fixtureBytes + '-byte fixture') }
 if ($failure) { Write-Both ('  RUN FAILURE          : ' + $failure) }
 Write-Both ''
