@@ -30,10 +30,11 @@
 #
 # T3B (dispatch powershell-lsp:000334, ruling T3B-R2, for ruling R12 of 2026-09-05 (R-F)) -- every change is marked
 # "T3B", and none changes how an edit is answered or classified:
-#   * -PreferredHost (pwsh or powershell; default: -HostExe, so existing calls are unchanged) is the host SessionStart
-#     prefers for the daemon and PSES. It is passed where -HostExe was, and every hook also receives it as
+#   * -PreferredHost (pwsh or powershell; default: -HostExe, the value SessionStart was given before) is the host
+#     SessionStart prefers for the daemon and PSES. It is passed where -HostExe was, and every hook also receives it as
 #     CLAUDE_PLUGIN_OPTION_ps_host, the variable Claude Code exports for a user's ps_host and the one the client reads
-#     when it relaunches the daemon (scripts/lsp-client.ps1). The hooks still run under -HostExe. Every block result
+#     when it relaunches the daemon (scripts/lsp-client.ps1), so a relaunch starts the daemon under that host too:
+#     for a call with -HostExe powershell, powershell where it was pwsh. The hooks still run under -HostExe. Every block result
 #     records hook_host, preferred_host and supported (true only when the hooks run under pwsh: docs/platform-support.md
 #     supports Windows PowerShell 5.1 as the daemon's and PSES's host, ps_host = powershell, not as the hooks' host).
 #   * -KeepLogs also keeps PSES's own logs (pses-server-*.log, a folder at PSES v4.6.0, pses-server-*.json and
@@ -60,8 +61,10 @@ Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
 
 # T3B: the preferred host defaults to the hooks' own host, which is what SessionStart was given before; the
-# configuration is recorded in every block result.
-if ([string]::IsNullOrEmpty($PreferredHost)) { $PreferredHost = $HostExe } else { $PreferredHost = $PreferredHost.ToLowerInvariant() }
+# configuration is recorded in every block result. It is resolved into a variable of its own: a parameter that carries
+# ValidateSet is validated again on assignment, so assigning -HostExe pwsh.exe, or a path, to it would stop the script.
+$PrefHost = $PreferredHost
+if ([string]::IsNullOrEmpty($PrefHost)) { $PrefHost = $HostExe } else { $PrefHost = $PrefHost.ToLowerInvariant() }
 $HookHost = ([System.IO.Path]::GetFileNameWithoutExtension($HostExe)).ToLowerInvariant()
 $Supported = ($HookHost -ceq 'pwsh')
 
@@ -112,7 +115,7 @@ function Invoke-Hook {
         if ($kn.StartsWith('CLAUDE_PLUGIN_OPTION_', [System.StringComparison]::OrdinalIgnoreCase) -and
             (($kn.Substring(21) -replace '_', '').ToLowerInvariant() -ceq 'pshost')) { $psi.EnvironmentVariables.Remove($kn) }
     }
-    $psi.EnvironmentVariables['CLAUDE_PLUGIN_OPTION_ps_host'] = $PreferredHost
+    $psi.EnvironmentVariables['CLAUDE_PLUGIN_OPTION_ps_host'] = $PrefHost
     if ($ExtraEnv) { foreach ($k in $ExtraEnv.Keys) { $psi.EnvironmentVariables[$k] = [string]$ExtraEnv[$k] } }
 
     $sw = [System.Diagnostics.Stopwatch]::StartNew()
@@ -302,7 +305,7 @@ function Start-Session {
     $sw = [System.Diagnostics.Stopwatch]::StartNew()
     $r = Invoke-Hook -ScriptPath (Join-Path $Scripts 'session-start.ps1') `
         -StdinJson (@{ session_id = $Sid } | ConvertTo-Json -Compress) `
-        -CapMs $TimeoutMs -DataRoot $DataRoot -ExtraArgs @('-PreferredHost', $PreferredHost)  # T3B: was $HostExe (FU3: was 'pwsh')
+        -CapMs $TimeoutMs -DataRoot $DataRoot -ExtraArgs @('-PreferredHost', $PrefHost)  # T3B: was $HostExe (FU3: was 'pwsh')
     $hookWall = $r.WallMs
     $pingMs = -1; $ping = $null
     while ($sw.ElapsedMilliseconds -lt $TimeoutMs) {
@@ -454,7 +457,7 @@ function Invoke-M1 {
     $res = [ordered]@{
         block = 'M1 warm per-edit settle latency'
         commit = $Commit
-        hook_host = $HookHost; preferred_host = $PreferredHost; supported = $Supported  # T3B
+        hook_host = $HookHost; preferred_host = $PrefHost; supported = $Supported  # T3B
         fixture = $facts
         priming_edits = $prime
         attempted = $rows.Count
@@ -528,7 +531,7 @@ function Invoke-M2 {
         block = 'M2 cold start to first-analysis-ready'
         commit = $Commit  # FU3: was the literal 6ab2d24bf254787520ad9449c4e6c17f74ee708d
         tree = $Tree; host = ($HostExe + ' ' + $PSVersionTable.PSVersion.ToString())  # FU3
-        hook_host = $HookHost; preferred_host = $PreferredHost; supported = $Supported  # T3B
+        hook_host = $HookHost; preferred_host = $PrefHost; supported = $Supported  # T3B
         edits_after_first_checked = $EditsAfterFirstChecked  # T3B
         attempted = $sessions.Count
         converged = $ok.Count
@@ -588,7 +591,7 @@ function Invoke-M35 {
     $res = [ordered]@{
         block = 'M3 daemon steady-state memory + M5 sustained-session stability'
         commit = $Commit
-        hook_host = $HookHost; preferred_host = $PreferredHost; supported = $Supported  # T3B
+        hook_host = $HookHost; preferred_host = $PrefHost; supported = $Supported  # T3B
         priming_edits = $prime
         attempted = $rows.Count
         kept = $kept.Count
@@ -704,7 +707,7 @@ function Invoke-M4b {
         block = 'M4b large-file convergence (primary figure) + M4 large-file settle latency'
         commit = $Commit  # FU3: was the literal 6ab2d24bf254787520ad9449c4e6c17f74ee708d
         tree = $Tree; host = ($HostExe + ' ' + $PSVersionTable.PSVersion.ToString())  # FU3
-        hook_host = $HookHost; preferred_host = $PreferredHost; supported = $Supported  # T3B
+        hook_host = $HookHost; preferred_host = $PrefHost; supported = $Supported  # T3B
         fixture = $facts
         fixture_source = 'scripts/lib/lsp-common.ps1 of the tree under test'  # FU3: was 'scripts/lib/lsp-common.ps1 at C'
         sessions = $rows.Count

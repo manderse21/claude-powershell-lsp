@@ -601,7 +601,7 @@ foreach ($r in $sloRows) { Write-Host ('  ' + $r.id + '  ' + $r.verdict + '  ' +
 Write-Host ('  whole-freeze quiescence     : compliant ' + $freezeCompliant + ' (CPU median ' + $cpuMed + '%, agent procs max ' + $agMax + ')')
 foreach ($s in $Steps) { if ([int]$s.exit -ne 0) { Write-Host ('  step with non-zero exit     : ' + $s.step + ' (exit ' + $s.exit + ')') -ForegroundColor Yellow } }
 Write-Host ''
-Write-Host '  Ignore any "WHAT TO DO WITH THIS" text step A printed: it is the v1.33.0 script''s own advice.' -ForegroundColor Yellow
+Write-Host '  Step A printed one sample''s own reading and advice; the T3 verdict under ruling R12 of 2026-09-05 (R-F) is t3-judge.ps1''s (tools/freeze/README.md).' -ForegroundColor Yellow  # T3B
 Write-Host '  The evidence goes in through the REL6E dispatch. Upload this zip to Strategic-Claude:'
 Write-Host ('  ' + $zip)
 Write-Host ('  SHA256: ' + (Get-FileHash -LiteralPath $zip -Algorithm SHA256).Hash)

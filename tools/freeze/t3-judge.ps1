@@ -8,38 +8,56 @@
     them, so the same files always give the same verdict. A single sample is still rendered by t3-render-result.ps1.
 
     INPUT. -Sample takes one folder per sample. The judge tells a sample's files apart by their shape, never by their
-    names, and reads only the .json files directly in the folder:
+    names, and reads the .json files directly in the folder that hold a JSON object:
       m2 block      what measure.ps1 writes for block m2 (m2.json; the freeze keeps copies as t3-rerun-m2.json and
                     ps51-m2.json): the small-file cold-start sessions, each with its per-edit record (editDetail)
       m4b block     what measure.ps1 writes for block m4b (m4b.json, t3-rerun-m4b.json, ps51-m4b.json): the large-file
                     sessions, each with its per-edit record
-      quiet record  the result t3-quiet-rerun.ps1 writes (results\t3-quiet-rerun.json), or the one t3-render-result.ps1
-                    writes from a run's raw outputs (also results\t3-quiet-rerun.json, or t3-render.json where a freeze
-                    kept one): the sample's continuous load record and its per-session counts
-    A folder must hold exactly one m2 block and one m4b block, and at most one quiet record. Every other .json file in it
-    is listed as not read.
+      quiet record  the result t3-quiet-rerun.ps1 writes (t3-quiet-rerun.json), or the one t3-render-result.ps1 writes
+                    from a run's raw outputs (results\t3-quiet-rerun.json, or t3-render.json where a freeze kept one):
+                    the sample's continuous load record and its per-session counts
+    A folder must hold exactly one m2 block and one m4b block, and at most one quiet record. Every other .json file in
+    it is listed as not read; a .json file that is not valid JSON is refused.
+
+    THE LEDGER. t3-quiet-rerun.ps1 given -ResultsDir writes every sample it takes as one line of t3-samples-taken.txt in
+    the folder above the sample's, marked countable when it is compliant and complete, and names that ledger in the
+    sample's record (ledger). When a sample names one, the judge reads it and refuses a judgment that leaves out a
+    countable sample the ledger records for the same configuration at the same commit: a compliant sample that went
+    over one cannot be left out by mistake. A sample that is not countable need not be given; the judge would exclude
+    it.
 
     IT REFUSES (verdict REFUSED, exit 2, nothing judged):
       - samples at different commits, or of different host configurations (the hooks' host and the preferred host)
       - a sample whose own files disagree: their commits, their configuration, or the quiet record's per-session counts
         against the blocks'
       - a session whose NOT-checked count disagrees with its own per-edit record
-      - the same sample twice: a folder given twice, a block file given twice, or a session (its id and start time)
-        appearing twice
-      - a folder that is missing, that does not hold exactly one m2 block and one m4b block, or that holds two quiet
-        records; a result whose configuration cannot be read
+      - the same sample twice: a folder given twice, a block file or quiet record given twice, or a session (its id and
+        start time) appearing twice
+      - a ledger that is missing, that is not the same file for every sample naming one, that records a countable
+        sample of this configuration at this commit that was not given, or that does not record a given sample naming
+        it
+      - a folder that is missing, that holds a .json file that is not valid JSON, that does not hold exactly one m2 block
+        and one m4b block, or that holds two quiet records; a result whose configuration cannot be read
 
     WHAT IT COUNTS, per session and from its per-edit record: its NOT-checked edits (an edit the harness did not classify
     as checked: measure.ps1, Invoke-Edit), whether it has more than one (over one), and its NOT-checked edits after its
     first checked edit (late).
 
-    COMPLIANT. Only sessions of compliant samples are judged. A sample is compliant when its quiet record shows a
-    continuous load record that met the quiet-host bar: COMPLIANT true, sampled continuously, at least 20 samples (the
-    sampler floor t3-render-result.ps1 applies), a CPU median at or under its bar and an agent-process maximum at or
-    under its bar, and, in t3-quiet-rerun.ps1's record, a pre-flight that met the bar and no run failure. A sample with
-    no quiet record -- block-boundary load readings only, as the v1.36.0 run-quant sample and 5.1 arm have -- is
-    excluded, and so is one that fails any of these or has a session without a per-edit record. Every exclusion is
-    reported with its reason.
+    COMPLIANT. Only sessions of compliant samples are judged. A sample is compliant when its quiet record is a
+    continuous load record of these sessions that met THE quiet-host bar -- a CPU median of at most 35% and no agent
+    process (tools/freeze/README.md, "The quiet-host bar"), whatever bar the record itself was given:
+      both shapes    COMPLIANT true; sampled continuously; at least 20 load samples (the sampler floor
+                     t3-render-result.ps1 applies); a CPU median of at most 35% and an agent-process maximum of 0, each a
+                     finite number; its own bar no looser than that; a sampling window (run_window) whose first and
+                     last sample bracket every session's start and end within 15 s; no field the judge reads given twice
+      t3-quiet-rerun.ps1's record, also
+                     a pre-flight of at least 30 s that met the bar; the gate not overridden; no gap of more than 30 s
+                     between load samples (max_gap_seconds); no run failure
+    Booleans must be JSON true or false and counts JSON numbers. A record t3-render-result.ps1 wrote has no pre-flight
+    or gap field (the v1.36.0 samples of record are of this kind; the ruling found they satisfy its precondition), so
+    for it those two are not asked. A sample with no quiet record -- block-boundary load readings only, as the v1.36.0
+    run-quant sample and 5.1 arm have -- is excluded, and so is one that fails any of these, or has a session without
+    an id, a start or end time, or a per-edit record. Every exclusion is reported with its reason.
 
     SHOWING THE COLD-START CLAUSE. A session counts toward the 45 only when its record could show a NOT-checked edit
     after its first checked edit: it recorded at least one edit after it, or it never had a checked edit. A small-file
@@ -53,9 +71,9 @@
                     A result with no hook_host field takes it from its host field.
       MISSED        among compliant sessions, more than 1 session over one, or any late session. More sessions cannot
                     rescue a miss.
-      MET           otherwise, when at least 45 compliant sessions that show the cold-start clause, from at least 3
-                    compliant samples, are judged.
-      INSUFFICIENT  otherwise; it says how many sessions and samples are missing.
+      MET           otherwise, when at least 45 compliant sessions that show the cold-start clause are judged and at
+                    least 3 compliant samples are full samples of 15 (at least 10 small-file and 5 large-file sessions).
+      INSUFFICIENT  otherwise; it says how many sessions and full samples are missing.
     For information only, it prints the upper end of the exact two-sided 95% Clopper-Pearson interval for the
     per-session rate of going over one, from the compliant sessions. It decides nothing.
 
@@ -82,7 +100,16 @@ $ErrorActionPreference = 'Stop'
 $MinSessions = 45
 $MinSamples = 3
 $MaxSessionsOverOne = 1
+$FullSmall = 10
+$FullLarge = 5
+# The quiet-host bar (tools/freeze/README.md): its basis is the v1.32.0 run that ratified T1-T6, 13-32% CPU median.
+$BarCpuMedianPct = 35
+$BarAgentProcs = 0
 $SamplerFloor = 20
+$MinPreflightSeconds = 30
+$MaxSampleGapSeconds = 30
+$WindowSlackSeconds = 15
+$LedgerName = 't3-samples-taken.txt'
 $Ruling = 'ruling R12 of 2026-09-05 (R-F), decided by Mike Andersen 2026-12-18'
 
 # ------------------------------------------------------------------ helpers
@@ -102,6 +129,24 @@ function Test-HasProp($o, [string] $n) {
 function Stop-Refused([string] $Why) {
     # A refusal is not an error in the judge: it ends the run with verdict REFUSED and exit 2.
     throw ('REFUSED: ' + $Why)
+}
+
+function Get-FiniteNumber($v) {
+    # A JSON number as a double; $null for anything else (a string, a boolean, NaN, an infinity).
+    if ($null -eq $v -or $v -is [bool] -or $v -is [string]) { return $null }
+    if (-not ($v -is [int] -or $v -is [long] -or $v -is [double] -or $v -is [decimal] -or $v -is [single])) { return $null }
+    $d = [double]$v
+    if ([double]::IsNaN($d) -or [double]::IsInfinity($d)) { return $null }
+    return $d
+}
+
+function Test-IsTrue($v) { return ($v -is [bool] -and [bool]$v) }
+
+function Test-IsFalse($v) { return ($v -is [bool] -and -not [bool]$v) }
+
+function Get-KeyCount([string] $Raw, [string] $Key) {
+    # How many times a field name appears in a result's text: a JSON reader keeps one of two equal keys silently.
+    return ([regex]::Matches($Raw, ('"' + [regex]::Escape($Key) + '"\s*:'))).Count
 }
 
 function Test-IsRecordList($v) {
@@ -168,6 +213,25 @@ function Get-ResultConfiguration($j, [string] $Where) {
     return [pscustomobject]@{ HookHost = $hook; PreferredHost = $pref; Supported = $supported; Source = $source }
 }
 
+function ConvertTo-Instant($Value) {
+    # A recorded time as an instant. PowerShell 7's ConvertFrom-Json turns an ISO 8601 string into a DateTime while
+    # Windows PowerShell 5.1 leaves it a string; both come out as the same instant here. $null when it is not a time.
+    if ($null -eq $Value) { return $null }
+    if ($Value -is [System.DateTimeOffset]) { return $Value }
+    if ($Value -is [datetime]) { return [System.DateTimeOffset]$Value }
+    $s = [string]$Value
+    if ($s.Trim() -eq '') { return $null }
+    $v = [System.DateTimeOffset]::MinValue
+    if ([System.DateTimeOffset]::TryParse($s, [System.Globalization.CultureInfo]::InvariantCulture, [System.Globalization.DateTimeStyles]::None, [ref]$v)) { return $v }
+    return $null
+}
+
+function Format-Instant($t) {
+    # One spelling on both hosts: UTC, to the second.
+    if ($null -eq $t) { return '(none)' }
+    return $t.ToUniversalTime().ToString('yyyy-MM-ddTHH:mm:ssZ', [System.Globalization.CultureInfo]::InvariantCulture)
+}
+
 function Get-ConfigurationLabel($c) {
     $label = 'ps_host = ' + $c.PreferredHost + ', hooks under ' + $c.HookHost
     if (-not $c.Supported) { $label += ' -- not a supported configuration' }
@@ -202,7 +266,7 @@ function ConvertTo-SessionRecord([string] $Fixture, $Raw, [string] $Where) {
         }
     }
     $uField = Get-Prop $Raw 'unchecked'
-    if ($null -eq $uField) { Stop-Refused ($name + ': no unchecked count') }
+    if ($null -eq (Get-FiniteNumber $uField)) { Stop-Refused ($name + ': no numeric unchecked count') }
     if ($hasDetail -and [int]$uField -ne $notChecked) {
         Stop-Refused ($name + ': unchecked is ' + [string]$uField + ' but its per-edit record has ' + $notChecked + ' NOT-checked edits')
     }
@@ -222,7 +286,8 @@ function ConvertTo-SessionRecord([string] $Fixture, $Raw, [string] $Where) {
     $unchecked = [int]$uField
     return [pscustomobject]@{
         Fixture = $Fixture; I = $i
-        Sid = [string](Get-Prop $Raw 'sid'); StartedAt = [string](Get-Prop $Raw 'startedAt')
+        Sid = [string](Get-Prop $Raw 'sid')
+        StartedAt = (ConvertTo-Instant (Get-Prop $Raw 'startedAt')); EndedAt = (ConvertTo-Instant (Get-Prop $Raw 'endedAt'))
         HasDetail = $hasDetail; Edits = $checks.Count
         NotChecked = $unchecked; OverOne = ($unchecked -gt 1)
         FirstChecked = $firstChecked; AfterFirstChecked = $after; Late = $late
@@ -234,7 +299,7 @@ function ConvertTo-SessionRecord([string] $Fixture, $Raw, [string] $Where) {
 function Read-M2Json([string] $Path, $j) {
     # measure.ps1 block m2 (m2.json; t3-rerun-m2.json and ps51-m2.json are the freeze's copies). Its sessions[] carry
     # i, edits (up to and including the first checked edit), unchecked (every NOT-checked edit of the session), sid,
-    # startedAt and editDetail[]; from dispatch 000334 also editsAfterFirstChecked and late.
+    # startedAt, endedAt and editDetail[]; from dispatch 000334 also editsAfterFirstChecked and late.
     $where = [System.IO.Path]::GetFileName($Path)
     $recs = @()
     foreach ($s in @(Get-Prop $j 'sessions')) { $recs += (ConvertTo-SessionRecord 'small' $s $where) }
@@ -244,57 +309,92 @@ function Read-M2Json([string] $Path, $j) {
 function Read-M4bJson([string] $Path, $j) {
     # measure.ps1 block m4b (m4b.json; t3-rerun-m4b.json and ps51-m4b.json are the freeze's copies). Its sessions field
     # is a COUNT; the records are per_session[], each with i, unchecked (over every edit of the fixed attempt cap), sid,
-    # startedAt and editDetail[].
+    # startedAt, endedAt and editDetail[].
     $where = [System.IO.Path]::GetFileName($Path)
     $recs = @()
     foreach ($s in @(Get-Prop $j 'per_session')) { $recs += (ConvertTo-SessionRecord 'large' $s $where) }
     return $recs
 }
 
-function Read-T3QuietRerunJson([string] $Path, $j) {
-    # The result t3-quiet-rerun.ps1 writes (results\t3-quiet-rerun.json; measured_at, no rendered_from). Its quiescence
-    # carries preflight_met, during_run_samples, during_run_cpu_median, during_run_agent_procs_max, sampled_continuously
-    # and COMPLIANT; run_failure says whether the run ended cleanly; t3.per_session lists fixture, i and unchecked.
+function Add-BarReasons($Why, $q, [string] $SamplesKey, [string] $CpuKey, [string] $AgentKey) {
+    # The bar every compliant sample meets, whatever bar its record was given: returns the reasons it does not.
+    $out = @($Why)
+    $n = Get-FiniteNumber (Get-Prop $q $SamplesKey)
+    if ($null -eq $n -or $n -lt $SamplerFloor) { $out += ($SamplesKey + ' ' + [string](Get-Prop $q $SamplesKey) + ', not a number of at least ' + $SamplerFloor) }
+    $cpu = Get-FiniteNumber (Get-Prop $q $CpuKey)
+    if ($null -eq $cpu -or $cpu -gt $BarCpuMedianPct) { $out += ($CpuKey + ' ' + [string](Get-Prop $q $CpuKey) + ', not a number at or under the quiet-host bar of ' + $BarCpuMedianPct + '%') }
+    $ag = Get-FiniteNumber (Get-Prop $q $AgentKey)
+    if ($null -eq $ag -or $ag -gt $BarAgentProcs) { $out += ($AgentKey + ' ' + [string](Get-Prop $q $AgentKey) + ', not a number at or under the quiet-host bar of ' + $BarAgentProcs) }
+    $ownCpu = Get-FiniteNumber (Get-Prop $q 'bar_cpu_median_pct')
+    $ownAg = Get-FiniteNumber (Get-Prop $q 'bar_agent_procs')
+    if ($null -eq $ownCpu -or $ownCpu -gt $BarCpuMedianPct -or $null -eq $ownAg -or $ownAg -gt $BarAgentProcs) {
+        $out += ('its own bar (' + [string](Get-Prop $q 'bar_cpu_median_pct') + '% CPU median, ' + [string](Get-Prop $q 'bar_agent_procs') +
+                 ' agent processes) is looser than the quiet-host bar (' + $BarCpuMedianPct + '%, ' + $BarAgentProcs + ')')
+    }
+    return $out
+}
+
+function Add-DuplicateKeyReasons($Why, [string] $Raw, [string[]] $Keys) {
+    $out = @($Why)
+    foreach ($k in $Keys) {
+        $n = Get-KeyCount $Raw $k
+        if ($n -gt 1) { $out += ('the field ' + $k + ' is given ' + $n + ' times') }
+    }
+    return $out
+}
+
+function Read-T3QuietRerunJson([string] $Path, $j, [string] $Raw) {
+    # The result t3-quiet-rerun.ps1 writes (t3-quiet-rerun.json; measured_at, no rendered_from). Its quiescence carries
+    # bar_cpu_median_pct, bar_agent_procs, preflight_seconds, preflight_met, during_run_samples, during_run_cpu_median,
+    # during_run_agent_procs_max, sampled_continuously, gate_overridden, COMPLIANT and, from dispatch 000334,
+    # max_gap_seconds; run_window holds its first and last load sample, run_failure whether the run ended cleanly,
+    # ledger the ledger it was written in, and t3.per_session fixture, i and unchecked.
     $q = Get-Prop $j 'quiescence'
     $why = @()
-    if ((Get-Prop $q 'COMPLIANT') -ne $true) { $why += 'COMPLIANT is not true' }
-    if ((Get-Prop $q 'preflight_met') -ne $true) { $why += 'the pre-flight did not meet the bar' }
-    if ((Get-Prop $q 'sampled_continuously') -ne $true) { $why += 'not sampled continuously' }
-    $n = Get-Prop $q 'during_run_samples'
-    if ($null -eq $n -or [int]$n -lt $SamplerFloor) { $why += ('' + [string]$n + ' load samples, under the floor of ' + $SamplerFloor) }
-    $cpu = Get-Prop $q 'during_run_cpu_median'; $cpuBar = Get-Prop $q 'bar_cpu_median_pct'
-    if ($null -eq $cpu -or $null -eq $cpuBar -or [double]$cpu -gt [double]$cpuBar) { $why += ('CPU median ' + [string]$cpu + '% against a bar of ' + [string]$cpuBar + '%') }
-    $ag = Get-Prop $q 'during_run_agent_procs_max'; $agBar = Get-Prop $q 'bar_agent_procs'
-    if ($null -eq $ag -or $null -eq $agBar -or [double]$ag -gt [double]$agBar) { $why += ('agent processes ' + [string]$ag + ' against a bar of ' + [string]$agBar) }
-    if ((Get-Prop $q 'gate_overridden') -eq $true) { $why += 'the quiescence gate was overridden' }
+    if (-not (Test-IsTrue (Get-Prop $q 'COMPLIANT'))) { $why += 'COMPLIANT is not JSON true' }
+    if (-not (Test-IsTrue (Get-Prop $q 'preflight_met'))) { $why += 'preflight_met is not JSON true' }
+    if (-not (Test-IsTrue (Get-Prop $q 'sampled_continuously'))) { $why += 'sampled_continuously is not JSON true' }
+    if (-not (Test-IsFalse (Get-Prop $q 'gate_overridden'))) { $why += 'gate_overridden is not JSON false: the quiescence gate was overridden, or the field is missing' }
+    $pf = Get-FiniteNumber (Get-Prop $q 'preflight_seconds')
+    if ($null -eq $pf -or $pf -lt $MinPreflightSeconds) { $why += ('preflight_seconds ' + [string](Get-Prop $q 'preflight_seconds') + ', not a number of at least ' + $MinPreflightSeconds) }
+    $gap = Get-FiniteNumber (Get-Prop $q 'max_gap_seconds')
+    if ($null -eq $gap -or $gap -gt $MaxSampleGapSeconds) { $why += ('max_gap_seconds ' + [string](Get-Prop $q 'max_gap_seconds') + ', not a number of at most ' + $MaxSampleGapSeconds + ': the load record is not shown continuous') }
+    $why = @(Add-BarReasons $why $q 'during_run_samples' 'during_run_cpu_median' 'during_run_agent_procs_max')
     $fail = Get-Prop $j 'run_failure'
     if ($null -ne $fail -and ([string]$fail).Trim() -ne '') { $why += ('the run failed: ' + [string]$fail) }
+    $why = @(Add-DuplicateKeyReasons $why $Raw @('COMPLIANT', 'preflight_met', 'sampled_continuously', 'gate_overridden', 'preflight_seconds',
+        'max_gap_seconds', 'during_run_samples', 'during_run_cpu_median', 'during_run_agent_procs_max', 'bar_cpu_median_pct', 'bar_agent_procs',
+        'run_failure', 'run_window', 'first_sample', 'last_sample', 'hook_host', 'preferred_host', 'supported', 'ledger', 'per_session'))
     return [pscustomobject]@{
         Shape = 'quiet-rerun'; Commit = [string](Get-Prop $j 'commit'); Why = $why
-        Summary = ('continuous record: ' + [string]$n + ' samples, CPU median ' + [string]$cpu + '% (bar ' + [string]$cpuBar + '%), agent processes max ' + [string]$ag)
+        Summary = ('continuous record: ' + [string](Get-Prop $q 'during_run_samples') + ' samples, CPU median ' + [string](Get-Prop $q 'during_run_cpu_median') +
+                   '%, agent processes max ' + [string](Get-Prop $q 'during_run_agent_procs_max') + ', largest gap ' + [string](Get-Prop $q 'max_gap_seconds') + ' s')
         PerSession = @(Get-Prop (Get-Prop $j 't3') 'per_session')
+        Window = (Get-Prop $j 'run_window')
+        Ledger = [string](Get-Prop $j 'ledger')
         Configured = (Test-HasProp $j 'hook_host'); Raw = $j
     }
 }
 
-function Read-T3RenderJson([string] $Path, $j) {
+function Read-T3RenderJson([string] $Path, $j, [string] $Raw) {
     # The result t3-render-result.ps1 writes from a run's raw outputs (rendered_from; at v1.36.0 results\t3-quiet-rerun.json
-    # and results\t3-sample1-1038\t3-render.json). Its quiescence carries samples, sampled_continuously_every_5s,
-    # cpu_median, agent_procs_max and COMPLIANT; t3.per_session lists fixture, i and unchecked.
+    # and results\t3-sample1-1038\t3-render.json). Its quiescence carries bar_cpu_median_pct, bar_agent_procs, samples,
+    # sampled_continuously_every_5s, cpu_median, agent_procs_max and COMPLIANT; run_window its first and last load
+    # sample; t3.per_session fixture, i and unchecked. It records no pre-flight and no gap.
     $q = Get-Prop $j 'quiescence'
     $why = @()
-    if ((Get-Prop $q 'COMPLIANT') -ne $true) { $why += 'COMPLIANT is not true' }
-    if ((Get-Prop $q 'sampled_continuously_every_5s') -ne $true) { $why += 'not sampled continuously' }
-    $n = Get-Prop $q 'samples'
-    if ($null -eq $n -or [int]$n -lt $SamplerFloor) { $why += ('' + [string]$n + ' load samples, under the floor of ' + $SamplerFloor) }
-    $cpu = Get-Prop $q 'cpu_median'; $cpuBar = Get-Prop $q 'bar_cpu_median_pct'
-    if ($null -eq $cpu -or $null -eq $cpuBar -or [double]$cpu -gt [double]$cpuBar) { $why += ('CPU median ' + [string]$cpu + '% against a bar of ' + [string]$cpuBar + '%') }
-    $ag = Get-Prop $q 'agent_procs_max'; $agBar = Get-Prop $q 'bar_agent_procs'
-    if ($null -eq $ag -or $null -eq $agBar -or [double]$ag -gt [double]$agBar) { $why += ('agent processes ' + [string]$ag + ' against a bar of ' + [string]$agBar) }
+    if (-not (Test-IsTrue (Get-Prop $q 'COMPLIANT'))) { $why += 'COMPLIANT is not JSON true' }
+    if (-not (Test-IsTrue (Get-Prop $q 'sampled_continuously_every_5s'))) { $why += 'sampled_continuously_every_5s is not JSON true' }
+    $why = @(Add-BarReasons $why $q 'samples' 'cpu_median' 'agent_procs_max')
+    $why = @(Add-DuplicateKeyReasons $why $Raw @('COMPLIANT', 'sampled_continuously_every_5s', 'samples', 'cpu_median', 'agent_procs_max',
+        'bar_cpu_median_pct', 'bar_agent_procs', 'run_window', 'first_sample', 'last_sample', 'per_session'))
     return [pscustomobject]@{
         Shape = 'render'; Commit = [string](Get-Prop $j 'commit'); Why = $why
-        Summary = ('continuous record: ' + [string]$n + ' samples, CPU median ' + [string]$cpu + '% (bar ' + [string]$cpuBar + '%), agent processes max ' + [string]$ag)
+        Summary = ('continuous record: ' + [string](Get-Prop $q 'samples') + ' samples, CPU median ' + [string](Get-Prop $q 'cpu_median') +
+                   '%, agent processes max ' + [string](Get-Prop $q 'agent_procs_max'))
         PerSession = @(Get-Prop (Get-Prop $j 't3') 'per_session')
+        Window = (Get-Prop $j 'run_window')
+        Ledger = ''
         Configured = (Test-HasProp $j 'hook_host'); Raw = $j
     }
 }
@@ -335,11 +435,15 @@ function Read-T3Sample([string] $Folder) {
     $m2 = @(); $m4b = @(); $quiet = @(); $other = @()
     foreach ($f in @(Get-ChildItem -LiteralPath $full -File | Where-Object { $_.Extension -ieq '.json' } | Sort-Object Name)) {
         $sha = (Get-FileHash -LiteralPath $f.FullName -Algorithm SHA256).Hash.ToLowerInvariant()
+        $raw = [System.IO.File]::ReadAllText($f.FullName, [System.Text.Encoding]::UTF8)
         $j = $null
-        try { $j = [System.IO.File]::ReadAllText($f.FullName, [System.Text.Encoding]::UTF8) | ConvertFrom-Json } catch { $j = $null }
         $shape = 'other'
-        if ($null -ne $j) { $shape = Get-ResultShape $j }
-        $entry = [pscustomobject]@{ Name = $f.Name; Path = $f.FullName; Shape = $shape; Sha256 = $sha; Json = $j }
+        # Only a JSON object is a result: PowerShell 7 unwraps a one-element array that Windows PowerShell 5.1 does not.
+        if ($raw.TrimStart([char]0xFEFF, [char]32, [char]9, [char]13, [char]10).StartsWith('{')) {
+            try { $j = $raw | ConvertFrom-Json } catch { Stop-Refused ($label + ': cannot read ' + $f.Name + ' as JSON') }
+            $shape = Get-ResultShape $j
+        }
+        $entry = [pscustomobject]@{ Name = $f.Name; Path = $f.FullName; Shape = $shape; Sha256 = $sha; Json = $j; Text = $raw }
         $files += $entry
         switch ($shape) {
             'm2' { $m2 += $entry }
@@ -374,7 +478,7 @@ function Read-T3Sample([string] $Folder) {
     $record = $null
     if ($quiet.Count -eq 1) {
         $q = $quiet[0]
-        if ($q.Shape -eq 'render') { $record = Read-T3RenderJson $q.Path $q.Json } else { $record = Read-T3QuietRerunJson $q.Path $q.Json }
+        if ($q.Shape -eq 'render') { $record = Read-T3RenderJson $q.Path $q.Json $q.Text } else { $record = Read-T3QuietRerunJson $q.Path $q.Json $q.Text }
         $rc = $record.Commit.Trim()
         if ($rc -eq '') { Stop-Refused ($label + ': ' + $q.Name + ' records no commit') }
         $commits += $rc
@@ -406,17 +510,34 @@ function Read-T3Sample([string] $Folder) {
     $distinct = @($commits | Sort-Object -Unique)
     if ($distinct.Count -ne 1) { Stop-Refused ($label + ': its files are at different commits (' + ($distinct -join ', ') + ')') }
 
-    # Compliance: a continuous record that met the bar, and a per-edit record for every session.
+    # Compliance: a continuous record of these sessions that met the bar, and a full record of every session.
     $why = @()
+    $noId = @($sessions | Where-Object { [string]::IsNullOrWhiteSpace($_.Sid) })
+    $untimed = @($sessions | Where-Object { $null -eq $_.StartedAt -or $null -eq $_.EndedAt })
+    $noDetail = @($sessions | Where-Object { -not $_.HasDetail })
+    if ($noId.Count -gt 0) { $why += ('' + $noId.Count + ' session(s) without an id (sid)') }
+    if ($untimed.Count -gt 0) { $why += ('' + $untimed.Count + ' session(s) without a start or end time') }
+    if ($noDetail.Count -gt 0) { $why += ('' + $noDetail.Count + ' session(s) without a per-edit record (editDetail)') }
     if ($null -eq $record) {
         $boundary = ((Test-HasProp $m2[0].Json 'load_before') -or (Test-HasProp $m4b[0].Json 'load_before'))
         if ($boundary) { $why += 'no continuous quiet-host record: block-boundary load readings only (load_before and load_after)' }
         else { $why += 'no quiet-host record' }
     } else {
         $why += @($record.Why)
+        # The record must be the continuous record of THESE sessions: its first and last load sample bracket every
+        # session's start and end, within 15 s (about three sampling intervals) at either end.
+        $first = ConvertTo-Instant (Get-Prop $record.Window 'first_sample'); $last = ConvertTo-Instant (Get-Prop $record.Window 'last_sample')
+        if ($null -eq $first -or $null -eq $last) {
+            $why += 'its quiet record has no sampling window (run_window), so it cannot show that it covered these sessions'
+        } elseif ($untimed.Count -eq 0) {
+            $minStart = @($sessions | ForEach-Object { $_.StartedAt } | Sort-Object)[0]
+            $maxEnd = @($sessions | ForEach-Object { $_.EndedAt } | Sort-Object)[-1]
+            if ($minStart -lt $first.AddSeconds(-$WindowSlackSeconds) -or $maxEnd -gt $last.AddSeconds($WindowSlackSeconds)) {
+                $why += ('its quiet record (' + (Format-Instant $first) + ' to ' + (Format-Instant $last) + ') does not cover these sessions (' +
+                         (Format-Instant $minStart) + ' to ' + (Format-Instant $maxEnd) + ')')
+            }
+        }
     }
-    $noDetail = @($sessions | Where-Object { -not $_.HasDetail })
-    if ($noDetail.Count -gt 0) { $why += ('' + $noDetail.Count + ' session(s) without a per-edit record (editDetail)') }
 
     $small = @($sessions | Where-Object { $_.Fixture -eq 'small' }).Count
     $large = @($sessions | Where-Object { $_.Fixture -eq 'large' }).Count
@@ -425,7 +546,10 @@ function Read-T3Sample([string] $Folder) {
         Configuration = $cfgM2
         Files = $files; Other = $other
         QuietRecord = $(if ($null -eq $record) { $null } else { [pscustomobject]@{ File = $quiet[0].Name; Shape = $record.Shape; Summary = $record.Summary } })
+        RecordSha256 = $(if ($null -eq $record) { '' } else { $quiet[0].Sha256 })
+        LedgerRef = $(if ($null -eq $record) { '' } else { $record.Ledger })
         Sessions = $sessions; Small = $small; Large = $large
+        Full = ($small -ge $FullSmall -and $large -ge $FullLarge)
         Compliant = ($why.Count -eq 0); Why = $why
         OverOne = @($sessions | Where-Object { $_.OverOne }).Count
         LateSessions = @($sessions | Where-Object { $_.Late -gt 0 }).Count
@@ -433,13 +557,32 @@ function Read-T3Sample([string] $Folder) {
     }
 }
 
+function Read-T3Ledger([string] $Path) {
+    # t3-samples-taken.txt: '#' comment lines, then one tab-separated line per sample t3-quiet-rerun.ps1 wrote --
+    # measured_at, commit, hook_host, preferred_host, run_tag, results_dir, countable (True when compliant and
+    # complete), the SHA-256 of t3-quiet-rerun.json.
+    $rows = @()
+    $n = 0
+    foreach ($line in [System.IO.File]::ReadAllLines($Path)) {
+        $n++
+        if ($line.Trim() -eq '' -or $line.StartsWith('#')) { continue }
+        $f = $line.Split([char]9)
+        if ($f.Count -ne 8 -or $f[7] -cnotmatch '^[0-9a-f]{64}$' -or ($f[6] -cne 'True' -and $f[6] -cne 'False')) { Stop-Refused ('the ledger ' + $Path + ' line ' + $n + ' is not a ledger line') }
+        $rows += [pscustomobject]@{ MeasuredAt = $f[0]; Commit = $f[1]; HookHost = $f[2].ToLowerInvariant(); PreferredHost = $f[3].ToLowerInvariant()
+                                    RunTag = $f[4]; ResultsDir = $f[5]; Countable = ($f[6] -ceq 'True'); Sha256 = $f[7] }
+    }
+    return $rows
+}
+
 # ------------------------------------------------------------------ the run
 $result = [ordered]@{
     judge = [ordered]@{ path = $PSCommandPath; sha256 = (Get-FileHash -LiteralPath $PSCommandPath -Algorithm SHA256).Hash.ToLowerInvariant() }
     ruling = $Ruling
     rule = [ordered]@{
-        min_sessions = $MinSessions; min_samples = $MinSamples; max_sessions_over_one = $MaxSessionsOverOne
-        late_sessions_allowed = 0; sampler_floor = $SamplerFloor
+        min_sessions = $MinSessions; min_full_samples = $MinSamples; full_sample = ('' + $FullSmall + ' small-file and ' + $FullLarge + ' large-file sessions')
+        max_sessions_over_one = $MaxSessionsOverOne; late_sessions_allowed = 0
+        quiet_host_bar = [ordered]@{ cpu_median_pct = $BarCpuMedianPct; agent_procs = $BarAgentProcs; sampler_floor = $SamplerFloor
+                                     min_preflight_seconds = $MinPreflightSeconds; max_sample_gap_seconds = $MaxSampleGapSeconds; window_slack_seconds = $WindowSlackSeconds }
     }
     judged_at = (Get-Date).ToString('o')
     verdict = $null; reason = $null; exit_code = $null
@@ -458,17 +601,17 @@ try {
     }
     if ($samples.Count -eq 0) { Stop-Refused 'no sample' }
 
-    # The same sample twice: a block file, or a session, that two samples share.
-    $blockSeen = @{}; $sessionSeen = @{}
+    # The same sample twice: a block file or quiet record, or a session, that two samples share.
+    $fileSeen = @{}; $sessionSeen = @{}
     foreach ($s in $samples) {
-        foreach ($f in @($s.Files | Where-Object { $_.Shape -eq 'm2' -or $_.Shape -eq 'm4b' })) {
-            if ($blockSeen.ContainsKey($f.Sha256)) { Stop-Refused ('the same block file is in ' + $blockSeen[$f.Sha256] + ' and ' + $s.Label) }
-            $blockSeen[$f.Sha256] = $s.Label
+        foreach ($f in @($s.Files | Where-Object { $_.Shape -ne 'other' })) {
+            if ($fileSeen.ContainsKey($f.Sha256)) { Stop-Refused ('the same result file (' + $f.Shape + ') is in ' + $fileSeen[$f.Sha256] + ' and ' + $s.Label) }
+            $fileSeen[$f.Sha256] = $s.Label
         }
         foreach ($x in $s.Sessions) {
-            if ($x.Sid -eq '' -or $x.StartedAt -eq '') { continue }
-            $k = $x.Sid + '|' + $x.StartedAt
-            if ($sessionSeen.ContainsKey($k)) { Stop-Refused ('session ' + $x.Sid + ' started ' + $x.StartedAt + ' is in ' + $sessionSeen[$k] + ' and ' + $s.Label) }
+            if ($x.Sid -eq '' -or $null -eq $x.StartedAt) { continue }
+            $k = $x.Sid + '|' + $x.StartedAt.UtcTicks
+            if ($sessionSeen.ContainsKey($k)) { Stop-Refused ('session ' + $x.Sid + ' started ' + (Format-Instant $x.StartedAt) + ' is in ' + $sessionSeen[$k] + ' and ' + $s.Label) }
             $sessionSeen[$k] = $s.Label
         }
     }
@@ -484,8 +627,43 @@ try {
     }
     $cfg = $samples[0].Configuration
 
+    # The ledger: every sample it records for this configuration at this commit must be given.
+    $ledgerInfo = $null
+    $naming = @($samples | Where-Object { -not [string]::IsNullOrWhiteSpace($_.LedgerRef) })
+    if ($naming.Count -gt 0) {
+        $paths = @()
+        foreach ($s in $naming) {
+            $lp = Join-Path $s.Folder $s.LedgerRef
+            if (-not (Test-Path -LiteralPath $lp -PathType Leaf)) { Stop-Refused ($s.Label + ' was recorded in the ledger ' + $lp + ', which is missing') }
+            $paths += (Resolve-Path -LiteralPath $lp).ProviderPath.ToLowerInvariant()
+        }
+        $ledgerPaths = @($paths | Sort-Object -Unique)
+        if ($ledgerPaths.Count -ne 1) { Stop-Refused ('the samples were recorded in different ledgers: ' + ($ledgerPaths -join '; ')) }
+        # Compared lower-cased; shown as the file system spells it.
+        $ledgerShown = (Resolve-Path -LiteralPath (Join-Path $naming[0].Folder $naming[0].LedgerRef)).ProviderPath
+        $rows = @(Read-T3Ledger $ledgerShown)
+        $mine = @($rows | Where-Object { $_.Commit -ceq $commitSet[0] -and $_.HookHost -ceq $cfg.HookHost -and $_.PreferredHost -ceq $cfg.PreferredHost })
+        $given = @{}
+        foreach ($s in $samples) { if ($s.RecordSha256 -ne '') { $given[$s.RecordSha256] = $s.Label } }
+        $mustGive = @($mine | Where-Object { $_.Countable })
+        foreach ($r in $mustGive) {
+            if (-not $given.ContainsKey($r.Sha256)) {
+                Stop-Refused ('the ledger ' + $ledgerShown + ' records a countable sample of this configuration at this commit that was not given (measured ' +
+                              $r.MeasuredAt + ', run tag ' + $r.RunTag + ', results ' + $r.ResultsDir + '); give every sample taken')
+            }
+        }
+        $mineShas = @{}
+        foreach ($r in $mine) { $mineShas[$r.Sha256] = $true }
+        foreach ($s in $naming) {
+            if (-not $mineShas.ContainsKey($s.RecordSha256)) { Stop-Refused ($s.Label + ' names the ledger ' + $ledgerShown + ' but is not recorded in it for this configuration at this commit') }
+        }
+        $ledgerInfo = [ordered]@{ path = $ledgerShown; rows = $rows.Count; rows_this_configuration_and_commit = $mine.Count
+                                  countable_rows = $mustGive.Count; every_countable_one_given = $true }
+    }
+
     # The judged sessions: every session of every compliant sample.
     $compliant = @($samples | Where-Object { $_.Compliant })
+    $fullCompliant = @($compliant | Where-Object { $_.Full }).Count
     $judged = @()
     foreach ($s in $compliant) { $judged += @($s.Sessions) }
     $overOne = @($judged | Where-Object { $_.OverOne }).Count
@@ -507,17 +685,17 @@ try {
         if ($missedByLate) { $parts += ('' + $lateSessions + ' compliant session(s) with a NOT-checked edit after the first checked edit') }
         $reason = ($parts -join '; ') + ' -- a miss is not rescued by more sessions'
         $exitCode = 1
-    } elseif ($eligible -ge $MinSessions -and $compliant.Count -ge $MinSamples) {
+    } elseif ($eligible -ge $MinSessions -and $fullCompliant -ge $MinSamples) {
         $verdict = 'MET'
-        $reason = ('' + $eligible + ' compliant sessions from ' + $compliant.Count + ' compliant samples: ' + $overOne + ' over one (at most ' + $MaxSessionsOverOne + '), none late')
+        $reason = ('' + $eligible + ' compliant sessions from ' + $compliant.Count + ' compliant samples (' + $fullCompliant + ' full): ' + $overOne + ' over one (at most ' + $MaxSessionsOverOne + '), none late')
         $exitCode = 0
     } else {
         $verdict = 'INSUFFICIENT'
         $missingSessions = [math]::Max(0, $MinSessions - $eligible)
-        $missingSamples = [math]::Max(0, $MinSamples - $compliant.Count)
+        $missingSamples = [math]::Max(0, $MinSamples - $fullCompliant)
         $parts = @()
         if ($missingSessions -gt 0) { $parts += ('' + $missingSessions + ' compliant session(s) missing (' + $eligible + ' of ' + $MinSessions + ' that show the cold-start clause)') }
-        if ($missingSamples -gt 0) { $parts += ('' + $missingSamples + ' compliant sample(s) missing (' + $compliant.Count + ' of ' + $MinSamples + ')') }
+        if ($missingSamples -gt 0) { $parts += ('' + $missingSamples + ' compliant full sample(s) of 15 missing (' + $fullCompliant + ' of ' + $MinSamples + ')') }
         $reason = ($parts -join '; ')
         $result['missing_sessions'] = $missingSessions
         $result['missing_samples'] = $missingSamples
@@ -529,11 +707,12 @@ try {
         hook_host = $cfg.HookHost; preferred_host = $cfg.PreferredHost; supported = $cfg.Supported
         label = (Get-ConfigurationLabel $cfg); source = $cfg.Source
     }
+    $result['ledger'] = $ledgerInfo
     $result['samples'] = @($samples | ForEach-Object {
         $s = $_
         [ordered]@{
             label = $s.Label; folder = $s.Folder; commit = $s.Commit
-            sessions = $s.Sessions.Count; small = $s.Small; large = $s.Large
+            sessions = $s.Sessions.Count; small = $s.Small; large = $s.Large; full = $s.Full
             over_one = $s.OverOne; late_sessions = $s.LateSessions; cannot_show_cold_start_clause = $s.CannotShow
             quiet_record = $s.QuietRecord
             compliant = $s.Compliant; excluded_because = @($s.Why)
@@ -545,7 +724,7 @@ try {
         }
     })
     $result['totals'] = [ordered]@{
-        samples_given = $samples.Count; samples_compliant = $compliant.Count
+        samples_given = $samples.Count; samples_compliant = $compliant.Count; samples_compliant_full = $fullCompliant
         sessions_judged = $judged.Count
         sessions_judged_small = @($judged | Where-Object { $_.Fixture -eq 'small' }).Count
         sessions_judged_large = @($judged | Where-Object { $_.Fixture -eq 'large' }).Count
@@ -560,7 +739,9 @@ try {
     Write-Host ('T3 JUDGE -- ' + $Ruling)
     Write-Host ('  commit        : ' + $commitSet[0])
     Write-Host ('  configuration : ' + (Get-ConfigurationLabel $cfg) + '  [from the ' + $cfg.Source + ']')
-    Write-Host ('  samples       : ' + $samples.Count + ' given, ' + $compliant.Count + ' compliant')
+    Write-Host ('  samples       : ' + $samples.Count + ' given, ' + $compliant.Count + ' compliant (' + $fullCompliant + ' full samples of 15)')
+    if ($null -ne $ledgerInfo) { Write-Host ('  ledger        : ' + $ledgerInfo.path + ' -- ' + $ledgerInfo.rows_this_configuration_and_commit + ' sample(s) of this configuration at this commit, ' + $ledgerInfo.countable_rows + ' countable, every countable one given') }
+    else { Write-Host '  ledger        : none named by these samples, so a sample left out cannot be seen' }
     foreach ($s in $samples) {
         $state = 'compliant'
         if (-not $s.Compliant) { $state = 'EXCLUDED' }
@@ -571,7 +752,7 @@ try {
         foreach ($o in @($s.Other)) { Write-Host ('      not read: ' + $o.Name + ' (not a T3 result shape)') }
     }
     Write-Host ('  judged        : ' + $judged.Count + ' sessions of compliant samples; over one ' + $overOne + ' (at most ' + $MaxSessionsOverOne +
-        '); late ' + $lateSessions + ' (none allowed); showing the cold-start clause ' + $eligible + ' (at least ' + $MinSessions + ' from ' + $MinSamples + ' samples for MET)')
+        '); late ' + $lateSessions + ' (none allowed); showing the cold-start clause ' + $eligible + ' (at least ' + $MinSessions + ', and ' + $MinSamples + ' full samples, for MET)')
     if ($null -ne $cpUpper) {
         Write-Host ('  information   : over-one rate ' + $overOne + ' of ' + $judged.Count + ', upper end of the two-sided 95% Clopper-Pearson interval ' +
             [math]::Round(100.0 * $cpUpper, 1) + '% (decides nothing)')

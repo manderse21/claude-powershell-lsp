@@ -47,16 +47,18 @@ console asks for each one, and a non-interactive host stops with an error that n
 | `t3-judge.ps1` | `-Sample` |
 | `selftest\t3-judge-selftest.ps1`, `selftest\measure-stub-proof.ps1` | `-Work` |
 
-The parameters dispatch 000334 added all have defaults that keep an existing call as it was, except that the m2 block
-now runs past its first checked edit:
+The parameters dispatch 000334 added all have defaults that give SessionStart the host it was given before. Two things
+an existing call does differently: block m2 now runs past its first checked edit, and every hook now gets
+`CLAUDE_PLUGIN_OPTION_ps_host`, so for a call with `-HostExe powershell` a relaunch by the client starts the daemon
+under `powershell` where it started it under `pwsh`.
 
 | Script | Parameter | Default | What it is |
 |---|---|---|---|
-| `measure.ps1` | `-PreferredHost` | `-HostExe` | `pwsh` or `powershell`: the `ps_host` SessionStart prefers for the daemon and PSES. It is passed to SessionStart, and every hook also gets it as `CLAUDE_PLUGIN_OPTION_ps_host`, as Claude Code passes a user's `ps_host` (the client reads it when it relaunches the daemon) |
+| `measure.ps1` | `-PreferredHost` | `-HostExe` | `pwsh` or `powershell`: the `ps_host` SessionStart prefers for the daemon and PSES. It is passed to SessionStart, and every hook also gets it as `CLAUDE_PLUGIN_OPTION_ps_host`, as Claude Code passes a user's `ps_host` (the client reads it when it relaunches the daemon); any inherited spelling of that variable is removed first |
 | `measure.ps1` | `-EditsAfterFirstChecked` | `3` | how many edits block m2 runs after a session's first checked edit; `0` ends the session there, as before |
 | `t3-quiet-rerun.ps1` | `-HostExe` | `pwsh` | the host every hook runs under |
 | `t3-quiet-rerun.ps1` | `-PreferredHost` | `-HostExe` | as `measure.ps1`'s |
-| `t3-quiet-rerun.ps1` | `-ResultsDir` | `<bundle>\results` | where the sample's result files and session logs go; a judged T3 needs one folder per sample |
+| `t3-quiet-rerun.ps1` | `-ResultsDir` | `<bundle>\results` | where the sample's result files and session logs go; a judged T3 needs one folder per sample. Given, the sample is also written as one line of the ledger `t3-samples-taken.txt` in the folder above it |
 | `run-quant.ps1` | `-KeepLogs` | `<Base>\out\session-logs` | where blocks m2 and m4b keep each session's logs; the runner passes `results\quant-session-logs` |
 | `t3-judge.ps1` | `-JsonOut` | none | a file for the verdict and every count behind it, as JSON |
 
@@ -84,11 +86,15 @@ v1.36.0 freeze's own.
 - `t3-quiet-rerun.ps1` -- one T3 sample on a quiet host: a quiescence pre-flight, its own load sampler every 5 s, C
   staged into `%TEMP%\psl-t3`, an equality proof, blocks m2 (10 cold-start sessions on a small file) and m4b (5 sessions
   on the largest shipped runtime file) in the configuration `-HostExe` and `-PreferredHost` name, a second equality
-  proof, then that sample's one-sample reading in `t3-quiet-rerun.json` (with `hook_host`, `preferred_host` and
-  `supported`). It also copies the two block JSONs to `t3-rerun-*.json`, keeps every session's logs in
-  `t3-session-logs\<session id>\`, all in `-ResultsDir` (default `results\`), and regenerates the bundle's
-  `SHA256SUMS.txt`. It writes that file over the folder above its own, so it runs from the assembled
-  `<bundle>\harness`, not from `tools\freeze`.
+  proof, then that sample's one-sample reading in `t3-quiet-rerun.json` (with `hook_host`, `preferred_host`,
+  `supported`, `run_window` -- its load sampler's first and last sample -- the largest gap between two samples,
+  `max_gap_seconds`, and, with `-ResultsDir`, `ledger`). It also copies the two block JSONs to `t3-rerun-*.json` and the
+  sampler's raw record to `t3-load-samples.txt`, keeps every session's logs in `t3-session-logs\<session id>\`, all in
+  `-ResultsDir` (default `results\`), and regenerates the bundle's `SHA256SUMS.txt`. With `-ResultsDir` it then writes
+  the sample as one line of `t3-samples-taken.txt` in the folder above: when it ran, the commit, the configuration, the
+  run tag, the folder, whether it is countable (compliant and complete) and the SHA-256 of its `t3-quiet-rerun.json`.
+  It writes `SHA256SUMS.txt` over the folder above its own, so it runs from the assembled `<bundle>\harness`, not from
+  `tools\freeze`. Its closing advice says that one sample is not the verdict and that no sample is replaced.
 - `t3-render-result.ps1` -- renders the same one-sample reading from a completed run's retained raw outputs
   (`m2.json`, `m4b.json`, the two equality proofs, the load samples). It never measures: the same bytes always give the
   same reading.
@@ -157,8 +163,11 @@ powershell -ExecutionPolicy Bypass -File <a copy of runner\Run-REL6-Freeze-v2.ps
    - F. `run-gates.ps1` (recorded; `-SkipGates` skips it).
 4. Collect: `results\rel6-summary.json`, LF line endings, `SHA256SUMS.txt` over the bundle, and a copy and zip of it.
 
-The runner takes one T3 sample per configuration, not the three per configuration the ruling below asks for, and does
-not run `t3-judge.ps1`.
+The runner takes the T3 samples the v1.36.0 freeze took -- for `ps_host` = `pwsh`, step A's and the run-quant blocks of
+step B, which have block-boundary load readings only; for `ps_host` = `powershell`, step E's, likewise -- not the three
+compliant samples per configuration the ruling below asks for, and it does not run `t3-judge.ps1`. Its
+`rel6-summary.json` keeps the v1.36.0 freeze's T3 fields (`t3_of_record`, `t3_second_sample`, the `rulings` it lists),
+which ruling R12 of 2026-09-05 (R-F) supersedes from the next freeze.
 
 ## Judging T3 by ruling R12 of 2026-09-05 (R-F)
 
@@ -185,31 +194,42 @@ the freeze worktree and assembled `<bundle>\harness`:
    ```
 
    and so on to the third of each. Each folder then holds `t3-quiet-rerun.json`, `t3-rerun-m2.json`,
-   `t3-rerun-m4b.json`, `t3-quiet-rerun.log` and `t3-session-logs\<session id>\`. Each run ends with its own one-sample
-   reading (`T3 VERDICT` PASS or FAIL, on the 2026-08-21 basis of 15 sessions) and the v1.33.0 script's "WHAT TO DO
-   WITH THIS" advice; neither is the verdict.
+   `t3-rerun-m4b.json`, `t3-load-samples.txt`, `t3-quiet-rerun.log` and `t3-session-logs\<session id>\`, and
+   `<bundle>\results\t3-r12\t3-samples-taken.txt` holds one line per sample. Each run ends with its own one-sample
+   reading (`T3 VERDICT` PASS or FAIL, on the 2026-08-21 basis of 15 sessions), which is not the verdict.
+   **Every sample taken counts.** A sample that is not countable -- not compliant, or not complete -- is not a reading
+   and may be followed by another; a countable sample is never replaced or dropped, which would be a re-run for a
+   better number.
 2. Judge each configuration from a PowerShell prompt, with the judge as committed at C (an array does not pass through
-   `-File`):
+   `-File`), giving it every countable sample of that configuration:
 
    ```
    & <worktree>\tools\freeze\t3-judge.ps1 -Sample '<bundle>\results\t3-r12\pwsh-1', '<bundle>\results\t3-r12\pwsh-2', '<bundle>\results\t3-r12\pwsh-3' -JsonOut '<bundle>\results\t3-r12\t3-judge-pwsh.json'
    ```
 
-   **Give it every sample taken for that configuration at C.** It excludes a sample that is not compliant and says
-   why; a compliant sample left out would be a re-run for a better number. A sample that is not compliant is not a
-   reading, and a sample taken to replace it is given too.
+   The judge reads the ledger the samples name and refuses the judgment if a countable sample of the same
+   configuration at the same commit is left out, so the rule is checked, not only stated. It cannot see a sample taken
+   without `-ResultsDir` or written to another folder's ledger.
 
 The judge's verdicts, and its exit codes: **MET** (0); **MISSED** (1) -- among compliant sessions, more than 1 over one
 or any with a NOT-checked edit after its first checked edit, which more sessions cannot rescue; **INSUFFICIENT** (3) --
-fewer than 45 compliant sessions that can show the cold-start clause, or fewer than 3 compliant samples, and it says how
-many are missing; **NOT-JUDGED** (4) -- the hooks ran under `powershell`, which is not supported (a result with no
-`hook_host` field takes it from its `host` field); **REFUSED** (2) -- samples from different commits or
-configurations, the same sample twice, or a sample whose own files disagree. A sample is compliant only when its
-`t3-quiet-rerun.json` (or the `t3-render-result.ps1` record) shows a continuous load record that met the bar, with at
-least 20 samples. A small-file session that ended at its first checked edit -- as every one did before dispatch 000334
--- cannot show the cold-start clause, so it is judged for a miss but not counted toward the 45. For information only,
-the judge prints the upper end of the exact two-sided 95% Clopper-Pearson interval for the over-one rate. The script's
-header has the whole rule; `t3-render-result.ps1` still renders a single sample.
+fewer than 45 compliant sessions that can show the cold-start clause, or fewer than 3 compliant full samples of 15 (at
+least 10 small-file and 5 large-file sessions), and it says how many are missing; **NOT-JUDGED** (4) -- the hooks ran
+under `powershell`, which is not supported (a result with no `hook_host` field takes it from its `host` field);
+**REFUSED** (2) -- samples from different commits or configurations; the same sample twice (a folder, a block file or
+quiet record, or a session given twice); a sample whose own files disagree; a .json file that is not valid JSON; or a
+ledger that is missing or leaves a countable sample out.
+
+A sample is compliant only when its quiet record -- `t3-quiet-rerun.json`, or the record `t3-render-result.ps1` writes --
+is a continuous load record of its sessions that met the quiet-host bar below, whatever bar the record was given: a CPU
+median of at most 35% and no agent process, as JSON numbers; COMPLIANT and sampled continuously as JSON `true`; at least
+20 load samples; its own bar no looser; a sampling window that brackets every session's start and end within 15 s; no
+field the judge reads given twice; and, in `t3-quiet-rerun.ps1`'s record, a pre-flight of at least 30 s that met the
+bar, the gate not overridden, no gap over 30 s between load samples and no run failure. Every session also needs an id,
+a start and an end time and its per-edit record. A small-file session that ended at its first checked edit -- as every
+one did before dispatch 000334 -- cannot show the cold-start clause, so it is judged for a miss but not counted toward
+the 45. For information only, the judge prints the upper end of the exact two-sided 95% Clopper-Pearson interval for
+the over-one rate. The script's header has the whole rule; `t3-render-result.ps1` still renders a single sample.
 
 **The RED control a fix leg needs.** The same procedure at the base commit -- three samples per configuration with
 `-Commit <base>`, judged the same way -- recorded whatever it reads, beside the fix commit's. It shows whether the
@@ -225,7 +245,8 @@ readings) and NOT-JUDGED for the 5.1 arm.
 Neither starts a daemon or PSES.
 
 - `selftest\t3-judge-selftest.ps1 -Work <scratch> [-MutationControl]` runs `t3-judge.ps1` over the synthetic samples
-  in `selftest\t3-judge-fixtures\` and asserts 17 verdicts. It defines and generates those fixtures, and first requires
+  in `selftest\t3-judge-fixtures\`, and over samples it generates in the scratch folder from the same definitions, and
+  asserts 34 verdicts with the counts and reasons behind them. It defines and generates those fixtures, and first requires
   the committed ones to be byte-identical to what it generates (`-Regenerate` rewrites them). `-MutationControl` also
   makes two mutants of the judge in the scratch folder, never committed -- the over-one threshold raised to 2, and the
   late clause dropped -- and requires each to turn a MISSED fixture into MET, so the fixtures are shown to

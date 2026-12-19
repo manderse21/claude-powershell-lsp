@@ -2640,9 +2640,9 @@ ruling is added or changed.**
 - **Recorded beside the text it changes, never by rewriting it (ruling T3B-R1).** `SLO-BASELINES.md` gains the
   block "Ruling R12 decided -- recorded 2026-12-18" after the v1.36.0 standing block and one dated pointer under
   section 9's "How to read a future miss"; section 9's table and the v1.33.0 and v1.36.0 standing blocks are
-  byte-identical. `PROGRAM.md`'s rows-that-left table records the decision in the row for ruling R12 of
-  2026-09-05 (R-F), after its existing text. `ENTERPRISE-PROGRAM-DOCKET.md` section 7 appends it to the R-F
-  row's answer.
+  byte-identical. `PROGRAM.md`'s rows-that-left table records the decision in the row for
+  ruling R12 of 2026-09-05 (R-F), after its existing text. `ENTERPRISE-PROGRAM-DOCKET.md` section 7 appends it
+  to the R-F row's answer.
 - **Measured and judged by `tools/freeze` (ruling T3B-R2).** The supported Windows PowerShell 5.1 configuration
   is measured with the hooks under `pwsh` and `ps_host` = `powershell`; every session keeps the daemon's, the
   client's and PSES's own logs; the small-file block runs three edits past its first checked edit; and

@@ -82,6 +82,7 @@ $HostExe = $HostExe.ToLowerInvariant()
 if ([string]::IsNullOrEmpty($PreferredHost)) { $PreferredHost = $HostExe } else { $PreferredHost = $PreferredHost.ToLowerInvariant() }
 $Supported = ($HostExe -ceq 'pwsh')
 $KeepLogsDir = Join-Path $Results 't3-session-logs'
+$LedgerName = 't3-samples-taken.txt'  # T3B: with -ResultsDir, in the folder above this sample's
 New-Item -ItemType Directory -Path $Results -Force | Out-Null  # T3B: so the run log is written from its first line
 
 function Write-Both([string] $m) {
@@ -320,12 +321,30 @@ finally {
 }
 
 # ------------------------------------------------------------------ load aggregate
-$cpu = @(); $agents = @(); $procs = @()
+$cpu = @(); $agents = @(); $procs = @(); $stamps = @()
 if (Test-Path -LiteralPath $SampleFile) {
     foreach ($line in (Get-Content -LiteralPath $SampleFile)) {
         $p = $line -split ','
-        if ($p.Count -ge 4) { $cpu += [double]$p[1]; $agents += [int]$p[2]; $procs += [int]$p[3] }
+        if ($p.Count -ge 4) { $cpu += [double]$p[1]; $agents += [int]$p[2]; $procs += [int]$p[3]; $stamps += $p[0] }  # T3B: + the time
     }
+}
+# T3B: the sampler's first and last sample, as t3-render-result.ps1 records them, so t3-judge.ps1 can require that the
+# record spans the sessions it is the quiet-host record of; and the largest gap between two samples, so a sampler that
+# stalled shows: the record is continuous only if no gap is much longer than the 5 s it samples at.
+$runWindow = $null; $maxGap = $null
+if ($stamps.Count) {
+    $runWindow = [ordered]@{ first_sample = $stamps[0]; last_sample = $stamps[-1]
+                             span_minutes = [math]::Round(([datetime]$stamps[-1] - [datetime]$stamps[0]).TotalMinutes, 1) }
+}
+if ($stamps.Count -ge 2) {
+    $gapMax = 0.0; $prevStamp = [datetime]$stamps[0]
+    for ($gi = 1; $gi -lt $stamps.Count; $gi++) {
+        $thisStamp = [datetime]$stamps[$gi]
+        $gap = ($thisStamp - $prevStamp).TotalSeconds
+        if ($gap -gt $gapMax) { $gapMax = $gap }
+        $prevStamp = $thisStamp
+    }
+    $maxGap = [math]::Round($gapMax, 1)
 }
 $cpuMedian = Get-Median $cpu
 $cpuMax = $null; $agentMax = $null; $procMax = $null; $cpuP95 = $null; $overBar = $null; $procMin = $null
@@ -425,6 +444,9 @@ $result = [ordered]@{
     measured_at = (Get-Date).ToString('o')
     hook_host = $HostExe; preferred_host = $PreferredHost; supported = $Supported  # T3B
     session_logs = 't3-session-logs'  # T3B: beside this file, one folder per session id
+    load_samples = 't3-load-samples.txt'  # T3B: the sampler's raw record, beside this file
+    run_window = $runWindow  # T3B: the continuous load record's first and last sample
+    ledger = $(if ($ResultsDir) { '..\' + $LedgerName } else { '' })  # T3B: the ledger this sample is written in
     blocks_rerun = @('m2', 'm4b')
     blocks_not_rerun = @{
         m1 = 'warm per-edit latency -- produces no per-session unchecked count, cannot move T3'
@@ -444,6 +466,7 @@ $result = [ordered]@{
         preflight_agent_procs_max = $pfAgents
         preflight_met = $quietOk
         during_run_samples = $cpu.Count
+        max_gap_seconds = $maxGap  # T3B
         during_run_cpu_median = $cpuMedian
         during_run_cpu_p95 = $cpuP95
         during_run_cpu_max = $cpuMax
@@ -487,11 +510,29 @@ foreach ($b in @('m2', 'm4b')) {
     $src = Join-Path $Out ($b + '.json')
     if (Test-Path -LiteralPath $src) { Copy-Item -LiteralPath $src -Destination (Join-Path $Results ('t3-rerun-' + $b + '.json')) -Force }
 }
+# T3B: the sampler's raw record goes with the sample: the next sample's run would delete it from <Base>.
+if (Test-Path -LiteralPath $SampleFile) { Copy-Item -LiteralPath $SampleFile -Destination (Join-Path $Results 't3-load-samples.txt') -Force }
 
 # LF, no BOM -- the repo is LF-tracked.
 foreach ($f in @(Get-ChildItem -LiteralPath $Results -File | Where-Object { $_.Name -like 't3-*' })) {
     $t = [IO.File]::ReadAllText($f.FullName) -replace "`r`n", "`n"
     [IO.File]::WriteAllText($f.FullName, $t, (New-Object Text.UTF8Encoding($false)))
+}
+
+# T3B: with -ResultsDir, every sample is one line of the ledger in the folder above its own, written once its record is
+# final, so t3-judge.ps1 can refuse a judgment that leaves out a sample that counts. Countable = compliant and complete:
+# a sample that is not need not be given, as the judge would exclude it.
+$ledgerPath = $null
+if ($ResultsDir) {
+    $ledgerPath = Join-Path (Split-Path -Parent $Results) $LedgerName
+    $enc = New-Object Text.UTF8Encoding($false)
+    if (-not (Test-Path -LiteralPath $ledgerPath)) {
+        [IO.File]::WriteAllText($ledgerPath, ('# T3 samples taken by t3-quiet-rerun.ps1 (dispatch 000334), one per line, tab-separated: measured_at, commit, hook_host, preferred_host, run_tag, results_dir, countable (compliant and complete), sha256 of t3-quiet-rerun.json' + "`n"), $enc)
+    }
+    $countable = ($compliant -and $null -eq $failure -and $sessions.Count -ge 15)
+    $row = @([string]$result['measured_at'], $Commit, $HostExe, $PreferredHost, $RunTag, $Results, [string]$countable,
+             (Get-FileHash -LiteralPath $resultPath -Algorithm SHA256).Hash.ToLower()) -join [string][char]9
+    [IO.File]::AppendAllText($ledgerPath, ($row + "`n"), $enc)
 }
 
 # The bundle carries a check asserting SHA256SUMS covers EVERY file, so adding files
@@ -519,6 +560,7 @@ Write-Both ('  T3 VERDICT           : ' + $t3Verdict)
 Write-Both ('  configuration        : ' + $cfgLabel)
 Write-Both ('  under ruling R12 of 2026-09-05 (R-F): this is ONE sample; T3 is judged by t3-judge.ps1 over three compliant samples of this configuration at C')
 Write-Both ('  session logs         : ' + $KeepLogsDir)
+if ($ledgerPath) { Write-Both ('  ledger               : ' + $ledgerPath + ' (this sample recorded in it, countable ' + $countable + ')') }
 if ($null -ne $converged) { Write-Both ('  (also) convergence   : ' + $converged + ' of ' + $convSessions + ' on the ' + $fixtureBytes + '-byte fixture') }
 if ($failure) { Write-Both ('  RUN FAILURE          : ' + $failure) }
 Write-Both ''
@@ -529,49 +571,26 @@ Write-Both '=================================================================='
 Write-Both ' WHAT TO DO WITH THIS'
 Write-Both '=================================================================='
 
+# T3B: the advice follows ruling R12 of 2026-09-05 (R-F): one sample is not the verdict, and no sample is replaced.
 if ($failure -or $t3Verdict -eq 'INCONCLUSIVE') {
     Write-Both ''
-    Write-Both '  The run did not complete cleanly. Do NOT commit this.'
-    Write-Both '  Hand the two paths above to Claude next session and say:'
+    Write-Both '  The run did not complete cleanly, so this sample does not count: t3-judge.ps1'
+    Write-Both '  excludes it or refuses an incomplete folder, and the ledger records it as not'
+    Write-Both '  countable. Keep its files. Hand the run log above to Claude next session and say:'
     Write-Both '     "the T3 quiet re-run failed, here is the log"'
 } elseif (-not $compliant) {
     Write-Both ''
-    Write-Both '  The host was NOT quiet enough, so this reading is NON-COMPLIANT and'
-    Write-Both '  does NOT settle T3. Do not commit it as the compliant measurement.'
-    Write-Both '  Close everything and re-run, or hand the JSON to Claude to judge.'
+    Write-Both '  The host was NOT quiet enough, so this sample is NON-COMPLIANT and does not'
+    Write-Both '  count: t3-judge.ps1 excludes it and says why. Keep its files; take another'
+    Write-Both '  sample on a quiet host.'
 } else {
     Write-Both ''
-    Write-Both ('  This IS the compliant reading. T3 = ' + $t3Verdict + '.')
-    Write-Both ''
-    if ($t3Verdict -eq 'PASS') {
-        Write-Both '  T3 is MET on a compliant host. That clears the hold on evidence PR #196.'
-    } else {
-        Write-Both '  T3 is MISSED on a compliant host -- which makes it a real behavioural'
-        Write-Both '  regression, not a load artifact. That is a release-blocking fact to'
-        Write-Both '  surface, and it is Mike''s call what follows. Do not re-run for a'
-        Write-Both '  better number.'
-    }
-    Write-Both ''
-    Write-Both '  OPTION A -- commit it yourself, to the PR #196 branch:'
-    Write-Both ''
-    Write-Both ('    cd ' + $Worktree)
-    Write-Both '    git status --short'
-    Write-Both ('    git add evidence/v' + $Version)
-    Write-Both ('    git commit -m "evidence(v' + $Version + '): T3 quiet-host re-run at C -- T3 ' + $t3Verdict + '" -- evidence/v' + $Version)
-    Write-Both '    git push'
-    Write-Both ''
-    Write-Both '    (SHA256SUMS.txt has already been regenerated over the whole bundle,'
-    Write-Both '     so the bundle-manifest check stays green. The staged files are the'
-    Write-Both '     result JSON, the two block JSONs, the run log, this harness script,'
-    Write-Both '     and the refreshed manifest -- nothing else.)'
-    Write-Both ''
-    Write-Both '  OPTION B -- hand it to Claude next session. Say:'
-    Write-Both ''
-    Write-Both ('    "the T3 quiet re-run is done, result is in evidence/v' + $Version + '/results/')
-    Write-Both ('     t3-quiet-rerun.json, T3 came out ' + $t3Verdict + '"')
-    Write-Both ''
-    Write-Both '    Claude then updates the outbox (T3 moves off PENDING), refreshes the'
-    Write-Both '    SLO table, and handles the PR #196 hold.'
+    Write-Both ('  This is a compliant sample of ' + $cfgLabel + '.')
+    Write-Both ('  Its own reading, T3 ' + $t3Verdict + ', is on the 2026-08-21 basis of one sample of 15')
+    Write-Both '  sessions; it is not the T3 verdict. Under ruling R12 of 2026-09-05 (R-F), T3 for this'
+    Write-Both '  configuration is judged by t3-judge.ps1 over three compliant samples of it at C'
+    Write-Both '  (tools/freeze/README.md). Give the judge every sample taken, this one included:'
+    Write-Both '  do not take another to replace it, and do not re-run for a better number.'
 }
 Write-Both ''
 Write-Both ('finished: ' + (Get-Date).ToString('o'))

@@ -40,12 +40,15 @@ recorded. `docs/roadmap-ii/SLO-BASELINES.md`, `docs/roadmap-ii/PROGRAM.md`, `doc
 and `docs/decision-ledger.md` quote the ruling beside the text it changes, which is left as written. In
 `tools/freeze/`, `measure.ps1` takes `-PreferredHost`, the `ps_host` SessionStart and every hook receive, keeps PSES's
 own logs and SessionStart's with the daemon's, the client's and the stats, and runs the small-file block three edits
-past its first checked edit; `t3-quiet-rerun.ps1` takes the configuration and a results folder per sample and keeps
-every session's logs; the runner's Windows PowerShell 5.1 arm runs the hooks under `pwsh` with `ps_host` =
-`powershell`, the configuration `docs/platform-support.md` supports, where it ran them under `powershell.exe`; and the
-new `t3-judge.ps1` gives each configuration MET, MISSED, INSUFFICIENT or NOT-JUDGED from its samples, with a self-test
-over synthetic results and a stub proof of the harness changes, neither of which starts a daemon. No file under
-`scripts/`, `hooks/`, `rulesets/` or `.claude-plugin/` changed (dispatch 000334).
+past its first checked edit; `t3-quiet-rerun.ps1` takes the configuration and a results folder per sample, keeps every
+session's logs and its load samples, and records each sample in a ledger beside the samples; the runner's Windows
+PowerShell 5.1 arm runs the hooks under `pwsh` with `ps_host` = `powershell`, the configuration
+`docs/platform-support.md` supports, where it ran them under `powershell.exe`; and the new `t3-judge.ps1` gives each
+configuration MET, MISSED, INSUFFICIENT or NOT-JUDGED from its samples -- counting only samples whose own load record
+met the quiet-host bar and covers their sessions, and refusing duplicates, mixed commits or configurations, and a
+judgment that leaves out a sample the ledger records -- with a self-test over synthetic results and a stub proof of the
+harness changes, neither of which starts a daemon. No file under `scripts/`, `hooks/`, `rulesets/` or
+`.claude-plugin/` changed (dispatch 000334).
 
 PATCH: **Tests and maintainer tools only -- no runtime change.** `tests/PowerShellLsp.InstallLock.Tests.ps1` now
 reports every test skipped, with one reason naming the artifact and the error, when its setup cannot fetch a pinned
