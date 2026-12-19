@@ -162,6 +162,17 @@ if ($LASTEXITCODE -ne 0 -or ([string]$ctype).Trim() -cne 'commit') {
     Write-Both '       Fetch it first:  git -C <repo> fetch origin'
     throw 'C does not resolve'
 }
+# T3B (dispatch 000334): C is recorded by its full SHA however -Commit gave it -- in every result file and in the
+# ledger -- because t3-judge.ps1 matches samples and ledger lines by the commit as written and refuses any other spelling.
+$cOut = @(& git -C $Worktree rev-parse --verify --quiet ($Commit + '^{commit}'))
+$cFull = ''
+if ($LASTEXITCODE -eq 0 -and $cOut.Count -eq 1) { $cFull = ([string]$cOut[0]).Trim().ToLowerInvariant() }
+if ($cFull -cnotmatch '^[0-9a-f]{40}$') {
+    Write-Both ('ABORT: C (' + $Commit + ') does not resolve to a full commit SHA in ' + $Worktree)
+    throw 'C does not resolve to a full SHA'
+}
+if ($cFull -cne $Commit) { Write-Both ('C                : given as ' + $Commit + ', recorded as ' + $cFull) }
+$Commit = $cFull
 & git -C $Worktree merge-base --is-ancestor $Commit $head
 if ($LASTEXITCODE -ne 0) {
     Write-Both ('ABORT: C (' + $Commit + ') is not an ancestor of this worktree HEAD (' + $head + ')')

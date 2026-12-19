@@ -44,12 +44,15 @@
       29 a block file wrapped in a JSON array, REFUSED on both hosts      30 a 45 s gap between load samples, excluded
       31 the samples of a ledger, every one given, MET                    32 a ledgered sample left out, REFUSED
       33 a ledger that is missing, REFUSED                                34 a given sample the ledger lacks, REFUSED
+      35 a sample whose commit is abbreviated, REFUSED
+      36 a ledger line whose commit is abbreviated, its sample left out, REFUSED (without the full-SHA rule it read MET)
     Each case asserts the judge's exit code and verdict and the counts or reasons that decide it; four also assert the
     information-only Clopper-Pearson bound against the figures of docs/roadmap-ii/T3-COLD-START-FINDINGS.md section 5.4.
 
-    -MutationControl also proves the fixtures discriminate. In the scratch folder it makes two mutants of the judge from
-    a copy, each one line changed and never committed: the over-one threshold raised from 1 to 2, which must make case
-    03 (2 of 45) read MET, and the late clause dropped, which must make case 04 (1 of 45 with a late edit) read MET.
+    -MutationControl also proves the fixtures discriminate. In the scratch folder it makes three mutants of the judge
+    from a copy, each one line changed and never committed: the over-one threshold raised from 1 to 2, which must make
+    case 03 (2 of 45) read MET; the late clause dropped, which must make case 04 (1 of 45 with a late edit) read MET;
+    and the full-SHA rule dropped, which must make case 36 (a ledger line whose commit is abbreviated) read MET.
 
     It exits 0 only when every assertion passes and at least the expected number ran; 1 otherwise.
 
@@ -324,10 +327,16 @@ $vReused = Join-Path $Extra 'v-reused'
 New-Item -ItemType Directory -Path $vReused -Force | Out-Null
 foreach ($f in @('m2.json', 'm4b.json')) { Copy-Item -LiteralPath (Join-Path (Join-Path $Fixtures 'quiet-fail-1') $f) -Destination (Join-Path $vReused $f) }
 Copy-Item -LiteralPath (Join-Path (Join-Path $Fixtures 'clean-1') 't3-quiet-rerun.json') -Destination (Join-Path $vReused 't3-quiet-rerun.json')
+# A sample whose commit is abbreviated to 13 hex digits in its blocks and its record, as an abbreviated -Commit once
+# recorded it.
+$Abbrev = $C1.Substring(0, 13)
+$vAbbrev = Edit-SampleText $text1 (Join-Path $Extra 'v-abbrev') 'm2.json' ('"commit":"' + $C1 + '"') ('"commit":"' + $Abbrev + '"')
+$vAbbrev = Edit-SampleText $vAbbrev (Join-Path $Extra 'v-abbrev2') 'm4b.json' ('"commit":"' + $C1 + '"') ('"commit":"' + $Abbrev + '"')
+$vAbbrev = Edit-SampleText $vAbbrev (Join-Path $Extra 'v-abbrev3') 't3-quiet-rerun.json' ('"commit":"' + $C1 + '"') ('"commit":"' + $Abbrev + '"')
 
 # The ledger cases: each in a folder of its own, its samples beside its ledger, as t3-quiet-rerun.ps1 -ResultsDir
 # writes them.
-function New-LedgerCase([string] $Name, [string[]] $SampleNames, [string[]] $LedgerNames) {
+function New-LedgerCase([string] $Name, [string[]] $SampleNames, [string[]] $LedgerNames, [string[]] $AbbreviatedNames = @()) {
     $root = Join-Path $Work $Name
     if (Test-Path -LiteralPath $root) { Remove-Item -LiteralPath $root -Recurse -Force }
     New-Item -ItemType Directory -Path $root -Force | Out-Null
@@ -341,7 +350,9 @@ function New-LedgerCase([string] $Name, [string[]] $SampleNames, [string[]] $Led
         foreach ($n in $LedgerNames) {
             $rp = Join-Path (Join-Path $Extra $n) 't3-quiet-rerun.json'
             $sha = (Get-FileHash -LiteralPath $rp -Algorithm SHA256).Hash.ToLowerInvariant()
-            $lines += (@('2026-12-21T08:00:00.0000000-05:00', $C1, 'pwsh', 'pwsh', $n, (Join-Path $root $n), 'True', $sha) -join [string][char]9)
+            $rowCommit = $C1
+            if ($AbbreviatedNames -contains $n) { $rowCommit = $Abbrev }
+            $lines += (@('2026-12-21T08:00:00.0000000-05:00', $rowCommit, 'pwsh', 'pwsh', $n, (Join-Path $root $n), 'True', $sha) -join [string][char]9)
         }
         [System.IO.File]::WriteAllText((Join-Path $root 't3-samples-taken.txt'), (($lines -join "`n") + "`n"), $Utf8)
     }
@@ -351,6 +362,7 @@ $lA = New-LedgerCase 'ledger-a' @('ledger-1', 'ledger-2', 'ledger-3') @('ledger-
 $lB = New-LedgerCase 'ledger-b' @('ledger-1', 'ledger-2', 'ledger-3', 'ledger-over-1') @('ledger-1', 'ledger-2', 'ledger-3', 'ledger-over-1')
 $lC = New-LedgerCase 'ledger-c' @('ledger-1', 'ledger-2', 'ledger-3') $null
 $lD = New-LedgerCase 'ledger-d' @('ledger-1', 'ledger-2', 'ledger-3') @('ledger-1', 'ledger-2')
+$lE = New-LedgerCase 'ledger-e' @('ledger-1', 'ledger-2', 'ledger-3', 'ledger-over-1') @('ledger-1', 'ledger-2', 'ledger-3', 'ledger-over-1') @('ledger-over-1')
 
 $copyOfClean1 = Join-Path $Work 'copy-of-clean-1'
 if (Test-Path -LiteralPath $copyOfClean1) { Remove-Item -LiteralPath $copyOfClean1 -Recurse -Force }
@@ -428,7 +440,11 @@ $Cases = @(
     [ordered]@{ id = '33'; title = 'a ledger that is missing'; samples = (Get-Under $lC @('ledger-1', 'ledger-2', 'ledger-3')); verdict = 'REFUSED'; exit = 2
                 reason_match = 'which is missing' },
     [ordered]@{ id = '34'; title = 'a given sample the ledger lacks'; samples = (Get-Under $lD @('ledger-1', 'ledger-2', 'ledger-3')); verdict = 'REFUSED'; exit = 2
-                reason_match = 'but is not recorded in it' }
+                reason_match = 'but is not recorded in it' },
+    [ordered]@{ id = '35'; title = 'a sample whose commit is abbreviated'; samples = @('clean-1', 'clean-2', $vAbbrev); verdict = 'REFUSED'; exit = 2
+                reason_match = 'm2.json records the commit "1111111111111", not a full 40-character lower-case SHA' },
+    [ordered]@{ id = '36'; title = 'a ledger line whose commit is abbreviated, its sample left out'; samples = (Get-Under $lE @('ledger-1', 'ledger-2', 'ledger-3')); verdict = 'REFUSED'; exit = 2
+                reason_match = 'line 7 records the commit "1111111111111", not a full 40-character lower-case SHA' }
 )
 
 function Invoke-Judge([string] $JudgePath, $Case, [string] $Tag) {
@@ -478,13 +494,14 @@ foreach ($case in $Cases) {
 }
 
 # ------------------------------------------------------------------ the mutation control
-$expected = 112
+$expected = 116
 if ($MutationControl) {
-    $expected += 4
+    $expected += 6
     $src = [System.IO.File]::ReadAllText($Judge)
     $mutants = @(
-        [ordered]@{ name = 'threshold-2'; old = '$MaxSessionsOverOne = 1'; new = '$MaxSessionsOverOne = 2'; case = '03' },
-        [ordered]@{ name = 'no-late-clause'; old = '$missedByLate = ($lateSessions -ge 1)'; new = '$missedByLate = $false'; case = '04' }
+        [ordered]@{ name = 'threshold-2'; old = '$MaxSessionsOverOne = 1'; new = '$MaxSessionsOverOne = 2'; case = '03'; was = 'MISSED' },
+        [ordered]@{ name = 'no-late-clause'; old = '$missedByLate = ($lateSessions -ge 1)'; new = '$missedByLate = $false'; case = '04'; was = 'MISSED' },
+        [ordered]@{ name = 'any-commit-spelling'; old = 'if ($Commit -cnotmatch ''^[0-9a-f]{40}$'') {'; new = 'if ($false) {'; case = '36'; was = 'REFUSED' }
     )
     foreach ($m in $mutants) {
         $count = ([regex]::Matches($src, [regex]::Escape($m.old))).Count
@@ -499,7 +516,7 @@ if ($MutationControl) {
         $run = Invoke-Judge $mutPath $case ('-mutant-' + $m.name)
         $v = $null
         if ($null -ne $run.Result) { $v = [string]$run.Result.verdict }
-        Assert-That ('mutant ' + $m.name + ': case ' + $m.case + ' reads MET (the unmutated judge reads MISSED)') ($v -ceq 'MET' -and $run.Exit -eq 0) ('verdict ' + $v + ', exit ' + $run.Exit)
+        Assert-That ('mutant ' + $m.name + ': case ' + $m.case + ' reads MET (the unmutated judge reads ' + $m.was + ')') ($v -ceq 'MET' -and $run.Exit -eq 0) ('verdict ' + $v + ', exit ' + $run.Exit)
     }
 }
 

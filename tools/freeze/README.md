@@ -93,6 +93,7 @@ v1.36.0 freeze's own.
   `-ResultsDir` (default `results\`), and regenerates the bundle's `SHA256SUMS.txt`. With `-ResultsDir` it then writes
   the sample as one line of `t3-samples-taken.txt` in the folder above: when it ran, the commit, the configuration, the
   run tag, the folder, whether it is countable (compliant and complete) and the SHA-256 of its `t3-quiet-rerun.json`.
+  It records C by its full 40-character SHA, however `-Commit` gave it, in every file it writes and in the ledger.
   It writes `SHA256SUMS.txt` over the folder above its own, so it runs from the assembled `<bundle>\harness`, not from
   `tools\freeze`. Its closing advice says that one sample is not the verdict and that no sample is replaced.
 - `t3-render-result.ps1` -- renders the same one-sample reading from a completed run's retained raw outputs
@@ -208,17 +209,21 @@ the freeze worktree and assembled `<bundle>\harness`:
    ```
 
    The judge reads the ledger the samples name and refuses the judgment if a countable sample of the same
-   configuration at the same commit is left out, so the rule is checked, not only stated. It cannot see a sample taken
-   without `-ResultsDir` or written to another folder's ledger.
+   configuration at the same commit is left out, so the rule is checked, not only stated. It matches samples and
+   ledger lines by the commit as written, so it refuses a commit that is not a full 40-character lower-case SHA, in a
+   result file or a ledger line, rather than guess whether two spellings name one commit: `t3-quiet-rerun.ps1`
+   records C that way, while `measure.ps1` run by hand records `-Commit` as given, so give it the full SHA. It cannot
+   see a sample taken without `-ResultsDir` or written to another folder's ledger.
 
 The judge's verdicts, and its exit codes: **MET** (0); **MISSED** (1) -- among compliant sessions, more than 1 over one
 or any with a NOT-checked edit after its first checked edit, which more sessions cannot rescue; **INSUFFICIENT** (3) --
 fewer than 45 compliant sessions that can show the cold-start clause, or fewer than 3 compliant full samples of 15 (at
 least 10 small-file and 5 large-file sessions), and it says how many are missing; **NOT-JUDGED** (4) -- the hooks ran
 under `powershell`, which is not supported (a result with no `hook_host` field takes it from its `host` field);
-**REFUSED** (2) -- samples from different commits or configurations; the same sample twice (a folder, a block file or
-quiet record, or a session given twice); a sample whose own files disagree; a .json file that is not valid JSON; or a
-ledger that is missing or leaves a countable sample out.
+**REFUSED** (2) -- samples from different commits or configurations; a commit, in a result file or a ledger line, that
+is not a full 40-character lower-case SHA; the same sample twice (a folder, a block file or quiet record, or a session
+given twice); a sample whose own files disagree; a .json file that is not valid JSON; or a ledger that is missing or
+leaves a countable sample out.
 
 A sample is compliant only when its quiet record -- `t3-quiet-rerun.json`, or the record `t3-render-result.ps1` writes --
 is a continuous load record of its sessions that met the quiet-host bar below, whatever bar the record was given: a CPU
@@ -246,11 +251,11 @@ Neither starts a daemon or PSES.
 
 - `selftest\t3-judge-selftest.ps1 -Work <scratch> [-MutationControl]` runs `t3-judge.ps1` over the synthetic samples
   in `selftest\t3-judge-fixtures\`, and over samples it generates in the scratch folder from the same definitions, and
-  asserts 34 verdicts with the counts and reasons behind them. It defines and generates those fixtures, and first requires
+  asserts 36 verdicts with the counts and reasons behind them. It defines and generates those fixtures, and first requires
   the committed ones to be byte-identical to what it generates (`-Regenerate` rewrites them). `-MutationControl` also
-  makes two mutants of the judge in the scratch folder, never committed -- the over-one threshold raised to 2, and the
-  late clause dropped -- and requires each to turn a MISSED fixture into MET, so the fixtures are shown to
-  discriminate.
+  makes three mutants of the judge in the scratch folder, never committed -- the over-one threshold raised to 2, the
+  late clause dropped, and the full-SHA rule dropped -- and requires each to turn a MISSED or REFUSED fixture into
+  MET, so the fixtures are shown to discriminate.
 - `selftest\measure-stub-proof.ps1 -Work <scratch>` runs `measure.ps1` against a scratch plugin tree whose hooks are
   stubs that start no process, and asserts the dispatch 000334 changes: the configuration reaching SessionStart and
   every hook, the logs kept, and block m2 running past its first checked edit. With no daemon there is no pipe, so each

@@ -26,8 +26,14 @@
     over one cannot be left out by mistake. A sample that is not countable need not be given; the judge would exclude
     it.
 
+    COMMITS. Samples and ledger lines are matched by the commit as written, so every commit -- in a result file and in
+    a ledger line -- must be a full 40-character lower-case SHA, the way t3-quiet-rerun.ps1 records C however -Commit
+    gave it. Any other spelling is refused rather than guessed at: a sample whose commit was abbreviated could otherwise
+    be left out of a judgment that its ledger line should have stopped.
+
     IT REFUSES (verdict REFUSED, exit 2, nothing judged):
       - samples at different commits, or of different host configurations (the hooks' host and the preferred host)
+      - a commit, in a result file or a ledger line, that is not a full 40-character lower-case SHA
       - a sample whose own files disagree: their commits, their configuration, or the quiet record's per-session counts
         against the blocks'
       - a session whose NOT-checked count disagrees with its own per-edit record
@@ -109,7 +115,6 @@ $SamplerFloor = 20
 $MinPreflightSeconds = 30
 $MaxSampleGapSeconds = 30
 $WindowSlackSeconds = 15
-$LedgerName = 't3-samples-taken.txt'
 $Ruling = 'ruling R12 of 2026-09-05 (R-F), decided by Mike Andersen 2026-12-18'
 
 # ------------------------------------------------------------------ helpers
@@ -138,6 +143,13 @@ function Get-FiniteNumber($v) {
     $d = [double]$v
     if ([double]::IsNaN($d) -or [double]::IsInfinity($d)) { return $null }
     return $d
+}
+
+function Assert-FullSha([string] $Commit, [string] $Where) {
+    # Samples and ledger lines are matched by the commit as written, so a commit is accepted in one spelling only.
+    if ($Commit -cnotmatch '^[0-9a-f]{40}$') {
+        Stop-Refused ($Where + ' records the commit "' + $Commit + '", not a full 40-character lower-case SHA; samples and ledger lines are matched by the commit as written')
+    }
 }
 
 function Test-IsTrue($v) { return ($v -is [bool] -and [bool]$v) }
@@ -464,6 +476,7 @@ function Read-T3Sample([string] $Folder) {
     foreach ($e in @($m2[0], $m4b[0])) {
         $c = ([string](Get-Prop $e.Json 'commit')).Trim()
         if ($c -eq '') { Stop-Refused ($label + ': ' + $e.Name + ' records no commit') }
+        Assert-FullSha $c ($label + ': ' + $e.Name)
         $commits += $c
     }
     $cfgM2 = Get-ResultConfiguration $m2[0].Json ($label + ' ' + $m2[0].Name)
@@ -481,6 +494,7 @@ function Read-T3Sample([string] $Folder) {
         if ($q.Shape -eq 'render') { $record = Read-T3RenderJson $q.Path $q.Json $q.Text } else { $record = Read-T3QuietRerunJson $q.Path $q.Json $q.Text }
         $rc = $record.Commit.Trim()
         if ($rc -eq '') { Stop-Refused ($label + ': ' + $q.Name + ' records no commit') }
+        Assert-FullSha $rc ($label + ': ' + $q.Name)
         $commits += $rc
         if ($record.Configured) {
             $cfgQ = Get-ResultConfiguration $q.Json ($label + ' ' + $q.Name)
@@ -568,6 +582,8 @@ function Read-T3Ledger([string] $Path) {
         if ($line.Trim() -eq '' -or $line.StartsWith('#')) { continue }
         $f = $line.Split([char]9)
         if ($f.Count -ne 8 -or $f[7] -cnotmatch '^[0-9a-f]{64}$' -or ($f[6] -cne 'True' -and $f[6] -cne 'False')) { Stop-Refused ('the ledger ' + $Path + ' line ' + $n + ' is not a ledger line') }
+        # A line whose commit is spelled otherwise cannot be told to be of this commit or not: refused, not passed over.
+        Assert-FullSha $f[1] ('the ledger ' + $Path + ' line ' + $n)
         $rows += [pscustomobject]@{ MeasuredAt = $f[0]; Commit = $f[1]; HookHost = $f[2].ToLowerInvariant(); PreferredHost = $f[3].ToLowerInvariant()
                                     RunTag = $f[4]; ResultsDir = $f[5]; Countable = ($f[6] -ceq 'True'); Sha256 = $f[7] }
     }
