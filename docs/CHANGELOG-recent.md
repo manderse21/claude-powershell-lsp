@@ -48,6 +48,26 @@ A pin bump that changes observable diagnostics behavior ships as a MINOR; a pure
 security/patch re-pin with no behavior change ships as a PATCH.
 
 ## [Unreleased]
+PATCH: **Documents and maintainer tools only -- no runtime change.** Ruling R12 of 2026-09-05 (R-F), which deferred SLO
+T3's spread basis, is recorded as decided: Mike Andersen ruled on 2026-12-18 that T3 is judged for each supported host
+configuration -- `ps_host` = `pwsh` and `ps_host` = `powershell`, with the hooks under `pwsh` in both -- on 45
+cold-start sessions at one commit, three quiet-host samples of 15 with every session's logs kept, and is MET when at
+most 1 of the 45 has more than one NOT-checked edit and none has a NOT-checked edit after its first checked edit. From
+the next freeze this replaces spread zero on 15 sessions on the PowerShell 7 host; T3 at v1.36.0 stays MISSED as
+recorded. `docs/roadmap-ii/SLO-BASELINES.md`, `docs/roadmap-ii/PROGRAM.md`, `docs/roadmap-ii/ENTERPRISE-PROGRAM-DOCKET.md`
+and `docs/decision-ledger.md` quote the ruling beside the text it changes, which is left as written. In
+`tools/freeze/`, `measure.ps1` takes `-PreferredHost`, the `ps_host` SessionStart and every hook receive, keeps PSES's
+own logs and SessionStart's with the daemon's, the client's and the stats, and runs the small-file block three edits
+past its first checked edit; `t3-quiet-rerun.ps1` takes the configuration and a results folder per sample, keeps every
+session's logs and its load samples, and records each sample in a ledger beside the samples; the runner's Windows
+PowerShell 5.1 arm runs the hooks under `pwsh` with `ps_host` = `powershell`, the configuration
+`docs/platform-support.md` supports, where it ran them under `powershell.exe`; and the new `t3-judge.ps1` gives each
+configuration MET, MISSED, INSUFFICIENT or NOT-JUDGED from its samples -- counting only samples whose own load record
+met the quiet-host bar and covers their sessions, and refusing duplicates, mixed commits or configurations, and a
+judgment that leaves out a sample the ledger records -- with a self-test over synthetic results and a stub proof of the
+harness changes, neither of which starts a daemon. No file under `scripts/`, `hooks/`, `rulesets/` or
+`.claude-plugin/` changed (dispatch 000334).
+
 PATCH: **Tests and maintainer tools only -- no runtime change.** `tests/PowerShellLsp.InstallLock.Tests.ps1` now
 reports every test skipped, with one reason naming the artifact and the error, when its setup cannot fetch a pinned
 artifact because the network fails -- a name that does not resolve, a connection that cannot be made, a timeout --

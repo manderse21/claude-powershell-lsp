@@ -9,7 +9,10 @@ param(
     [Parameter(Mandatory = $true)][string] $Commit,
     [Parameter(Mandatory = $true)][string] $Repo,
     [Parameter(Mandatory = $true)][string] $Tree,
-    [Parameter(Mandatory = $true)][string] $RunTag
+    [Parameter(Mandatory = $true)][string] $RunTag,
+    # T3B (dispatch 000334, ruling T3B-R2): where the T3 blocks (m2, m4b) keep each session's logs -- the daemon's,
+    # the client's, the stats, SessionStart's and PSES's own. Default: session-logs in this suite's output folder.
+    [string] $KeepLogs = ''
 )
 
 Set-StrictMode -Version Latest
@@ -17,6 +20,7 @@ $ErrorActionPreference = 'Stop'
 
 $bin = Join-Path $Base 'bin'
 $out = Join-Path $Base 'out'
+if ([string]::IsNullOrWhiteSpace($KeepLogs)) { $KeepLogs = Join-Path $out 'session-logs' }  # T3B
 
 function Assert-EqualsC([string] $label, [string] $tag) {
     Write-Host ('--- equality proof: ' + $label + ' ---')
@@ -50,7 +54,10 @@ foreach ($b in $blocks) {
     Write-Host ('================ BLOCK ' + $b.name + ' : ' + $b.label + ' ================')
     Assert-EqualsC ('before ' + $b.name) ('before-' + $b.name)
     $sw = [System.Diagnostics.Stopwatch]::StartNew()
-    & pwsh -NoLogo -NoProfile -ExecutionPolicy Bypass -File (Join-Path $bin 'measure.ps1') -Block $b.name -Commit $Commit -Tree $Tree -RunTag $RunTag
+    # T3B: the T3 blocks keep their sessions' logs; m1 and m35 keep none (measure.ps1 saves logs in m2 and m4b only).
+    $keep = @()
+    if ($b.name -eq 'm2' -or $b.name -eq 'm4b') { $keep = @('-KeepLogs', $KeepLogs) }
+    & pwsh -NoLogo -NoProfile -ExecutionPolicy Bypass -File (Join-Path $bin 'measure.ps1') -Block $b.name -Commit $Commit -Tree $Tree -RunTag $RunTag @keep
     $rc = $LASTEXITCODE
     $sw.Stop()
     Write-Host ('block ' + $b.name + ' exit=' + $rc + ' elapsed=' + [math]::Round($sw.Elapsed.TotalSeconds, 1) + 's')
